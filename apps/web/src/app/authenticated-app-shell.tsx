@@ -234,28 +234,18 @@ const useCurrentDate = () => {
 	const [currentDate, setCurrentDate] = React.useState(() => new Date());
 
 	React.useEffect(() => {
-		let timeoutId: number | undefined;
-		let intervalId: number | undefined;
+		let timeoutId = 0;
 
-		const updateCurrentDate = () => {
-			const now = new Date();
-			setCurrentDate(now);
+		const scheduleNextMinute = () => {
+			timeoutId = window.setTimeout(() => {
+				setCurrentDate(new Date());
+				scheduleNextMinute();
+			}, getDelayUntilNextMinute(new Date()));
 		};
 
-		timeoutId = window.setTimeout(() => {
-			updateCurrentDate();
-			intervalId = window.setInterval(updateCurrentDate, 60 * 1000);
-		}, getDelayUntilNextMinute(new Date()));
+		scheduleNextMinute();
 
-		return () => {
-			if (timeoutId !== undefined) {
-				window.clearTimeout(timeoutId);
-			}
-
-			if (intervalId !== undefined) {
-				window.clearInterval(intervalId);
-			}
-		};
+		return () => window.clearTimeout(timeoutId);
 	}, []);
 
 	return currentDate;

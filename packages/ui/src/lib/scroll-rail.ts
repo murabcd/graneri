@@ -15,7 +15,35 @@ function setScrollRailActive(element: Element, active: boolean) {
 
 function ScrollRailVisibilityProvider() {
 	React.useEffect(() => {
-		const activeScrollElements = new WeakMap<Element, number>();
+		const lastScrolledAt = new Map<Element, number>();
+		let hideTimeout = 0;
+
+		const scheduleHide = (delayMs: number) => {
+			hideTimeout = window.setTimeout(hideIdleScrollRails, delayMs);
+		};
+
+		// One shared timer hides every rail whose element has been idle for the
+		// hide delay, so scroll events never churn per-element timers.
+		const hideIdleScrollRails = () => {
+			const now = performance.now();
+			let nextDelay = Number.POSITIVE_INFINITY;
+
+			for (const [element, scrolledAt] of lastScrolledAt) {
+				const remaining = scrolledAt + SCROLL_RAIL_HIDE_DELAY_MS - now;
+				if (remaining > 0) {
+					nextDelay = Math.min(nextDelay, remaining);
+					continue;
+				}
+
+				setScrollRailActive(element, false);
+				lastScrolledAt.delete(element);
+			}
+
+			hideTimeout = 0;
+			if (Number.isFinite(nextDelay)) {
+				scheduleHide(nextDelay);
+			}
+		};
 
 		const handleScroll = (event: Event) => {
 			const target = event.target;
@@ -25,27 +53,22 @@ function ScrollRailVisibilityProvider() {
 			}
 
 			setScrollRailActive(target, true);
+			lastScrolledAt.set(target, performance.now());
 
-			const currentTimeout = activeScrollElements.get(target);
-			if (currentTimeout) {
-				window.clearTimeout(currentTimeout);
+			if (hideTimeout === 0) {
+				scheduleHide(SCROLL_RAIL_HIDE_DELAY_MS);
 			}
-
-			const nextTimeout = window.setTimeout(() => {
-				setScrollRailActive(target, false);
-				activeScrollElements.delete(target);
-			}, SCROLL_RAIL_HIDE_DELAY_MS);
-
-			activeScrollElements.set(target, nextTimeout);
 		};
 
-		document.addEventListener("scroll", handleScroll, {
-			capture: true,
-			passive: true,
-		});
+		const listenerOptions = { capture: true, passive: true };
+		document.addEventListener("scroll", handleScroll, listenerOptions);
 
 		return () => {
-			document.removeEventListener("scroll", handleScroll, { capture: true });
+			document.removeEventListener("scroll", handleScroll, listenerOptions);
+			window.clearTimeout(hideTimeout);
+			for (const element of lastScrolledAt.keys()) {
+				setScrollRailActive(element, false);
+			}
 		};
 	}, []);
 
