@@ -46,22 +46,27 @@ export const buildHostedChatRunContext = async ({
 	webSearchEnabled = false,
 	workspaceId,
 }) => {
-	const [notesContext, projectContext] = await Promise.all([
+	const [
+		notesContext,
+		projectContext,
+		attachedNoteContext,
+		selectedRecipe,
+		userProfileContext,
+		appConnections,
+	] = await Promise.all([
 		getNotesContext(),
 		getProjectContext(),
+		noteId
+			? getStoredNoteContext({ noteId, workspaceId })
+			: getInlineHostedNoteContext({
+					title: noteContext?.title,
+					text: noteContext?.text,
+				}),
+		getSelectedRecipe({ recipeSlug, workspaceId }),
+		getUserProfileContext(),
+		appsEnabled ? getAppConnections({ workspaceId }) : [],
 	]);
-	const attachedNoteContext = noteId
-		? await getStoredNoteContext({ noteId, workspaceId })
-		: getInlineHostedNoteContext({
-				title: noteContext?.title,
-				text: noteContext?.text,
-			});
-	const selectedRecipe = await getSelectedRecipe({ recipeSlug, workspaceId });
 	const recipeContext = getHostedChatRecipeContext(selectedRecipe);
-	const userProfileContext = await getUserProfileContext();
-	const appConnections = appsEnabled
-		? await getAppConnections({ workspaceId })
-		: [];
 	const workspaceToolCatalog = await buildConvexWorkspaceToolSet({
 		chatId,
 		connections: appConnections,
