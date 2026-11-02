@@ -602,18 +602,20 @@ const discardMessagesForRunByStatus = async (
 	runId: Id<"assistantRuns">,
 	statuses: ReadonlyArray<Doc<"assistantQueuedMessages">["status"]>,
 ) => {
-	const ids: Array<Id<"assistantQueuedMessages">> = [];
-	for (const status of statuses) {
-		for await (const message of ctx.db
-			.query("assistantQueuedMessages")
-			.withIndex("by_runId_and_status", (q) =>
-				q.eq("runId", runId).eq("status", status),
-			)) {
-			ids.push(message._id);
-		}
-	}
+	const messagesByStatus = await Promise.all(
+		statuses.map((status) =>
+			ctx.db
+				.query("assistantQueuedMessages")
+				.withIndex("by_runId_and_status", (q) =>
+					q.eq("runId", runId).eq("status", status),
+				)
+				.collect(),
+		),
+	);
 	await Promise.all(
-		ids.map((messageId) => deleteQueuedMessage(ctx, messageId)),
+		messagesByStatus
+			.flat()
+			.map((message) => deleteQueuedMessage(ctx, message._id)),
 	);
 };
 

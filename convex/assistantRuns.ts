@@ -45,19 +45,18 @@ const getNonTerminalRunsForWorkspace = async (
 	ctx: QueryCtx,
 	workspaceId: Id<"workspaces">,
 ) => {
-	const runs: Doc<"assistantRuns">[] = [];
+	const runsByStatus = await Promise.all(
+		nonTerminalRunStatuses.map((status) =>
+			ctx.db
+				.query("assistantRuns")
+				.withIndex("by_workspaceId_and_status", (q) =>
+					q.eq("workspaceId", workspaceId).eq("status", status),
+				)
+				.collect(),
+		),
+	);
 
-	for (const status of nonTerminalRunStatuses) {
-		for await (const run of ctx.db
-			.query("assistantRuns")
-			.withIndex("by_workspaceId_and_status", (q) =>
-				q.eq("workspaceId", workspaceId).eq("status", status),
-			)) {
-			runs.push(run);
-		}
-	}
-
-	return runs;
+	return runsByStatus.flat();
 };
 
 const getActiveStreamUpdatedAt = async (

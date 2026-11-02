@@ -83,23 +83,24 @@ export const getNonTerminalRunsForChat = async (
 	ctx: QueryCtx | MutationCtx,
 	chatId: Id<"chats">,
 ) => {
-	const runs: Doc<"assistantRuns">[] = [];
-
-	for (const status of nonTerminalRunStatuses) {
-		for await (const run of ctx.db
-			.query("assistantRuns")
-			.withIndex("by_chatId_and_status", (q) =>
-				q.eq("chatId", chatId).eq("status", status),
-			)) {
-			runs.push(run);
-		}
-	}
-
-	return runs.sort(
-		(left, right) =>
-			right.startedAt - left.startedAt ||
-			right._creationTime - left._creationTime,
+	const runsByStatus = await Promise.all(
+		nonTerminalRunStatuses.map((status) =>
+			ctx.db
+				.query("assistantRuns")
+				.withIndex("by_chatId_and_status", (q) =>
+					q.eq("chatId", chatId).eq("status", status),
+				)
+				.collect(),
+		),
 	);
+
+	return runsByStatus
+		.flat()
+		.sort(
+			(left, right) =>
+				right.startedAt - left.startedAt ||
+				right._creationTime - left._creationTime,
+		);
 };
 
 export const requireSingleNonTerminalRun = (runs: Doc<"assistantRuns">[]) => {
