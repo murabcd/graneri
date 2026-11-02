@@ -39,23 +39,30 @@ export const listLocalSkills = async ({ workspace, rootIndex, cursor }) => {
 			excludedEntries: 0,
 		};
 	}
-	const skills = [],
-		skippedFiles = [];
-	for (const entry of page.entries) {
-		if (entry.type !== "directory") continue;
-		const path = join(skillDirectory, entry.name, "SKILL.md");
-		try {
+	const paths = page.entries
+		.filter((entry) => entry.type === "directory")
+		.map((entry) => join(skillDirectory, entry.name, "SKILL.md"));
+	const reads = await Promise.allSettled(
+		paths.map(async (path) => {
 			const file = await workspace.readTextFile({
 				rootIndex,
 				relativePath: path,
 				offsetBytes: 0,
 				lengthBytes: 8192,
 			});
-			skills.push({ ...parseMetadata(file.content), path });
-		} catch (error) {
-			skippedFiles.push({ path, reason: error.message.slice(0, 512) });
-		}
-	}
+			return { ...parseMetadata(file.content), path };
+		}),
+	);
+	const skills = [],
+		skippedFiles = [];
+	reads.forEach((read, index) => {
+		if (read.status === "fulfilled") skills.push(read.value);
+		else
+			skippedFiles.push({
+				path: paths[index],
+				reason: read.reason.message.slice(0, 512),
+			});
+	});
 	return {
 		skills,
 		skippedFiles,
