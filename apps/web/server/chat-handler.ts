@@ -291,11 +291,18 @@ export const handleChatRequest = async (
 		noteId?: Id<"notes"> | null;
 		title?: string | null;
 	} | null;
+	let attachableRun: AttachableAssistantRun | null;
 	try {
-		storedChat = await convexClient.query(api.chats.getSession, {
-			workspaceId: resolvedWorkspaceId,
-			chatId: id,
-		});
+		[storedChat, attachableRun] = await Promise.all([
+			convexClient.query(api.chats.getSession, {
+				workspaceId: resolvedWorkspaceId,
+				chatId: id,
+			}),
+			convexClient.query(api.assistantRuns.getAttachableRun, {
+				workspaceId: resolvedWorkspaceId,
+				chatId: id,
+			}),
+		]);
 	} catch (error) {
 		if (!routeErrors.sendConvexError(error)) {
 			throw error;
@@ -310,21 +317,6 @@ export const handleChatRequest = async (
 		(noteContext?.noteId as Id<"notes"> | null | undefined) ??
 		storedChat?.noteId ??
 		null;
-	let attachableRun: AttachableAssistantRun | null;
-	try {
-		attachableRun = await convexClient.query(
-			api.assistantRuns.getAttachableRun,
-			{
-				workspaceId: resolvedWorkspaceId,
-				chatId: id,
-			},
-		);
-	} catch (error) {
-		if (!routeErrors.sendConvexError(error)) {
-			throw error;
-		}
-		return;
-	}
 	if (
 		continueRunId &&
 		attachableRun &&
