@@ -121,10 +121,12 @@ export const createDesktopBootOrchestrator = ({
 
 			applyDockIcon();
 
-			await loadDesktopPreferences();
-			await loadTraySettings();
-			await loadDesktopNavigationState();
-			await ensureLocalServer();
+			await Promise.all([
+				loadDesktopPreferences(),
+				loadTraySettings(),
+				loadDesktopNavigationState(),
+				ensureLocalServer(),
+			]);
 			await createMainWindow();
 			createTray();
 			void refreshTrayCalendar();

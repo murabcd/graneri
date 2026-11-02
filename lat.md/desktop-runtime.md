@@ -78,7 +78,9 @@ Desktop app lifecycle sequencing is owned by
 `apps/desktop/src/desktop-boot-orchestrator.mjs`. The Electron main module may
 compose concrete adapters, but lifecycle ordering for single-instance handling,
 ready startup, suspend handling, window-all-closed cleanup, and before-quit
-cleanup must stay behind the boot orchestrator interface.
+cleanup must stay behind the boot orchestrator interface. Ready startup loads
+desktop preferences, tray settings, and navigation state and starts the local
+server concurrently; the main window is created only after all of them settle.
 
 ## Diagnostics
 
