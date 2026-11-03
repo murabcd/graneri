@@ -18,6 +18,7 @@ import {
 	reasoningEffortValidator,
 	serviceTierValidator,
 } from "./assistantRunModel";
+import { requireOwnedAutomation } from "./automationAccess";
 import { requireAutomationCapacity } from "./automationLimits";
 import { requireValidAutomationProject } from "./automationProjectState";
 import {
@@ -274,23 +275,6 @@ const requireOwnedAutomationTarget = async (
 				? truncate(clampWhitespace(notes[0].title) || "Note", 80)
 				: `${notes.length} notes`,
 	};
-};
-
-const requireOwnedAutomation = async (
-	ctx: QueryCtx | MutationCtx,
-	ownerTokenIdentifier: string,
-	automationId: Id<"automations">,
-) => {
-	const automation = await ctx.db.get(automationId);
-
-	if (!automation || automation.ownerTokenIdentifier !== ownerTokenIdentifier) {
-		throw new ConvexError({
-			code: "AUTOMATION_NOT_FOUND",
-			message: "Automation not found.",
-		});
-	}
-
-	return automation;
 };
 
 const getAuthorName = (identity: Awaited<ReturnType<typeof requireIdentity>>) =>

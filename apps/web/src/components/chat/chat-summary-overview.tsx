@@ -1,13 +1,8 @@
 import type { NoteReference } from "@workspace/ai/note-tools";
-import {
-	Collapsible,
-	CollapsibleContent,
-	CollapsibleTrigger,
-} from "@workspace/ui/components/collapsible";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
+import { SummarySection } from "@workspace/ui/components/summary-section";
 import { cn } from "cn";
-import { ChevronRight, FileText, Globe2 } from "lucide-react";
-import * as React from "react";
+import { FileText, Globe2 } from "lucide-react";
 import { FileAttachmentGlyph } from "@/components/ai-elements/file-attachment-type-icon";
 import { AppSourceIcon } from "@/components/app-source-icon";
 import {
@@ -34,7 +29,7 @@ export function ChatSummaryOverview({
 			viewportClassName="overflow-x-hidden [&>div]:!block [&>div]:!min-w-0 [&>div]:!w-full"
 		>
 			<div className="flex flex-col gap-2 px-3 py-4">
-				<ChatSummarySection title="Artifacts">
+				<SummarySection title="Artifacts">
 					{content.artifacts.length > 0 ? (
 						<div className="flex min-w-0 flex-col gap-0.5 overflow-hidden">
 							{content.artifacts.map((artifact) => (
@@ -49,8 +44,8 @@ export function ChatSummaryOverview({
 							View and open files
 						</p>
 					)}
-				</ChatSummarySection>
-				<ChatSummarySection title="Sources">
+				</SummarySection>
+				<SummarySection title="Sources">
 					{content.sources.length > 0 ? (
 						<div className="flex min-w-0 flex-col gap-0.5 overflow-hidden">
 							{content.sources.map((source) => (
@@ -66,7 +61,7 @@ export function ChatSummaryOverview({
 							No sources yet
 						</p>
 					)}
-				</ChatSummarySection>
+				</SummarySection>
 			</div>
 		</ScrollArea>
 	);
@@ -140,42 +135,5 @@ function SummarySourceRow({
 			<FileText aria-hidden="true" className="size-4 shrink-0 text-blue-400" />
 			<span className="min-w-0 flex-1 basis-0 truncate">{source.title}</span>
 		</button>
-	);
-}
-export function ChatSummarySection({
-	children,
-	defaultOpen = true,
-	title,
-}: {
-	children: React.ReactNode;
-	defaultOpen?: boolean;
-	title: string;
-}) {
-	const contentId = React.useId();
-
-	return (
-		<Collapsible defaultOpen={defaultOpen} className="group/collapsible">
-			<CollapsibleTrigger
-				aria-controls={contentId}
-				className={cn(
-					"group/label flex h-8 w-full cursor-pointer items-center justify-start gap-1.5 rounded-lg px-3 text-xs font-medium text-sidebar-foreground/60 outline-hidden",
-					"focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-				)}
-			>
-				<span>{title}</span>
-				<ChevronRight
-					className={cn(
-						"mt-px size-3 shrink-0 opacity-0 transition-[opacity,transform] group-hover/label:opacity-100 group-focus-visible/label:opacity-100",
-						"group-data-[state=open]/collapsible:rotate-90",
-					)}
-				/>
-			</CollapsibleTrigger>
-			<CollapsibleContent
-				id={contentId}
-				className="min-w-0 overflow-hidden px-1 pb-2"
-			>
-				{children}
-			</CollapsibleContent>
-		</Collapsible>
 	);
 }

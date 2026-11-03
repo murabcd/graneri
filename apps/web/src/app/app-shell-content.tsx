@@ -93,6 +93,8 @@ export type AppShellContentView =
 	  } & NoteListViewProps)
 	| {
 			kind: "automation";
+			projects: React.ComponentProps<typeof AutomationsPageEntry>["projects"];
+			onOpenChat: (chatId: string) => void;
 			automations: AutomationListItem[] | undefined;
 			isDesktopMac: boolean;
 			onCreateAutomation: () => void;
@@ -262,6 +264,8 @@ export const AppShellContent = React.memo(function AppShellContent({
 					onCreateAutomation={view.onCreateAutomation}
 					onDeleteAutomation={view.onDeleteAutomation}
 					onEditAutomation={view.onEditAutomation}
+					onOpenChat={view.onOpenChat}
+					projects={view.projects}
 					onRunAutomationNow={view.onRunAutomationNow}
 					onToggleAutomationPaused={view.onToggleAutomationPaused}
 				/>

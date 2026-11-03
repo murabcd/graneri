@@ -833,3 +833,130 @@ test.each([
 	expect(runtime.job?.job).toMatchObject(liveSettings);
 	expect(runtime.job?.job.instructions).toContain("Web search is enabled.");
 });
+
+test("definition history is scoped, paginated, and retains inbox-archived runs", async () => {
+	const fixture = await createFixture();
+	const automation = await createAutomation(fixture);
+	const other = await createAutomation(fixture, { title: "Other automation" });
+	const runIds = await fixture.t.run(async (ctx) => {
+		const ids: Id<"automationRuns">[] = [];
+		for (let index = 0; index < 4; index++) {
+			ids.push(
+				await ctx.db.insert("automationRuns", {
+					automationId: automation.id,
+					ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+					workspaceId: fixture.workspaceId,
+					chatId: automation.chatId,
+					scheduledFor: Date.now() + index * 1000,
+					reason: "scheduled",
+					status: "completed",
+					startedAt: Date.now() + index * 1000,
+					completedAt: Date.now() + index * 1000,
+					resultText: `Full result ${index}`,
+					resultSummary: `Summary ${index}`,
+					isUnread: false,
+					archivedAt: index === 3 ? Date.now() : undefined,
+					createdAt: Date.now(),
+					updatedAt: Date.now(),
+				}),
+			);
+		}
+		await ctx.db.insert("automationRuns", {
+			automationId: other.id,
+			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+			workspaceId: fixture.workspaceId,
+			chatId: other.chatId,
+			scheduledFor: Date.now() + 10_000,
+			reason: "manual",
+			status: "failed",
+			startedAt: Date.now(),
+			isUnread: false,
+			createdAt: Date.now(),
+			updatedAt: Date.now(),
+		});
+		return ids;
+	});
+	const first = await fixture.asOwner.query(
+		api.automationRuns.listForAutomation,
+		{
+			automationId: automation.id,
+			paginationOpts: { cursor: null, numItems: 2 },
+		},
+	);
+	expect(first.page.map((run) => run.id)).toEqual([runIds[3], runIds[2]]);
+	expect(first.page[0]).not.toHaveProperty("resultText");
+	expect(first.isDone).toBe(false);
+	const second = await fixture.asOwner.query(
+		api.automationRuns.listForAutomation,
+		{
+			automationId: automation.id,
+			paginationOpts: { cursor: first.continueCursor, numItems: 2 },
+		},
+	);
+	expect(second.page.map((run) => run.id)).toEqual([runIds[1], runIds[0]]);
+	expect(second.isDone).toBe(true);
+	const stranger = fixture.t.withIdentity({
+		...ownerIdentity,
+		subject: "stranger",
+		tokenIdentifier: "test|stranger",
+	});
+	await expect(
+		stranger.query(api.automationRuns.listForAutomation, {
+			automationId: automation.id,
+			paginationOpts: { cursor: null, numItems: 2 },
+		}),
+	).rejects.toThrow("Automation not found");
+	expect(
+		await stranger.query(api.automationRuns.getResult, { runId: runIds[3] }),
+	).toBeNull();
+	await expect(
+		fixture.t.query(api.automationRuns.listForAutomation, {
+			automationId: automation.id,
+			paginationOpts: { cursor: null, numItems: 2 },
+		}),
+	).rejects.toThrow("You must be signed in");
+});
+
+test("a run result remains readable when its destination chat is archived or removed", async () => {
+	const fixture = await createFixture();
+	const automation = await createAutomation(fixture);
+	const completed = await completeScheduledAssistantRun(
+		fixture,
+		automation,
+		"The full stored result.",
+	);
+	const runId = completed._id;
+	const result = await fixture.asOwner.query(api.automationRuns.getResult, {
+		runId,
+	});
+	expect(result).toMatchObject({
+		resultText: "The full stored result.",
+		chatAvailable: true,
+	});
+	const chatId = await fixture.t.run(async (ctx) => {
+		const chat = await ctx.db
+			.query("chats")
+			.withIndex("by_ownerTokenIdentifier_and_chatId", (q) =>
+				q
+					.eq("ownerTokenIdentifier", ownerIdentity.tokenIdentifier)
+					.eq("chatId", automation.chatId),
+			)
+			.unique();
+		if (!chat) throw new Error("Expected the automation chat");
+		await ctx.db.patch(chat._id, { isArchived: true });
+		return chat._id;
+	});
+	expect(
+		await fixture.asOwner.query(api.automationRuns.getResult, { runId }),
+	).toMatchObject({
+		resultText: "The full stored result.",
+		chatAvailable: false,
+	});
+	await fixture.t.run((ctx) => ctx.db.delete(chatId));
+	expect(
+		await fixture.asOwner.query(api.automationRuns.getResult, { runId }),
+	).toMatchObject({
+		resultText: "The full stored result.",
+		chatAvailable: false,
+	});
+});

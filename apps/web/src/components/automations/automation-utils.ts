@@ -48,7 +48,7 @@ export function getAutomationSchedulePeriodLabel({
 	schedule: AutomationSchedule;
 }) {
 	const kind = getAutomationScheduleKind(schedule);
-	const label = kind === "monthly" ? "Monthly" : scheduleLabelsByValue[kind];
+	const label = getAutomationScheduleKindLabel(kind);
 	const startAt = getAutomationScheduleStartAt(schedule);
 	const timezone = schedule.timezone;
 	const time = getTimeFormatter(timezone).format(startAt);
@@ -62,4 +62,20 @@ export function getAutomationSchedulePeriodLabel({
 	}
 
 	return `${label} at ${time}`;
+}
+
+export function getAutomationScheduleKindLabel(kind: AutomationScheduleKind) {
+	return kind === "monthly" ? "Monthly" : scheduleLabelsByValue[kind];
+}
+
+export function formatAutomationRunTime(
+	value: number,
+	timezone: string,
+	now = Date.now(),
+) {
+	const dateFormatter = getDateFormatter(timezone);
+	const day = dateFormatter.format(value);
+	const today = dateFormatter.format(now);
+	const label = day === today ? "Today" : day;
+	return `${label} at ${getTimeFormatter(timezone).format(value)}`;
 }

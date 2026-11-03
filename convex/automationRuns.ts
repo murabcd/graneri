@@ -7,6 +7,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { getOwnedActiveChatById } from "./assistantRunLifecycle";
+import { requireOwnedAutomation } from "./automationAccess";
 import {
 	automationDeliveryStatusValidator,
 	automationRunReasonValidator,
@@ -42,30 +44,32 @@ const automationNotificationValidator = v.object({
 	chatId: v.string(),
 });
 
+const toRunSummary = (run: Doc<"automationRuns">, title: string) => ({
+	id: run._id,
+	automationId: run.automationId,
+	title,
+	chatId: run.chatId,
+	scheduledFor: run.scheduledFor,
+	reason: run.reason,
+	status: run.status,
+	deliveryStatus: run.deliveryStatus ?? null,
+	resultSummary: run.resultSummary ?? null,
+	error: run.error ?? null,
+	isUnread: run.isUnread,
+	startedAt: run.startedAt,
+	completedAt: run.completedAt ?? null,
+});
+
 const toRunItem = async (
 	ctx: QueryCtx | MutationCtx,
 	run: Doc<"automationRuns">,
 ) => {
 	const automation = await ctx.db.get(run.automationId);
-	return {
-		id: run._id,
-		automationId: run.automationId,
-		title: automation?.title ?? "Deleted automation",
-		chatId: run.chatId,
-		scheduledFor: run.scheduledFor,
-		reason: run.reason,
-		status: run.status,
-		deliveryStatus: run.deliveryStatus ?? null,
-		resultSummary: run.resultSummary ?? null,
-		error: run.error ?? null,
-		isUnread: run.isUnread,
-		startedAt: run.startedAt,
-		completedAt: run.completedAt ?? null,
-	};
+	return toRunSummary(run, automation?.title ?? "Deleted automation");
 };
 
 const requireOwnedRun = async (
-	ctx: MutationCtx,
+	ctx: QueryCtx | MutationCtx,
 	ownerTokenIdentifier: string,
 	runId: Id<"automationRuns">,
 ) => {
@@ -103,6 +107,70 @@ export const list = query({
 		return {
 			...result,
 			page: await Promise.all(result.page.map((run) => toRunItem(ctx, run))),
+		};
+	},
+});
+
+// Definition history includes runs archived from the inbox.
+export const listForAutomation = query({
+	args: {
+		automationId: v.id("automations"),
+		paginationOpts: paginationOptsValidator,
+	},
+	returns: paginationResultValidator(automationRunItemValidator),
+	handler: async (ctx, args) => {
+		const identity = await requireIdentity(ctx);
+		const automation = await requireOwnedAutomation(
+			ctx,
+			identity.tokenIdentifier,
+			args.automationId,
+		);
+		const result = await ctx.db
+			.query("automationRuns")
+			.withIndex("by_automationId_and_scheduledFor", (q) =>
+				q.eq("automationId", automation._id),
+			)
+			.order("desc")
+			.paginate(args.paginationOpts);
+		return {
+			...result,
+			page: result.page.map((run) => toRunSummary(run, automation.title)),
+		};
+	},
+});
+
+export const getResult = query({
+	args: { runId: v.id("automationRuns") },
+	returns: v.union(
+		v.null(),
+		automationRunItemValidator.extend({
+			resultText: v.union(v.string(), v.null()),
+			chatAvailable: v.boolean(),
+		}),
+	),
+	handler: async (ctx, args) => {
+		const identity = await requireIdentity(ctx);
+		const run = await requireOwnedRun(
+			ctx,
+			identity.tokenIdentifier,
+			args.runId,
+		);
+		if (!run) return null;
+		const automation = await requireOwnedAutomation(
+			ctx,
+			identity.tokenIdentifier,
+			run.automationId,
+		);
+		const chat = await getOwnedActiveChatById(
+			ctx,
+			identity.tokenIdentifier,
+			run.workspaceId,
+			run.chatId,
+		);
+		return {
+			...toRunSummary(run, automation.title),
+			resultText: run.resultText ?? null,
+			chatAvailable: chat !== null,
 		};
 	},
 });

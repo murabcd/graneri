@@ -55,6 +55,7 @@ import type * as assistantRunWorkflow from "../assistantRunWorkflow.js";
 import type * as assistantRunWorkflowManager from "../assistantRunWorkflowManager.js";
 import type * as assistantRuns from "../assistantRuns.js";
 import type * as auth from "../auth.js";
+import type * as automationAccess from "../automationAccess.js";
 import type * as automationDeliveryActions from "../automationDeliveryActions.js";
 import type * as automationDeliveryScheduling from "../automationDeliveryScheduling.js";
 import type * as automationDeliveryWorkflow from "../automationDeliveryWorkflow.js";
@@ -227,6 +228,7 @@ declare const fullApi: ApiFromModules<{
   assistantRunWorkflowManager: typeof assistantRunWorkflowManager;
   assistantRuns: typeof assistantRuns;
   auth: typeof auth;
+  automationAccess: typeof automationAccess;
   automationDeliveryActions: typeof automationDeliveryActions;
   automationDeliveryScheduling: typeof automationDeliveryScheduling;
   automationDeliveryWorkflow: typeof automationDeliveryWorkflow;

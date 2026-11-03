@@ -1,24 +1,7 @@
 "use client";
 
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from "@workspace/ui/components/alert-dialog";
 import { Button } from "@workspace/ui/components/button";
 import { Card, CardContent } from "@workspace/ui/components/card";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from "@workspace/ui/components/dropdown-menu";
 import {
 	Empty,
 	EmptyContent,
@@ -28,40 +11,38 @@ import {
 	EmptyTitle,
 } from "@workspace/ui/components/empty";
 import { cn } from "cn";
-import {
-	Clock,
-	MoreHorizontal,
-	Pause,
-	Pencil,
-	Play,
-	Trash2,
-} from "lucide-react";
-import * as React from "react";
+import { Clock, Pause } from "lucide-react";
+import type * as React from "react";
 import { PageTitle } from "@/components/layout/page-title";
 import {
 	groupItemsByRelativeDate,
 	RELATIVE_DATE_GROUP_SECTIONS,
 } from "@/lib/group-by-relative-date";
+import { AutomationActionsMenu } from "./automation-actions-menu";
 import { AutomationDetailsSheet } from "./automation-details-sheet";
 import type { AutomationListItem } from "./automation-types";
 import { getAutomationSchedulePeriodLabel } from "./automation-utils";
 
 export type AutomationsPageProps = {
 	automations: AutomationListItem[] | undefined;
+	projects: React.ComponentProps<typeof AutomationDetailsSheet>["projects"];
 	isDesktopMac: boolean;
 	onCreateAutomation: () => void;
 	onDeleteAutomation: (automationId: AutomationListItem["id"]) => void;
 	onEditAutomation: (automationId: AutomationListItem["id"]) => void;
+	onOpenChat: (chatId: string) => void;
 	onRunAutomationNow: (automationId: AutomationListItem["id"]) => Promise<void>;
 	onToggleAutomationPaused: (automationId: AutomationListItem["id"]) => void;
 };
 
 export function AutomationsPage({
 	automations,
+	projects,
 	isDesktopMac,
 	onCreateAutomation,
 	onDeleteAutomation,
 	onEditAutomation,
+	onOpenChat,
 	onRunAutomationNow,
 	onToggleAutomationPaused,
 }: AutomationsPageProps) {
@@ -94,8 +75,10 @@ export function AutomationsPage({
 					{automations === undefined ? null : automations.length > 0 ? (
 						<AutomationsList
 							automations={automations}
+							projects={projects}
 							onDeleteAutomation={onDeleteAutomation}
 							onEditAutomation={onEditAutomation}
+							onOpenChat={onOpenChat}
 							onRunAutomationNow={onRunAutomationNow}
 							onToggleAutomationPaused={onToggleAutomationPaused}
 						/>
@@ -125,14 +108,18 @@ export function AutomationsPage({
 
 function AutomationsList({
 	automations,
+	projects,
 	onDeleteAutomation,
 	onEditAutomation,
+	onOpenChat,
 	onRunAutomationNow,
 	onToggleAutomationPaused,
 }: {
 	automations: AutomationListItem[];
+	projects: AutomationsPageProps["projects"];
 	onDeleteAutomation: (automationId: AutomationListItem["id"]) => void;
 	onEditAutomation: (automationId: AutomationListItem["id"]) => void;
+	onOpenChat: (chatId: string) => void;
 	onRunAutomationNow: (automationId: AutomationListItem["id"]) => Promise<void>;
 	onToggleAutomationPaused: (automationId: AutomationListItem["id"]) => void;
 }) {
@@ -162,8 +149,10 @@ function AutomationsList({
 								<AutomationListItemRow
 									key={automation.id}
 									automation={automation}
+									projects={projects}
 									onDeleteAutomation={onDeleteAutomation}
 									onEditAutomation={onEditAutomation}
+									onOpenChat={onOpenChat}
 									onRunAutomationNow={onRunAutomationNow}
 									onToggleAutomationPaused={onToggleAutomationPaused}
 								/>
@@ -178,124 +167,63 @@ function AutomationsList({
 
 function AutomationListItemRow({
 	automation,
+	projects,
 	onDeleteAutomation,
 	onEditAutomation,
+	onOpenChat,
 	onRunAutomationNow,
 	onToggleAutomationPaused,
 }: {
 	automation: AutomationListItem;
+	projects: AutomationsPageProps["projects"];
 	onDeleteAutomation: (automationId: AutomationListItem["id"]) => void;
 	onEditAutomation: (automationId: AutomationListItem["id"]) => void;
+	onOpenChat: (chatId: string) => void;
 	onRunAutomationNow: (automationId: AutomationListItem["id"]) => Promise<void>;
 	onToggleAutomationPaused: (automationId: AutomationListItem["id"]) => void;
 }) {
-	const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false);
-	const [isRunningNow, setIsRunningNow] = React.useState(false);
 	const authorName = automation.authorName?.trim() || "Unknown user";
-	const handleRunNow = React.useCallback(async () => {
-		if (isRunningNow) {
-			return;
-		}
-
-		setIsRunningNow(true);
-		try {
-			await onRunAutomationNow(automation.id);
-		} finally {
-			setIsRunningNow(false);
-		}
-	}, [automation.id, isRunningNow, onRunAutomationNow]);
 
 	return (
-		<>
-			<div className="group flex items-center rounded-lg p-1 transition-colors hover:bg-accent has-[[data-automation-actions]:focus-visible]:bg-transparent has-[[data-automation-actions]:hover]:bg-transparent">
-				<AutomationDetailsSheet
-					automation={automation}
-					onEditAutomation={onEditAutomation}
+		<div className="group flex items-center rounded-lg p-1 transition-colors hover:bg-accent has-[[data-automation-actions]:focus-visible]:bg-transparent has-[[data-automation-actions]:hover]:bg-transparent">
+			<AutomationDetailsSheet
+				automation={automation}
+				projects={projects}
+				onEditAutomation={onEditAutomation}
+				onOpenChat={onOpenChat}
+			>
+				<button
+					type="button"
+					className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg p-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
 				>
-					<button
-						type="button"
-						className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg p-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						<div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
-							{automation.isPaused ? (
-								<Pause className="size-4" />
-							) : (
-								<Clock className="size-4" />
-							)}
-						</div>
-						<div className="min-w-0 flex-1">
-							<div className="truncate text-sm font-medium">
-								{automation.title}
-							</div>
-							<div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-								<span className="truncate">{authorName}</span>
-								<span aria-hidden="true">·</span>
-								<span className="truncate">
-									{getAutomationSchedulePeriodLabel(automation)}
-								</span>
-							</div>
-						</div>
-					</button>
-				</AutomationDetailsSheet>
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<button
-							type="button"
-							data-automation-actions
-							className="flex aspect-square size-5 cursor-pointer items-center justify-center rounded-md p-0 text-muted-foreground opacity-0 outline-hidden transition-[color,opacity] group-hover:opacity-100 hover:bg-accent hover:text-accent-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:opacity-100 data-[state=open]:text-foreground"
-							aria-label={`Open actions for ${automation.title}`}
-						>
-							<MoreHorizontal className="size-4" />
-						</button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end">
-						<DropdownMenuItem onSelect={() => onEditAutomation(automation.id)}>
-							<Pencil className="size-4" />
-							Edit
-						</DropdownMenuItem>
-						<DropdownMenuItem
-							disabled={isRunningNow}
-							onSelect={() => void handleRunNow()}
-						>
-							<Play className="size-4" />
-							{isRunningNow ? "Running" : "Run now"}
-						</DropdownMenuItem>
-						<DropdownMenuItem
-							onSelect={() => onToggleAutomationPaused(automation.id)}
-						>
+					<div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+						{automation.isPaused ? (
 							<Pause className="size-4" />
-							{automation.isPaused ? "Resume" : "Pause"}
-						</DropdownMenuItem>
-						<DropdownMenuSeparator />
-						<DropdownMenuItem
-							variant="destructive"
-							onSelect={() => setConfirmDeleteOpen(true)}
-						>
-							<Trash2 className="size-4" />
-							Delete
-						</DropdownMenuItem>
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</div>
-			<AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-						<AlertDialogDescription>
-							This action cannot be undone. This will delete your automation.
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction
-							onClick={() => onDeleteAutomation(automation.id)}
-							className="bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40"
-						>
-							Delete
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
-		</>
+						) : (
+							<Clock className="size-4" />
+						)}
+					</div>
+					<div className="min-w-0 flex-1">
+						<div className="truncate text-sm font-medium">
+							{automation.title}
+						</div>
+						<div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+							<span className="truncate">{authorName}</span>
+							<span aria-hidden="true">·</span>
+							<span className="truncate">
+								{getAutomationSchedulePeriodLabel(automation)}
+							</span>
+						</div>
+					</div>
+				</button>
+			</AutomationDetailsSheet>
+			<AutomationActionsMenu
+				automation={automation}
+				onDeleteAutomation={onDeleteAutomation}
+				onEditAutomation={onEditAutomation}
+				onRunAutomationNow={onRunAutomationNow}
+				onToggleAutomationPaused={onToggleAutomationPaused}
+			/>
+		</div>
 	);
 }

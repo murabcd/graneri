@@ -2082,6 +2082,8 @@ function createAppShellContentView({
 	if (controller.currentView === "automation") {
 		return {
 			kind: "automation",
+			projects: controller.projects,
+			onOpenChat: controller.handleOpenChat,
 			automations: controller.automations,
 			isDesktopMac: controller.isDesktopMac,
 			onCreateAutomation: controller.handleCreateAutomationOpen,

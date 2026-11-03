@@ -91,22 +91,43 @@ The Automations route preloads the dialog entry after the page commits, keeping
 the dependency graph out of unrelated initial routes while allowing the first
 open on the Automations page to bypass the lazy Suspense boundary.
 
-## Definition details
+## Summary drawer
 
 Automation list rows open a floating right drawer without navigating to a result chat.
 
-[[apps/web/src/components/automations/automation-details-sheet.tsx]] presents the
-live definition's prompt, status, schedule, timezone, next and last run, scope,
-destination, notification policy, and optional stop condition. The drawer shares
-the floating sheet geometry and bottom scroll fade with the shortcut reference.
-Definition fields and date formatting mount inside the drawer content, keeping
-that work out of closed list rows.
+[[apps/web/src/components/automations/automation-details-sheet.tsx]] presents a
+plain Summary header and an Edit automation footer. Read-only
+[[apps/web/src/components/automations/automation-summary-fields.tsx]] content
+shows collapsible Status (state, next run, last run), then Details (cloud execution,
+project, repeat interval, model, reasoning). Plain values retain the active status
+dot without badge backgrounds. Sections reuse
+[[packages/ui/src/components/summary-section.tsx]] with the chat summary's
+disclosure behavior. The sheet variant uses typography, row sizing, and section
+spacing from [[packages/ui/src/lib/reference-sheet-styles.ts]], shared with
+[[apps/web/src/components/sidebar/keyboard-shortcuts-sheet.tsx]]. Dates use the schedule timezone.
+Project names reuse the app shell's loaded project list and model labels come
+from the shared model catalog. The drawer shares the floating sheet geometry
+and bottom scroll fade with the shortcut reference. Project-name resolution,
+date formatting, and history queries mount only when the drawer opens.
+
+[[apps/web/src/components/automations/automation-results.tsx]] renders a compact
+collapsible Previous runs list below those fields, including the latest run. Rows show run
+state, title, project context, and relative age; expanding a row fetches its
+stored result without replacing the definition summary.
+[[convex/automationRuns.ts]] exposes owner-authorized `listForAutomation` and
+`getResult` queries. History uses the automation/scheduled-time index and cursor
+pagination, including runs archived from the inbox. Only the expanded row loads
+full result text. Open chat is offered only while that run's owned, active
+chat still exists. [[convex/automationAccess.ts]] owns the shared definition
+ownership check. List rows retain
+[[apps/web/src/components/automations/automation-actions-menu.tsx]] for run,
+pause/resume, and delete actions; the summary drawer has no action menu.
 Closing restores focus to the row; Edit hands focus to the existing definition
 editor immediately on click, without waiting for the drawer exit animation.
 The closing drawer suppresses focus restoration so it cannot steal focus from
-the editor. A definition can be inspected before its first run or
-when its result chat is unavailable. Running a job and opening delivered results
-retain their existing execution and chat navigation paths.
+the editor. Empty history and query failures have explicit states; query failures
+can be retried without losing access to Edit. New and edit definition dialogs
+retain their existing content and behavior.
 
 ## Results and delivery
 

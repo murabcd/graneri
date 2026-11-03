@@ -30,6 +30,7 @@ import {
 	SheetTitle,
 } from "@workspace/ui/components/sheet";
 import { useOptionalSidebarShell } from "@workspace/ui/components/sidebar";
+import { SummarySection } from "@workspace/ui/components/summary-section";
 import {
 	Tooltip,
 	TooltipContent,
@@ -47,10 +48,7 @@ import { Clock3, FileText, Plus, X } from "lucide-react";
 import * as React from "react";
 import type { AutomationListItem } from "@/components/automations/automation-types";
 import { getAutomationSchedulePeriodLabel } from "@/components/automations/automation-utils";
-import {
-	ChatSummaryOverview,
-	ChatSummarySection,
-} from "@/components/chat/chat-summary-overview";
+import { ChatSummaryOverview } from "@/components/chat/chat-summary-overview";
 import {
 	DESKTOP_DOCKED_PANEL_DEFAULT_WIDTH,
 	DESKTOP_DOCKED_PANEL_MAX_WIDTH,
@@ -808,9 +806,9 @@ function AutomationSummarySection({
 	title: string;
 }) {
 	return (
-		<ChatSummarySection defaultOpen={defaultOpen} title={title}>
+		<SummarySection defaultOpen={defaultOpen} title={title}>
 			<div className="space-y-0.5">{children}</div>
-		</ChatSummarySection>
+		</SummarySection>
 	);
 }
 

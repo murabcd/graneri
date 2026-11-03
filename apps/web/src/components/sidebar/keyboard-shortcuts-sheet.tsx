@@ -9,6 +9,13 @@ import {
 	SheetHeader,
 	SheetTitle,
 } from "@workspace/ui/components/sheet";
+import {
+	REFERENCE_SHEET_ROW,
+	REFERENCE_SHEET_ROW_GROUP,
+	REFERENCE_SHEET_SECTION_GROUP,
+	REFERENCE_SHEET_SECTION_HEADING,
+} from "@workspace/ui/lib/reference-sheet-styles";
+import { cn } from "cn";
 import { Search } from "lucide-react";
 import * as React from "react";
 
@@ -93,21 +100,18 @@ export function KeyboardShortcutsSheet({
 					viewportClassName="scroll-fade-b px-4 pb-4 [--scroll-fade-reveal:2rem]"
 				>
 					{sections.length > 0 ? (
-						<div className="space-y-6">
+						<div className={REFERENCE_SHEET_SECTION_GROUP}>
 							{sections.map(({ section, shortcuts }) => (
 								<section key={section} aria-labelledby={`shortcuts-${section}`}>
 									<h2
 										id={`shortcuts-${section}`}
-										className="mb-2 text-xs font-medium text-muted-foreground"
+										className={cn("mb-2", REFERENCE_SHEET_SECTION_HEADING)}
 									>
 										{section}
 									</h2>
-									<div className="space-y-0.5">
+									<div className={REFERENCE_SHEET_ROW_GROUP}>
 										{shortcuts.map((shortcut) => (
-											<div
-												key={shortcut.id}
-												className="flex min-h-9 items-center justify-between gap-4 rounded-md text-sm text-foreground"
-											>
+											<div key={shortcut.id} className={REFERENCE_SHEET_ROW}>
 												<span>{shortcut.label}</span>
 												<KbdGroup className="shrink-0">
 													{shortcut.keys.map((key) => (
