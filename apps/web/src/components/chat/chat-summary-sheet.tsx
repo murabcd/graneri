@@ -46,6 +46,7 @@ import { cn } from "cn";
 import { useQuery } from "convex/react";
 import { Clock3, FileText, Plus, X } from "lucide-react";
 import * as React from "react";
+import { getAutomationStatusRows } from "@/components/automations/automation-summary-fields";
 import type { AutomationListItem } from "@/components/automations/automation-types";
 import { getAutomationSchedulePeriodLabel } from "@/components/automations/automation-utils";
 import { ChatSummaryOverview } from "@/components/chat/chat-summary-overview";
@@ -680,55 +681,6 @@ function SummaryNoteContent({
 	);
 }
 
-const automationDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
-	day: "numeric",
-	hour: "numeric",
-	minute: "2-digit",
-	month: "short",
-	year: "numeric",
-});
-
-const automationRelativeDayFormatter = new Intl.RelativeTimeFormat(undefined, {
-	numeric: "auto",
-});
-
-const automationTimeFormatter = new Intl.DateTimeFormat(undefined, {
-	hour: "numeric",
-	minute: "2-digit",
-});
-
-function formatAutomationTimestamp(value: number | null) {
-	if (!value) {
-		return "Never";
-	}
-
-	return automationDateTimeFormatter.format(new Date(value));
-}
-
-function formatAutomationNextRun(value: number | null) {
-	if (!value) {
-		return "Not scheduled";
-	}
-
-	const now = new Date();
-	const date = new Date(value);
-	const startOfToday = new Date(
-		now.getFullYear(),
-		now.getMonth(),
-		now.getDate(),
-	).getTime();
-	const startOfRunDay = new Date(
-		date.getFullYear(),
-		date.getMonth(),
-		date.getDate(),
-	).getTime();
-	const dayDiff = Math.round((startOfRunDay - startOfToday) / 86_400_000);
-	const dayLabel = automationRelativeDayFormatter.format(dayDiff, "day");
-	const timeLabel = automationTimeFormatter.format(date);
-
-	return `${dayLabel.charAt(0).toUpperCase()}${dayLabel.slice(1)} at ${timeLabel}`;
-}
-
 function AutomationSummaryContent({
 	automation,
 	chatTitle,
@@ -755,30 +707,13 @@ function AutomationSummaryContent({
 				</div>
 
 				<AutomationSummarySection title="Status">
-					<AutomationSummaryRow
-						label="Status"
-						value={
-							<span className="inline-flex min-w-0 items-center gap-2">
-								<span
-									className={cn(
-										"size-2 rounded-full",
-										automation.isPaused
-											? "bg-muted-foreground"
-											: "bg-emerald-500",
-									)}
-								/>
-								{automation.isPaused ? "Paused" : "Active"}
-							</span>
-						}
-					/>
-					<AutomationSummaryRow
-						label="Next run"
-						value={formatAutomationNextRun(automation.nextRunAt)}
-					/>
-					<AutomationSummaryRow
-						label="Last ran"
-						value={formatAutomationTimestamp(automation.lastRunAt)}
-					/>
+					{getAutomationStatusRows(automation).map((row) => (
+						<AutomationSummaryRow
+							key={row.label}
+							label={row.label}
+							value={row.value}
+						/>
+					))}
 				</AutomationSummarySection>
 
 				<AutomationSummarySection title="Details">

@@ -150,6 +150,33 @@ describe("NavHelp", () => {
 		).toBe("");
 	});
 
+	it("returns focus to the composer when the shortcut opened the sheet", async () => {
+		const input = userEvent.setup();
+
+		render(
+			<SidebarProvider>
+				<textarea aria-label="Composer" />
+				<NavHelp />
+			</SidebarProvider>,
+		);
+
+		const composer = screen.getByRole("textbox", { name: "Composer" });
+		composer.focus();
+		fireEvent.keyDown(composer, {
+			code: "Slash",
+			key: "/",
+			metaKey: true,
+		});
+		await screen.findByRole("heading", { name: "Keyboard shortcuts" });
+
+		await input.keyboard("{Escape}");
+
+		await waitFor(() => {
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(composer);
+		});
+	});
+
 	it("keeps keyboard shortcuts available in the desktop app", async () => {
 		isDesktopRuntimeMock.mockReturnValue(true);
 		const input = userEvent.setup();

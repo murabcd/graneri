@@ -156,19 +156,17 @@ export const getResult = query({
 			args.runId,
 		);
 		if (!run) return null;
-		const automation = await requireOwnedAutomation(
-			ctx,
-			identity.tokenIdentifier,
-			run.automationId,
-		);
-		const chat = await getOwnedActiveChatById(
-			ctx,
-			identity.tokenIdentifier,
-			run.workspaceId,
-			run.chatId,
-		);
+		const [summary, chat] = await Promise.all([
+			toRunItem(ctx, run),
+			getOwnedActiveChatById(
+				ctx,
+				identity.tokenIdentifier,
+				run.workspaceId,
+				run.chatId,
+			),
+		]);
 		return {
-			...toRunSummary(run, automation.title),
+			...summary,
 			resultText: run.resultText ?? null,
 			chatAvailable: chat !== null,
 		};

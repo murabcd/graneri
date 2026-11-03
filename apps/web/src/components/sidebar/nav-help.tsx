@@ -33,8 +33,25 @@ export function NavHelp() {
 	const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
 	const desktopDownloadInFlightRef = React.useRef(false);
 	const isDesktopApp = isDesktopRuntime();
+	// Escape returns focus to where the sheet was opened from. Opening from the
+	// help menu leaves no live focus target, so it falls back to the help button.
+	const shortcutsReturnFocusRef = React.useRef<Element | null>(null);
 	const openKeyboardShortcuts = React.useCallback(() => {
+		shortcutsReturnFocusRef.current = document.activeElement;
 		setShortcutsOpen(true);
+	}, []);
+	const returnFocusFromShortcuts = React.useCallback(() => {
+		const target = shortcutsReturnFocusRef.current;
+		shortcutsReturnFocusRef.current = null;
+		if (
+			target instanceof HTMLElement &&
+			target !== document.body &&
+			target.isConnected
+		) {
+			target.focus();
+		} else {
+			helpButtonRef.current?.focus();
+		}
 	}, []);
 	const {
 		preparePopoverOpen: prepareShortcutsOpen,
@@ -130,7 +147,7 @@ export function NavHelp() {
 			<KeyboardShortcutsSheet
 				open={shortcutsOpen}
 				onOpenChange={setShortcutsOpen}
-				onReturnFocus={() => helpButtonRef.current?.focus()}
+				onReturnFocus={returnFocusFromShortcuts}
 			/>
 		</>
 	);
