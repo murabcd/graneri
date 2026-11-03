@@ -111,6 +111,38 @@ export const resolveActiveAssistantMessageId = ({
 	);
 };
 
+/**
+ * The active reply this session renders from its own live stream, so its
+ * saved snapshot need not be subscribed to. A reply without visible streamed
+ * text still relies on the snapshot (for example after a refused replay).
+ */
+export const resolveLiveAssistantMessageId = ({
+	activeAssistantMessageId,
+	activeRun,
+	controllerMessages,
+	isStreaming,
+}: {
+	activeAssistantMessageId: string | null;
+	activeRun: RendererChatActiveRun | null;
+	controllerMessages: UIMessage[];
+	isStreaming: boolean;
+}) => {
+	if (
+		!isStreaming ||
+		!activeAssistantMessageId ||
+		activeRun?.assistantMessageId !== activeAssistantMessageId
+	) {
+		return null;
+	}
+	const liveMessage = controllerMessages.find(
+		(message) =>
+			message.id === activeAssistantMessageId && message.role === "assistant",
+	);
+	return hasRenderableChatMessageText(liveMessage)
+		? activeAssistantMessageId
+		: null;
+};
+
 export const mergeRendererChatSessionMessages = ({
 	activeAssistantMessageId,
 	controllerMessages,

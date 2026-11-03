@@ -125,8 +125,10 @@ export const useNoteDiscussionSession = ({
 		compactionActivity,
 		hasEarlierMessages,
 		isLoadingEarlierMessages,
+		isSyncingBodies,
 		loadEarlierMessages,
 		messages: storedMessages,
+		setLiveMessageId,
 	} = usePaginatedChatMessages({
 		chatId: hasStoredCurrentChat ? currentChatId : null,
 		workspaceId: activeWorkspaceId,
@@ -213,6 +215,7 @@ export const useNoteDiscussionSession = ({
 		),
 		isLoadingEarlierMessages,
 		isSettingsLoading,
+		isSyncingBodies,
 		latestNoteChat,
 		loadEarlierMessages,
 		noteChats,
@@ -221,6 +224,7 @@ export const useNoteDiscussionSession = ({
 		selectedModel,
 		selectedReasoningEffort: settings.reasoningEffort,
 		selectedServiceTier: settings.serviceTier,
+		setLiveMessageId,
 		storedMessages,
 	};
 };

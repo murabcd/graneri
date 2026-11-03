@@ -1,6 +1,7 @@
 "use node";
 
 import { openai } from "@ai-sdk/openai";
+import { createActiveStreamPartsUpdate } from "@workspace/ai/active-stream-parts-delta";
 import type { ArtifactSource } from "@workspace/ai/artifact-authoring-contract";
 import { createArtifactAuthoringTools } from "@workspace/ai/artifact-authoring-tool";
 import { buildChatAutomationContext } from "@workspace/ai/automation-tools";
@@ -404,20 +405,47 @@ export const runStep = internalAction({
 			await requireActiveRun();
 			let lastFlushAt = 0;
 			let stepUsage: LanguageModelUsage | undefined;
+			// What the snapshot holds after the last flush; null until the first
+			// flush, which replaces whatever an earlier step left there.
+			let persisted: { text: string; parts: UIMessage["parts"] } | null = null;
+			const createSnapshotUpdate = (message: UIMessage, text: string) => {
+				if (!persisted || !text.startsWith(persisted.text)) {
+					return {
+						type: "replace" as const,
+						text,
+						partsJson: JSON.stringify(message.parts),
+					};
+				}
+				const delta = text.slice(persisted.text.length);
+				const partsUpdate = createActiveStreamPartsUpdate(
+					persisted.parts,
+					message.parts,
+				);
+				return delta || partsUpdate
+					? {
+							type: "append" as const,
+							...(delta && { delta }),
+							...partsUpdate,
+						}
+					: null;
+			};
 			const persistSnapshot = async (message: UIMessage) => {
-				const persisted = await ctx.runMutation(
-					internal.assistantRunBackgroundState.replaceSnapshot,
+				lastFlushAt = Date.now();
+				const text = getHostedChatMessageText(message);
+				const update = createSnapshotUpdate(message, text);
+				if (!update) return;
+				const saved = await ctx.runMutation(
+					internal.assistantRunBackgroundState.persistSnapshot,
 					{
 						runId: args.runId,
 						assistantMessageId: args.assistantMessageId,
-						text: getHostedChatMessageText(message),
-						partsJson: JSON.stringify(message.parts),
+						update,
 					},
 				);
-				if (!persisted) {
+				if (!saved) {
 					throw new BackgroundRunStoppedError();
 				}
-				lastFlushAt = Date.now();
+				persisted = { text, parts: message.parts };
 			};
 
 			const execution = await withAssistantRunCancellation(

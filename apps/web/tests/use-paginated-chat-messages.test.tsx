@@ -1,4 +1,4 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { useQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -103,4 +103,39 @@ test("scopes every body subscription to the selected chat and stops subscription
 	});
 	rerender({ chatId: null });
 	expect(state.queries).toHaveBeenLastCalledWith({});
+});
+
+test("skips the saved body of a reply rendered live and resubscribes when the stream ends", () => {
+	state.headers = [
+		{ id: "live", role: "assistant", createdAt: 2 },
+		{ id: "saved", role: "assistant", createdAt: 1 },
+	];
+	state.bodies = { saved: message("saved", 1) };
+	const { result, rerender } = renderHook(() =>
+		usePaginatedChatMessages({ chatId: "chat", workspaceId }),
+	);
+	expect(result.current.isSyncingBodies).toBe(true);
+
+	act(() => result.current.setLiveMessageId("live"));
+	expect(Object.keys(state.queries.mock.lastCall?.[0] ?? {})).toEqual([
+		"saved",
+	]);
+	// The live reply is not a missing body, so loading state stays settled.
+	expect(result.current.isSyncingBodies).toBe(false);
+	expect(result.current.isLoadingFirstPage).toBe(false);
+	expect(result.current.messages.map((value) => value.id)).toEqual(["saved"]);
+
+	act(() => result.current.setLiveMessageId(null));
+	expect(Object.keys(state.queries.mock.lastCall?.[0] ?? {})).toEqual([
+		"live",
+		"saved",
+	]);
+	expect(result.current.isSyncingBodies).toBe(true);
+	state.bodies = { ...state.bodies, live: message("live", 2) };
+	rerender();
+	expect(result.current.isSyncingBodies).toBe(false);
+	expect(result.current.messages.map((value) => value.id)).toEqual([
+		"saved",
+		"live",
+	]);
 });

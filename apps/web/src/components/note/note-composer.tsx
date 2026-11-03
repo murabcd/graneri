@@ -518,6 +518,7 @@ const useNoteComposerController = ({
 		historyMarkerState,
 		isLoadingEarlierMessages,
 		isSettingsLoading,
+		isSyncingBodies,
 		latestNoteChat,
 		loadEarlierMessages,
 		noteChats,
@@ -526,6 +527,7 @@ const useNoteComposerController = ({
 		selectedModel,
 		selectedReasoningEffort,
 		selectedServiceTier,
+		setLiveMessageId,
 		storedMessages,
 	} = useNoteDiscussionSession({
 		activeWorkspaceId,
@@ -673,7 +675,9 @@ const useNoteComposerController = ({
 		buildContinuationRequestBody,
 		chatId: currentChatId,
 		contextLabel: "note chat",
+		isPersistedMessagesSyncing: isSyncingBodies,
 		localCapabilitySession,
+		onLiveAssistantMessageIdChange: setLiveMessageId,
 		onEditQueuedMessage: (queuedMessage) => {
 			setEditingMessageId(queuedMessage._id);
 			setMessage(queuedMessage.text);

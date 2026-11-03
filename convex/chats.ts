@@ -36,6 +36,7 @@ import {
 	cleanupAssistantRunSnapshots,
 	cleanupAssistantRunToolExecutions,
 } from "./assistantRunStateMachine";
+import { activeStreamAppendFields } from "./assistantRunStreamModel";
 import {
 	appendAssistantRunStream,
 	createAssistantRunStream,
@@ -1285,11 +1286,7 @@ export const updateActiveStream = mutation({
 		chatId: v.string(),
 		runId: v.id("assistantRuns"),
 		assistantMessageId: v.string(),
-		delta: v.optional(v.string()),
-		partsJson: v.optional(v.string()),
-		partsTextAppend: v.optional(
-			v.object({ index: v.number(), delta: v.string() }),
-		),
+		...activeStreamAppendFields,
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {

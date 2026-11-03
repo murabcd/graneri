@@ -35,7 +35,9 @@ import {
 	deleteAssistantRunSteerInputs,
 	loadPendingAssistantRunSteerMessages,
 } from "./assistantRunSteerInputState";
+import { activeStreamAppendFields } from "./assistantRunStreamModel";
 import {
+	appendAssistantRunStream,
 	createAssistantRunStream,
 	getActiveStreamForRun,
 	replaceAssistantRunStream,
@@ -278,12 +280,19 @@ export const getCompletedTitleContext = internalQuery({
 	},
 });
 
-export const replaceSnapshot = internalMutation({
+/** One Convex producer flush: incremental when possible, else a full replacement. */
+export const persistSnapshot = internalMutation({
 	args: {
 		runId: v.id("assistantRuns"),
 		assistantMessageId: v.string(),
-		text: v.string(),
-		partsJson: v.string(),
+		update: v.union(
+			v.object({
+				type: v.literal("replace"),
+				text: v.string(),
+				partsJson: v.string(),
+			}),
+			v.object({ type: v.literal("append"), ...activeStreamAppendFields }),
+		),
 	},
 	returns: v.boolean(),
 	handler: async (ctx, args) => {
@@ -296,11 +305,23 @@ export const replaceSnapshot = internalMutation({
 			return false;
 		}
 
-		await replaceAssistantRunStream(ctx, run, {
-			text: args.text,
-			partsJson: args.partsJson,
-		});
-		await syncAssistantRunToolCalls(ctx, run, args.partsJson);
+		const { update } = args;
+		if (update.type === "replace") {
+			await replaceAssistantRunStream(ctx, run, {
+				text: update.text,
+				partsJson: update.partsJson,
+			});
+		} else {
+			await appendAssistantRunStream(ctx, run, {
+				delta: update.delta,
+				partsJson: update.partsJson,
+				partsTextAppend: update.partsTextAppend,
+			});
+		}
+		// Tool calls change only with a structural parts replacement.
+		if (update.partsJson !== undefined) {
+			await syncAssistantRunToolCalls(ctx, run, update.partsJson);
+		}
 		return true;
 	},
 });

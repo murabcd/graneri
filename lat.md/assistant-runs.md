@@ -439,20 +439,36 @@ Text and tail are append-only; `appendChatPayload` in
 bounded by its delta plus one chunk. The snapshot is rewritten only on a
 structural change, which also resets the tail. Readers rebuild the latest parts
 by appending the tail to the snapshot's last text or reasoning part
-(`appendablePartIndex`). Web flushes go through `appendAssistantRunStream`; Convex
-producer checkpoints and generation boundaries replace the whole snapshot
-through `replaceAssistantRunStream` or `createAssistantRunStream`.
+(`appendablePartIndex`). Producer flushes go through `appendAssistantRunStream`;
+step checkpoints and generation boundaries replace the whole snapshot through
+`replaceAssistantRunStream` or `createAssistantRunStream`.
 
-The web persister in
+Both producers diff each flush against what they last persisted, using
+`createActiveStreamPartsUpdate` from
+[active-stream-parts-delta.mjs](../packages/ai/src/active-stream-parts-delta.mjs):
+the web persister in
 [hosted-chat-active-stream.mjs](../packages/ai/src/hosted-chat-active-stream.mjs)
-diffs each flush against the parts it last persisted, using
-[active-stream-parts-delta.mjs](../packages/ai/src/active-stream-parts-delta.mjs),
-which both sides share. It sends `partsTextAppend` when only the last text or
+and the Convex step action in [[convex/assistantRunActions.ts]] through
+`persistSnapshot`. A flush sends `partsTextAppend` when only the last text or
 reasoning part grew by a suffix, nothing when the parts are unchanged, and full
-`partsJson` otherwise. A generation transition clears that baseline, so the next
-flush is a full replacement. An append whose index differs from the saved
+`partsJson` otherwise. The Convex producer also replaces the snapshot when its
+denormalized text no longer extends the saved text, and on its first flush of a
+step. A web generation transition clears the web baseline, so the next flush is
+a full replacement. An append whose index differs from the saved
 `appendablePartIndex` is rejected (see Fail-closed snapshot writes). Streaming
-tool input and the Convex producer's step checkpoints still send full parts.
+tool input still sends full parts.
+
+Reactive readers of a live snapshot still receive the whole reply on every
+flush, so the renderer avoids that subscription when it already has the reply.
+`useRendererChatSession` reports the active reply that its own live stream
+renders with visible text, and
+[[apps/web/src/hooks/use-paginated-chat-messages.ts]] skips that message's
+`chatThreads.readMessage` body until the stream ends. A reply without visible
+live text, such as one whose replay was refused, keeps the snapshot as its
+fallback. While any other body is loading, the hook reports `isSyncingBodies`
+and the session does not let that incomplete saved list replace rendered
+messages, so resubscribing at stream end cannot drop the reply. Convex-produced
+replies have no live stream and still read the full snapshot.
 
 ## Run activity projection
 

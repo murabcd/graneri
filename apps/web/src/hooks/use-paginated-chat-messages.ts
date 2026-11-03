@@ -26,6 +26,10 @@ export const usePaginatedChatMessages = ({
 	chatId: string | null;
 	workspaceId: Id<"workspaces"> | null;
 }) => {
+	// A reply the caller already renders from its live stream. Its saved body
+	// changes on every stream flush, so subscribing would re-download the whole
+	// reply each time; it is skipped until the stream ends.
+	const [liveMessageId, setLiveMessageId] = React.useState<string | null>(null);
 	const pagination = usePaginatedQuery(
 		api.chatThreads.readPage,
 		chatId && workspaceId ? { chatId, workspaceId } : "skip",
@@ -35,11 +39,15 @@ export const usePaginatedChatMessages = ({
 		api.chatContextCompactions.getActivity,
 		chatId && workspaceId ? { chatId, workspaceId } : "skip",
 	);
+	const bodyHeaders = React.useMemo(
+		() => pagination.results.filter((message) => message.id !== liveMessageId),
+		[liveMessageId, pagination.results],
+	);
 	const bodyQueries = React.useMemo(
 		() =>
 			Object.fromEntries(
 				chatId && workspaceId
-					? pagination.results.map((message) => [
+					? bodyHeaders.map((message) => [
 							message.id,
 							{
 								query: api.chatThreads.readMessage,
@@ -48,7 +56,7 @@ export const usePaginatedChatMessages = ({
 						])
 					: [],
 			),
-		[chatId, workspaceId, pagination.results],
+		[chatId, workspaceId, bodyHeaders],
 	);
 	// useQueries erases each function's return type; all entries use this one API.
 	const bodies: Record<
@@ -57,14 +65,14 @@ export const usePaginatedChatMessages = ({
 	> = useQueries(bodyQueries);
 	const messages = React.useMemo(() => {
 		const loaded: StoredChatMessage[] = [];
-		for (const header of pagination.results) {
+		for (const header of bodyHeaders) {
 			const body = bodies[header.id];
 			if (body instanceof Error) throw body;
 			if (body) loaded.push(body);
 		}
 		return toChronologicalMessages(loaded);
-	}, [bodies, pagination.results]);
-	const isLoadingBodies = pagination.results.some(
+	}, [bodies, bodyHeaders]);
+	const isLoadingBodies = bodyHeaders.some(
 		(message) => bodies[message.id] === undefined,
 	);
 	const loadEarlierMessages = React.useCallback(() => {
@@ -81,10 +89,13 @@ export const usePaginatedChatMessages = ({
 		isLoadingEarlierMessages:
 			pagination.status === "LoadingMore" ||
 			(isLoadingBodies && messages.length > 0),
+		// The saved list is incomplete; it must not replace rendered messages.
+		isSyncingBodies: isLoadingBodies,
 		isLoadingFirstPage:
 			pagination.status === "LoadingFirstPage" ||
 			(isLoadingBodies && messages.length === 0),
 		loadEarlierMessages,
 		messages,
+		setLiveMessageId,
 	};
 };

@@ -566,11 +566,14 @@ test("background start atomically creates a Convex-owned run and finalizes its r
 		},
 	]);
 	expect(
-		await t.mutation(internal.assistantRunBackgroundState.replaceSnapshot, {
+		await t.mutation(internal.assistantRunBackgroundState.persistSnapshot, {
 			runId: run._id,
 			assistantMessageId: run.assistantMessageId,
-			text: "",
-			partsJson: pendingPartsJson,
+			update: {
+				type: "replace",
+				text: "",
+				partsJson: pendingPartsJson,
+			},
 		}),
 	).toBe(true);
 	const pendingToolCall = await t.run(async (ctx) =>
@@ -596,14 +599,42 @@ test("background start atomically creates a Convex-owned run and finalizes its r
 		},
 		{ type: "text", text: "Background answer." },
 	]);
+	// A flush that only extends the last text part sends just the suffix.
+	const parts: unknown[] = JSON.parse(partsJson);
 	expect(
-		await t.mutation(internal.assistantRunBackgroundState.replaceSnapshot, {
+		await t.mutation(internal.assistantRunBackgroundState.persistSnapshot, {
 			runId: run._id,
 			assistantMessageId: run.assistantMessageId,
-			text: "Background answer.",
-			partsJson,
+			update: {
+				type: "replace",
+				text: "Background",
+				partsJson: JSON.stringify([
+					...parts.slice(0, 2),
+					{ type: "text", text: "Background" },
+				]),
+			},
 		}),
 	).toBe(true);
+	expect(
+		await t.mutation(internal.assistantRunBackgroundState.persistSnapshot, {
+			runId: run._id,
+			assistantMessageId: run.assistantMessageId,
+			update: {
+				type: "append",
+				delta: " answer.",
+				partsTextAppend: { index: 2, delta: " answer." },
+			},
+		}),
+	).toBe(true);
+	expect(
+		await t.run(async (ctx) => {
+			const stream = await ctx.db
+				.query("chatActiveStreams")
+				.withIndex("by_runId", (q) => q.eq("runId", run._id))
+				.unique();
+			return stream ? await hydrateActiveStream(ctx, stream) : null;
+		}),
+	).toMatchObject({ text: "Background answer.", partsJson });
 	expect(
 		await t.mutation(internal.assistantRunBackgroundState.checkpointStep, {
 			runId: run._id,
@@ -717,11 +748,14 @@ test("background approval waits durably and failure cleans its runtime snapshot"
 		approval: { id: "approval-1" },
 		state: "approval-requested",
 	};
-	await t.mutation(internal.assistantRunBackgroundState.replaceSnapshot, {
+	await t.mutation(internal.assistantRunBackgroundState.persistSnapshot, {
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
-		text: "",
-		partsJson: JSON.stringify([approvalRequest]),
+		update: {
+			type: "replace",
+			text: "",
+			partsJson: JSON.stringify([approvalRequest]),
+		},
 	});
 
 	expect(
@@ -886,11 +920,14 @@ test("accepted steering waits for a pending decision and continues exactly once 
 		approval: { id: "approval-with-steer" },
 		state: "approval-requested",
 	};
-	await t.mutation(internal.assistantRunBackgroundState.replaceSnapshot, {
+	await t.mutation(internal.assistantRunBackgroundState.persistSnapshot, {
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
-		text: "",
-		partsJson: JSON.stringify([approvalRequest]),
+		update: {
+			type: "replace",
+			text: "",
+			partsJson: JSON.stringify([approvalRequest]),
+		},
 	});
 	await t.mutation(internal.assistantRunBackgroundState.checkpointStep, {
 		runId: run._id,
@@ -1058,11 +1095,14 @@ test("background steering completes the current generation and continues the sam
 		},
 		{ type: "text", text: "Partial answer" },
 	]);
-	await t.mutation(internal.assistantRunBackgroundState.replaceSnapshot, {
+	await t.mutation(internal.assistantRunBackgroundState.persistSnapshot, {
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
-		text: "Partial answer",
-		partsJson: currentGenerationPartsJson,
+		update: {
+			type: "replace",
+			text: "Partial answer",
+			partsJson: currentGenerationPartsJson,
+		},
 	});
 	expect(
 		await t.mutation(internal.assistantRunBackgroundState.checkpointStep, {
@@ -1224,11 +1264,14 @@ test("background steering completes the current generation and continues the sam
 		reasoningEncryptedContent: "encrypted-current-reasoning",
 	});
 	expect(
-		await t.mutation(internal.assistantRunBackgroundState.replaceSnapshot, {
+		await t.mutation(internal.assistantRunBackgroundState.persistSnapshot, {
 			runId: run._id,
 			assistantMessageId: "msg-assistant-before-steer",
-			text: "Stale answer",
-			partsJson: JSON.stringify([{ type: "text", text: "Stale answer" }]),
+			update: {
+				type: "replace",
+				text: "Stale answer",
+				partsJson: JSON.stringify([{ type: "text", text: "Stale answer" }]),
+			},
 		}),
 	).toBe(false);
 	await t.mutation(internal.assistantRunBackgroundState.fail, {

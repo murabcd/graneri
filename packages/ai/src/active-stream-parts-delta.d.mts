@@ -12,6 +12,15 @@ export declare const diffActiveStreamParts: (
 	next: readonly unknown[],
 ) => ActiveStreamPartsDiff;
 
+export type ActiveStreamPartsUpdate =
+	| { partsTextAppend: { index: number; delta: string } }
+	| { partsJson: string };
+
+export declare const createActiveStreamPartsUpdate: (
+	previous: readonly unknown[] | null,
+	next: readonly unknown[],
+) => ActiveStreamPartsUpdate | null;
+
 export declare const applyActiveStreamPartsTextAppend: (
 	parts: readonly unknown[],
 	index: number,

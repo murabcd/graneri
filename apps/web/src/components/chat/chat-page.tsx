@@ -361,8 +361,10 @@ const useChatPageController = ({
 		compactionActivity,
 		hasEarlierMessages,
 		isLoadingEarlierMessages,
+		isSyncingBodies,
 		loadEarlierMessages,
 		messages: storedMessages,
+		setLiveMessageId,
 	} = usePaginatedChatMessages({
 		chatId,
 		workspaceId: activeWorkspaceId,
@@ -460,7 +462,9 @@ const useChatPageController = ({
 		chatId,
 		contextLabel: "chat",
 		isExternallyBlocked: isAutomationRunning,
+		isPersistedMessagesSyncing: isSyncingBodies,
 		localCapabilitySession,
+		onLiveAssistantMessageIdChange: setLiveMessageId,
 		onEditQueuedMessage: (queuedMessage) => {
 			const editDraft = getQueuedChatComposerEditDraft(queuedMessage);
 			setEditingMessageId(queuedMessage._id);

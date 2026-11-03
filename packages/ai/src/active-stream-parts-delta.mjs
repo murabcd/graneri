@@ -54,6 +54,21 @@ export const diffActiveStreamParts = (previous, next) => {
 	return delta ? { kind: "append", index, delta } : { kind: "unchanged" };
 };
 
+/**
+ * Mutation fields for the parts half of one flush: nothing when unchanged,
+ * the appended suffix for text-only growth, and every part otherwise.
+ */
+export const createActiveStreamPartsUpdate = (previous, next) => {
+	const diff = diffActiveStreamParts(previous, next);
+	if (diff.kind === "unchanged") {
+		return null;
+	}
+	if (diff.kind === "append") {
+		return { partsTextAppend: { index: diff.index, delta: diff.delta } };
+	}
+	return { partsJson: JSON.stringify(next) };
+};
+
 /** Rebuilds the latest parts from a structural snapshot plus appended text. */
 export const applyActiveStreamPartsTextAppend = (parts, index, text) => {
 	if (!text) {

@@ -7,7 +7,10 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { appendAssistantRunEvent } from "./assistantRunEvents";
-import type { ActiveStreamContent } from "./assistantRunStreamModel";
+import type {
+	ActiveStreamAppend,
+	ActiveStreamContent,
+} from "./assistantRunStreamModel";
 import {
 	appendChatContent,
 	readChatContent,
@@ -245,18 +248,14 @@ export const replaceAssistantRunStream = async (
 };
 
 /**
- * Applies one web producer flush atomically. `delta` and `partsTextAppend`
+ * Applies one producer flush atomically. `delta` and `partsTextAppend`
  * touch only the last chunk of their append-only payloads; `partsJson`
  * replaces the parts snapshot on a structural change.
  */
 export const appendAssistantRunStream = async (
 	ctx: MutationCtx,
 	run: Doc<"assistantRuns">,
-	args: {
-		delta?: string;
-		partsJson?: string;
-		partsTextAppend?: { index: number; delta: string };
-	},
+	args: ActiveStreamAppend,
 ) => {
 	if (args.partsTextAppend !== undefined && args.partsJson !== undefined) {
 		throw new ConvexError({

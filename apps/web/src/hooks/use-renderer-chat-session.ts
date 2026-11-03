@@ -26,7 +26,10 @@ import { applyPendingBranchReplacement } from "@/lib/chat-thread";
 import { executeDesktopLocalToolCall } from "@/lib/desktop-local-tool-call";
 import { recoverPendingLocalCapabilityToolCalls } from "@/lib/local-capability-run-recovery";
 import { logError } from "@/lib/logger";
-import { prepareRendererUserQuestionMessages } from "@/lib/renderer-chat-session";
+import {
+	prepareRendererUserQuestionMessages,
+	resolveLiveAssistantMessageId,
+} from "@/lib/renderer-chat-session";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useChatInteractionSession } from "./use-chat-interaction-session";
@@ -95,7 +98,9 @@ export const useRendererChatSession = ({
 	contextLabel,
 	isExternallyBlocked = false,
 	localCapabilitySession,
+	isPersistedMessagesSyncing = false,
 	onEditQueuedMessage,
+	onLiveAssistantMessageIdChange,
 	persistedMessages,
 	resumeEnabled = true,
 	stopExternalRun,
@@ -110,6 +115,10 @@ export const useRendererChatSession = ({
 	isExternallyBlocked?: boolean;
 	localCapabilitySession: LocalCapabilitySession | null;
 	onEditQueuedMessage: (message: QueuedFollowUpMessage) => void;
+	/** Saved bodies are still loading, so `persistedMessages` is incomplete. */
+	isPersistedMessagesSyncing?: boolean;
+	/** Receives the reply rendered from this session's live stream. */
+	onLiveAssistantMessageIdChange?: (messageId: string | null) => void;
 	persistedMessages: UIMessage[];
 	resumeEnabled?: boolean;
 	stopExternalRun?: () => Promise<boolean>;
@@ -288,7 +297,7 @@ export const useRendererChatSession = ({
 			return;
 		}
 
-		if (isChatRequestPending) {
+		if (isChatRequestPending || isPersistedMessagesSyncing) {
 			return;
 		}
 
@@ -317,10 +326,29 @@ export const useRendererChatSession = ({
 		activeAssistantMessageId,
 		chatId,
 		isChatRequestPending,
+		isPersistedMessagesSyncing,
 		sessionPersistedMessages,
 		persistedMessagesSeedKey,
 		setMessages,
 	]);
+	const liveAssistantMessageId = React.useMemo(
+		() =>
+			resolveLiveAssistantMessageId({
+				activeAssistantMessageId,
+				activeRun,
+				controllerMessages,
+				isStreaming: isAiRequestPending,
+			}),
+		[
+			activeAssistantMessageId,
+			activeRun,
+			controllerMessages,
+			isAiRequestPending,
+		],
+	);
+	React.useEffect(() => {
+		onLiveAssistantMessageIdChange?.(liveAssistantMessageId);
+	}, [liveAssistantMessageId, onLiveAssistantMessageIdChange]);
 
 	const steerMessageIds = React.useMemo(
 		() => [

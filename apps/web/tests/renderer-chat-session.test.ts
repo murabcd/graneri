@@ -4,6 +4,7 @@ import {
 	mergeRendererChatSessionMessages,
 	prepareRendererUserQuestionMessages,
 	resolveActiveAssistantMessageId,
+	resolveLiveAssistantMessageId,
 	shouldAutomaticallyContinueRendererChat,
 } from "../src/lib/renderer-chat-session";
 
@@ -18,6 +19,34 @@ const message = (
 });
 
 describe("renderer chat session", () => {
+	it("treats only the active reply with visible streamed text as live", () => {
+		const activeRun = { assistantMessageId: "assistant-1" };
+		const live = message("assistant-1", "assistant", "Streaming");
+		const resolve = (
+			overrides: Partial<Parameters<typeof resolveLiveAssistantMessageId>[0]>,
+		) =>
+			resolveLiveAssistantMessageId({
+				activeAssistantMessageId: "assistant-1",
+				activeRun,
+				controllerMessages: [live],
+				isStreaming: true,
+				...overrides,
+			});
+
+		expect(resolve({})).toBe("assistant-1");
+		expect(resolve({ isStreaming: false })).toBeNull();
+		expect(resolve({ activeRun: null })).toBeNull();
+		// A refused replay leaves no visible live text; keep the saved snapshot.
+		expect(
+			resolve({
+				controllerMessages: [message("assistant-1", "assistant", "")],
+			}),
+		).toBeNull();
+		expect(
+			resolve({ activeRun: { assistantMessageId: "assistant-2" } }),
+		).toBeNull();
+	});
+
 	it("keeps a durable run active while local text exists between requests", () => {
 		const assistantMessage = message("assistant-1", "assistant", "Complete");
 

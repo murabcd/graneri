@@ -1,4 +1,4 @@
-import { diffActiveStreamParts } from "./active-stream-parts-delta.mjs";
+import { createActiveStreamPartsUpdate } from "./active-stream-parts-delta.mjs";
 import { createHostedChatStreamBroadcast } from "./hosted-chat-stream-broadcast.mjs";
 import { createHostedTurnInputBuffer } from "./hosted-chat-turn-input-buffer.mjs";
 
@@ -198,7 +198,9 @@ export class HostedActiveChatStreamPersister {
 			this.#buffer = "";
 			this.#parts = null;
 			const partsUpdate =
-				parts === null ? null : this.#createPartsUpdate(parts);
+				parts === null
+					? null
+					: createActiveStreamPartsUpdate(this.#persistedParts, parts);
 			if (!delta && !partsUpdate) {
 				continue;
 			}
@@ -214,20 +216,6 @@ export class HostedActiveChatStreamPersister {
 				this.#persistedParts = parts;
 			}
 		}
-	}
-
-	// Text-only growth sends the suffix; any structural change sends every part.
-	#createPartsUpdate(parts) {
-		const diff = diffActiveStreamParts(this.#persistedParts, parts);
-		if (diff.kind === "unchanged") {
-			return null;
-		}
-		if (diff.kind === "append") {
-			return {
-				partsTextAppend: { index: diff.index, delta: diff.delta },
-			};
-		}
-		return { partsJson: stringifyToolPayload(parts) };
 	}
 
 	async finish() {

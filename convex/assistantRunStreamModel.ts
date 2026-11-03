@@ -15,3 +15,15 @@ export const activeStreamContentValidator = v.object({
 });
 
 export type ActiveStreamContent = Infer<typeof activeStreamContentValidator>;
+
+/** One incremental flush; see `appendAssistantRunStream`. */
+export const activeStreamAppendFields = {
+	delta: v.optional(v.string()),
+	partsJson: v.optional(v.string()),
+	partsTextAppend: v.optional(
+		v.object({ index: v.number(), delta: v.string() }),
+	),
+};
+
+const activeStreamAppendValidator = v.object(activeStreamAppendFields);
+export type ActiveStreamAppend = Infer<typeof activeStreamAppendValidator>;
