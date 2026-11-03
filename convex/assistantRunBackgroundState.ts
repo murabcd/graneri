@@ -38,7 +38,7 @@ import {
 import {
 	createAssistantRunStream,
 	getActiveStreamForRun,
-	updateAssistantRunStream,
+	replaceAssistantRunStream,
 } from "./assistantRunStreamState";
 import { requireAssistantRunUserQuestion } from "./assistantRunUserQuestions";
 import { saveMessageForOwnerInternal } from "./chats";
@@ -296,7 +296,7 @@ export const replaceSnapshot = internalMutation({
 			return false;
 		}
 
-		await updateAssistantRunStream(ctx, run, {
+		await replaceAssistantRunStream(ctx, run, {
 			text: args.text,
 			partsJson: args.partsJson,
 		});
@@ -338,7 +338,7 @@ export const checkpointStep = internalMutation({
 			return false;
 		}
 
-		await updateAssistantRunStream(ctx, run, {
+		await replaceAssistantRunStream(ctx, run, {
 			text: args.text,
 			partsJson: args.partsJson,
 		});

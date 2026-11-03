@@ -33,6 +33,10 @@
     "vitest": "^4.1.9"
   },
   "exports": {
+    "./active-stream-parts-delta": {
+      "types": "./src/active-stream-parts-delta.d.mts",
+      "import": "./src/active-stream-parts-delta.mjs"
+    },
     "./assistant-generation-context": {
       "types": "./src/assistant-generation-context.d.mts",
       "import": "./src/assistant-generation-context.mjs"

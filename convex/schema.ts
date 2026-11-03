@@ -20,6 +20,7 @@ import {
 	stopReasonValidator,
 } from "./assistantRunModel";
 import { assistantRunSteerInputTableValidator } from "./assistantRunSteerInputModel";
+import { activeStreamContentValidator } from "./assistantRunStreamModel";
 import {
 	automationAppSourceProviderValidator,
 	automationDeliveryPolicyValidator,
@@ -950,7 +951,7 @@ export default defineSchema({
 		runId: v.id("assistantRuns"),
 		chatId: v.id("chats"),
 		assistantMessageId: v.string(),
-		contentId: v.id("chatContents"),
+		content: activeStreamContentValidator,
 		hasContent: v.boolean(),
 		updatedAt: v.number(),
 	})

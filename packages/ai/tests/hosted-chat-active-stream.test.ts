@@ -127,6 +127,81 @@ describe("hosted active chat stream", () => {
 		});
 	});
 
+	it("sends text-only part growth as an append and structural changes in full", async () => {
+		const updateActiveStream = vi.fn().mockResolvedValue(undefined);
+		const transitionActiveStreamGeneration = vi
+			.fn()
+			.mockResolvedValue(undefined);
+		const persister = new HostedActiveChatStreamPersister({
+			workspaceId: "workspace-1",
+			chatId: "chat-1",
+			messageId: "stream-1",
+			runId: "run-1",
+			startActiveStream: vi.fn(),
+			updateActiveStream,
+			finishActiveStream: vi.fn(),
+			startActiveStreamToolCall: vi.fn(),
+			finishActiveStreamToolCall: vi.fn(),
+			transitionActiveStreamGeneration,
+		});
+		const flushWith = async (delta: string, parts: UIMessage["parts"]) => {
+			if (delta) persister.append(delta);
+			persister.replaceParts(parts);
+			await persister.flush();
+			return updateActiveStream.mock.calls.at(-1)?.[0];
+		};
+		const tool = {
+			type: "tool-search",
+			toolCallId: "tool-1",
+			state: "input-available",
+			input: { query: "graneri" },
+		} as const;
+
+		expect(
+			await flushWith("He", [{ type: "text", text: "He", state: "streaming" }]),
+		).toMatchObject({ delta: "He", partsJson: expect.any(String) });
+		const append = await flushWith("llo", [
+			{ type: "text", text: "Hello", state: "streaming" },
+		]);
+		expect(append).toMatchObject({
+			delta: "llo",
+			partsTextAppend: { index: 0, delta: "llo" },
+		});
+		expect(append).not.toHaveProperty("partsJson");
+
+		const callsBeforeNoop = updateActiveStream.mock.calls.length;
+		await flushWith("", [{ type: "text", text: "Hello", state: "streaming" }]);
+		expect(updateActiveStream).toHaveBeenCalledTimes(callsBeforeNoop);
+
+		const structural: UIMessage["parts"] = [
+			{ type: "text", text: "Hello", state: "done" },
+			tool,
+		];
+		expect(await flushWith("", structural)).toMatchObject({
+			partsJson: JSON.stringify(structural),
+		});
+
+		// A new generation starts from a different server snapshot.
+		await persister.transitionGeneration({
+			nextAssistantMessageId: "stream-2",
+			activeAssistantMessage: {
+				id: "stream-2",
+				role: "assistant",
+				parts: [{ type: "text", text: "Next", state: "streaming" }],
+			},
+		});
+		expect(
+			await flushWith("!", [
+				{ type: "text", text: "Next!", state: "streaming" },
+			]),
+		).toMatchObject({
+			assistantMessageId: "stream-2",
+			partsJson: JSON.stringify([
+				{ type: "text", text: "Next!", state: "streaming" },
+			]),
+		});
+	});
+
 	it("surfaces scheduled active stream append failures through finish", async () => {
 		vi.useFakeTimers();
 		try {

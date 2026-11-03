@@ -9,9 +9,11 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { createQueuedRequestBodyJson } from "./assistantQueuedMessage.fixtures";
 import type { AssistantQueuedMessageReplayClaimAttempt } from "./assistantQueuedMessageModel";
 import {
-	hydrateChatMessage,
-	writeChatMessageContent,
-} from "./chatMessageContent";
+	hydrateActiveStream,
+	replaceAssistantRunStream,
+	writeActiveStreamContent,
+} from "./assistantRunStreamState";
+import { hydrateChatMessage } from "./chatMessageContent";
 import { readChatPayload } from "./chatPayloads";
 import { readChatToolContent, writeChatToolContent } from "./chatToolContent";
 import schema from "./schema";
@@ -545,7 +547,9 @@ test("background start atomically creates a Convex-owned run and finalizes its r
 	});
 	expect(
 		await t.run(async (ctx) =>
-			initialState.stream ? hydrateChatMessage(ctx, initialState.stream) : null,
+			initialState.stream
+				? hydrateActiveStream(ctx, initialState.stream)
+				: null,
 		),
 	).toMatchObject({
 		text: "",
@@ -808,7 +812,9 @@ test("background approval waits durably and failure cleans its runtime snapshot"
 	});
 	expect(
 		await t.run(async (ctx) =>
-			resumedState.stream ? hydrateChatMessage(ctx, resumedState.stream) : null,
+			resumedState.stream
+				? hydrateActiveStream(ctx, resumedState.stream)
+				: null,
 		),
 	).toMatchObject({
 		assistantMessageId: "msg-assistant-after-approval",
@@ -1177,7 +1183,7 @@ test("background steering completes the current generation and continues the sam
 	expect(state.run?.assistantMessageId).not.toBe(run.assistantMessageId);
 	expect(
 		await t.run(async (ctx) =>
-			state.stream ? hydrateChatMessage(ctx, state.stream) : null,
+			state.stream ? hydrateActiveStream(ctx, state.stream) : null,
 		),
 	).toMatchObject({
 		assistantMessageId: state.run?.assistantMessageId,
@@ -1681,7 +1687,7 @@ test("finishAssistantRun deletes all snapshots for runId without batch caps", as
 				runId: run._id,
 				chatId: run.chatId,
 				assistantMessageId: run.assistantMessageId,
-				contentId: await writeChatMessageContent(ctx, {
+				content: await writeActiveStreamContent(ctx, {
 					text: `Partial ${index}`,
 					partsJson: JSON.stringify([
 						{ type: "text", text: `Partial ${index}` },
@@ -3039,16 +3045,13 @@ for (const transition of ["stop", "fail", "expire"] as const) {
 				.query("chatActiveStreams")
 				.withIndex("by_runId", (q) => q.eq("runId", run._id))
 				.unique();
-			if (!stream) throw new Error("Expected active snapshot");
-			await ctx.db.patch(stream._id, {
-				contentId: await writeChatMessageContent(
-					ctx,
-					{ text: "", partsJson },
-					stream.contentId,
-				),
-				hasContent: true,
-				updatedAt: 1,
+			const runningRun = await ctx.db.get(run._id);
+			if (!stream || !runningRun) throw new Error("Expected active snapshot");
+			await replaceAssistantRunStream(ctx, runningRun, {
+				text: "",
+				partsJson,
 			});
+			await ctx.db.patch(stream._id, { updatedAt: 1 });
 		});
 		if (transition === "stop") {
 			await asOwner.mutation(api.assistantRuns.requestStopAssistantRun, {

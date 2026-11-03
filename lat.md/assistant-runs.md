@@ -418,15 +418,41 @@ stale action cannot overwrite or fail the continued generation.
 Temporary stream and tool snapshots update atomically and disappear when their owning run reaches a terminal state.
 
 Together they enforce stop/failure/completion history and the
-one-active-run-per-chat invariant. `chatActiveStreams` stores the latest complete
-reference to the latest complete AI SDK message parts plus denormalized text,
-with a small `hasContent` marker, while active `chatToolCalls` stores
-the auditable tool lifecycle. Text and message parts are coalesced into one
-atomic snapshot update so reactive clients never observe a split producer
-checkpoint. Both tables are temporary render snapshots scoped to a run;
+one-active-run-per-chat invariant. `chatActiveStreams` holds a small header with
+a `hasContent` marker while active `chatToolCalls` stores the auditable tool
+lifecycle. Text and message parts are coalesced into one atomic snapshot update
+so reactive clients never observe a split producer checkpoint. The stream body
+layout and its update cost are described in the incremental stream protocol
+section below. Both tables are temporary render snapshots scoped to a run;
 terminal runs must leave no stream or active tool snapshots behind. These
 records do not move desktop-local tool execution out of the
 renderer/local-server bridge.
+
+### Incremental stream protocol
+
+Text-only stream flushes cost O(delta): they append to the last payload chunk and never rewrite the reply.
+
+[[convex/assistantRunStreamState.ts]] stores each stream body as three owned
+`chatContents` payloads: denormalized text, a parts snapshot, and a parts tail.
+Text and tail are append-only; `appendChatPayload` in
+[[convex/chatPayloads.ts]] reads and rewrites only the last chunk, so a flush is
+bounded by its delta plus one chunk. The snapshot is rewritten only on a
+structural change, which also resets the tail. Readers rebuild the latest parts
+by appending the tail to the snapshot's last text or reasoning part
+(`appendablePartIndex`). Web flushes go through `appendAssistantRunStream`; Convex
+producer checkpoints and generation boundaries replace the whole snapshot
+through `replaceAssistantRunStream` or `createAssistantRunStream`.
+
+The web persister in
+[hosted-chat-active-stream.mjs](../packages/ai/src/hosted-chat-active-stream.mjs)
+diffs each flush against the parts it last persisted, using
+[active-stream-parts-delta.mjs](../packages/ai/src/active-stream-parts-delta.mjs),
+which both sides share. It sends `partsTextAppend` when only the last text or
+reasoning part grew by a suffix, nothing when the parts are unchanged, and full
+`partsJson` otherwise. A generation transition clears that baseline, so the next
+flush is a full replacement. An append whose index differs from the saved
+`appendablePartIndex` is rejected (see Fail-closed snapshot writes). Streaming
+tool input and the Convex producer's step checkpoints still send full parts.
 
 ## Run activity projection
 
@@ -469,7 +495,8 @@ A missing, mismatched, or terminal active snapshot is producer divergence and mu
 Active stream snapshot writes are fail-closed runtime state. Appending text or
 tool lifecycle updates to a missing snapshot, wrong run, or non-running run is a
 producer/state divergence and must surface as a stream failure that terminalizes
-the run; it must not silently drop output.
+the run; it must not silently drop output. A parts text append that does not
+target the saved last text or reasoning part is the same divergence.
 
 ## Finalization
 

@@ -6,6 +6,7 @@ import {
 	MAX_CHAT_PAYLOAD_BYTES,
 } from "./chatPayloadModel";
 import {
+	appendChatPayload,
 	deleteChatPayload,
 	readChatPayload,
 	writeChatPayload,
@@ -53,6 +54,80 @@ test("append keeps the existing prefix and shrink and deletion leave no stale ch
 	expect(
 		await t.run((ctx) => ctx.db.query("chatPayloadChunks").collect()),
 	).toEqual([]);
+});
+
+test("incremental appends produce the same chunks as one full write", async () => {
+	const t = convexTest(schema, modules);
+	// Crosses chunk boundaries, including one inside a surrogate pair.
+	const deltas = [
+		"",
+		"a".repeat(CHAT_PAYLOAD_CHUNK_CHARACTERS - 1),
+		"🌳",
+		"b".repeat(CHAT_PAYLOAD_CHUNK_CHARACTERS + 17),
+		"日本語",
+	];
+	const appended = await t.run(async (ctx) => {
+		let reference = await writeChatPayload(ctx, "appended", "");
+		for (const delta of deltas) {
+			reference = await appendChatPayload(ctx, reference, delta);
+		}
+		return reference;
+	});
+	const full = await t.run((ctx) =>
+		writeChatPayload(ctx, "full", deltas.join("")),
+	);
+	expect(appended).toEqual({ ...full, key: "appended" });
+	const chunksFor = (key: string) =>
+		t.run(async (ctx) =>
+			(
+				await ctx.db
+					.query("chatPayloadChunks")
+					.withIndex("by_key_and_sequence", (q) => q.eq("key", key))
+					.collect()
+			).map(({ sequence, content }) => ({ sequence, content })),
+		);
+	expect(await chunksFor("appended")).toEqual(await chunksFor("full"));
+});
+
+test("appends read and rewrite only the last chunk", async () => {
+	const t = convexTest(schema, modules);
+	const prefix = "a".repeat(CHAT_PAYLOAD_CHUNK_CHARACTERS * 2 + 5);
+	const reference = await t.run((ctx) =>
+		writeChatPayload(ctx, "bounded", prefix),
+	);
+	// A full read would reject the payload once its first chunk is gone.
+	await t.run(async (ctx) => {
+		const first = await ctx.db
+			.query("chatPayloadChunks")
+			.withIndex("by_key_and_sequence", (q) =>
+				q.eq("key", "bounded").eq("sequence", 0),
+			)
+			.unique();
+		if (first) await ctx.db.delete(first._id);
+	});
+	const appended = await t.run((ctx) =>
+		appendChatPayload(ctx, reference, "tail"),
+	);
+	expect(appended.chunkCount).toBe(3);
+	const last = await t.run((ctx) =>
+		ctx.db
+			.query("chatPayloadChunks")
+			.withIndex("by_key_and_sequence", (q) =>
+				q.eq("key", "bounded").eq("sequence", 2),
+			)
+			.unique(),
+	);
+	expect(last?.content).toBe("aaaaatail");
+});
+
+test("appends enforce the payload byte limit", async () => {
+	const t = convexTest(schema, modules);
+	const reference = await t.run((ctx) =>
+		writeChatPayload(ctx, "limited", "x".repeat(MAX_CHAT_PAYLOAD_BYTES - 1)),
+	);
+	await expect(
+		t.run((ctx) => appendChatPayload(ctx, reference, "yy")),
+	).rejects.toThrow("Chat content exceeds the 4 MiB payload limit.");
 });
 
 test("rejects missing chunks instead of returning a truncated saved message", async () => {

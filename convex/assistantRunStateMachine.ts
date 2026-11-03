@@ -26,6 +26,7 @@ import type {
 	stopReasonValidator,
 } from "./assistantRunModel";
 import { deleteAssistantRunSteerInputsForRun } from "./assistantRunSteerInputState";
+import { releaseActiveStreamContent } from "./assistantRunStreamState";
 import { releaseChatContent } from "./chatContentStorage";
 
 import { markUnreadAssistantCompletion } from "./chatUnreadState";
@@ -107,7 +108,7 @@ export const cleanupAssistantRunSnapshots = async (
 	for await (const stream of ctx.db
 		.query("chatActiveStreams")
 		.withIndex("by_runId", (q) => q.eq("runId", runId))) {
-		await releaseChatContent(ctx, stream.contentId);
+		await releaseActiveStreamContent(ctx, stream);
 		streamIds.push(stream._id);
 	}
 

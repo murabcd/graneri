@@ -1,6 +1,7 @@
 import { CHAT_MODE } from "@workspace/ai/chat-mode";
 import { DEFAULT_CHAT_SETTINGS } from "@workspace/ai/chat-settings";
 import { DEFAULT_CHAT_MODEL_ID } from "@workspace/ai/models";
+import type { FunctionArgs } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
@@ -8,10 +9,14 @@ import type { Doc } from "./_generated/dataModel";
 import { createQueuedRequestBodyJson } from "./assistantQueuedMessage.fixtures";
 import { transitionAssistantRun } from "./assistantRunStateMachine";
 import {
-	hydrateChatMessage,
-	writeChatMessageContent,
-} from "./chatMessageContent";
-import { MAX_CHAT_PAYLOAD_BYTES } from "./chatPayloadModel";
+	hydrateActiveStream,
+	writeActiveStreamContent,
+} from "./assistantRunStreamState";
+import { hydrateChatMessage } from "./chatMessageContent";
+import {
+	CHAT_PAYLOAD_CHUNK_CHARACTERS,
+	MAX_CHAT_PAYLOAD_BYTES,
+} from "./chatPayloadModel";
 import { writeChatPayload } from "./chatPayloads";
 import { writeChatToolContent } from "./chatToolContent";
 import { insertTestNote } from "./noteDocument.fixtures";
@@ -1058,6 +1063,142 @@ test("updateActiveStream rejects malformed snapshots", async () => {
 	).rejects.toThrow("Active stream parts must be an array.");
 });
 
+const startPromptedRun = async (chatId: string) => {
+	const fixture = await createWorkspace();
+	await fixture.asOwner.mutation(api.chats.saveMessage, {
+		projectId: null,
+		settings: DEFAULT_CHAT_SETTINGS,
+		workspaceId: fixture.workspaceId,
+		chatId,
+		preview: "Prompt",
+		message: {
+			id: "msg-user-1",
+			role: "user",
+			partsJson: JSON.stringify([{ type: "text", text: "Prompt" }]),
+			text: "Prompt",
+			createdAt: 2_000,
+		},
+	});
+	const run = await startRunAndStream({
+		asOwner: fixture.asOwner,
+		workspaceId: fixture.workspaceId,
+		chatId,
+	});
+	const update = (
+		args: Omit<
+			FunctionArgs<typeof api.chats.updateActiveStream>,
+			"workspaceId" | "chatId" | "runId" | "assistantMessageId"
+		>,
+	) =>
+		fixture.asOwner.mutation(api.chats.updateActiveStream, {
+			workspaceId: fixture.workspaceId,
+			chatId,
+			runId: run._id,
+			assistantMessageId: run.assistantMessageId,
+			...args,
+		});
+	const readStream = () =>
+		fixture.t.run(async (ctx) => {
+			const stream = await ctx.db
+				.query("chatActiveStreams")
+				.withIndex("by_runId", (q) => q.eq("runId", run._id))
+				.unique();
+			return stream ? await hydrateActiveStream(ctx, stream) : null;
+		});
+	return { ...fixture, run, update, readStream };
+};
+
+test("incremental text appends rebuild the exact latest parts across steps", async () => {
+	const { update, readStream } = await startPromptedRun("chat-incremental");
+	const longText = "x".repeat(CHAT_PAYLOAD_CHUNK_CHARACTERS + 10);
+	const reasoning = { type: "reasoning", text: "Thinking", state: "streaming" };
+	await update({ partsJson: JSON.stringify([reasoning]) });
+	await update({ partsTextAppend: { index: 0, delta: " harder" } });
+	const firstText = { type: "text", text: "Hel", state: "streaming" };
+	const doneReasoning = {
+		...reasoning,
+		text: "Thinking harder",
+		state: "done",
+	};
+	await update({
+		delta: "Hel",
+		partsJson: JSON.stringify([doneReasoning, firstText]),
+	});
+	await update({ delta: "lo", partsTextAppend: { index: 1, delta: "lo" } });
+	await update({
+		delta: longText,
+		partsTextAppend: { index: 1, delta: longText },
+	});
+	expect(await readStream()).toMatchObject({
+		text: `Hello${longText}`,
+		partsJson: JSON.stringify([
+			doneReasoning,
+			{ ...firstText, text: `Hello${longText}` },
+		]),
+	});
+
+	// A structural change replaces the parts and resets the appended tail.
+	const tool = {
+		type: "tool-search",
+		toolCallId: "tool-1",
+		state: "input-available",
+		input: { query: "Graneri" },
+	};
+	const nextText = { type: "text", text: "", state: "streaming" };
+	const structural = [
+		doneReasoning,
+		{ ...firstText, text: `Hello${longText}`, state: "done" },
+		tool,
+		nextText,
+	];
+	await update({ partsJson: JSON.stringify(structural) });
+	await update({
+		delta: " Done.",
+		partsTextAppend: { index: 3, delta: " Done." },
+	});
+	expect(await readStream()).toMatchObject({
+		text: `Hello${longText} Done.`,
+		partsJson: JSON.stringify([
+			...structural.slice(0, 3),
+			{ ...nextText, text: " Done." },
+		]),
+	});
+});
+
+test("text appends fail closed when they do not target the saved last text part", async () => {
+	const { update, readStream } = await startPromptedRun("chat-append-mismatch");
+	await expect(
+		update({ partsTextAppend: { index: 0, delta: "orphan" } }),
+	).rejects.toThrow(
+		"Active stream text append does not match the saved parts.",
+	);
+	const parts = [
+		{ type: "text", text: "Intro", state: "done" },
+		{
+			type: "tool-search",
+			toolCallId: "tool-1",
+			state: "input-available",
+			input: { query: "Graneri" },
+		},
+	];
+	await update({ delta: "Intro", partsJson: JSON.stringify(parts) });
+	await expect(
+		update({ delta: "!", partsTextAppend: { index: 0, delta: "!" } }),
+	).rejects.toThrow(
+		"Active stream text append does not match the saved parts.",
+	);
+	await expect(
+		update({
+			partsJson: JSON.stringify(parts),
+			partsTextAppend: { index: 1, delta: "!" },
+		}),
+	).rejects.toThrow("cannot append and replace parts together");
+	expect(await readStream()).toMatchObject({
+		text: "Intro",
+		partsJson: JSON.stringify(parts),
+	});
+});
+
 test("stale stream operations cannot mutate a replacement generation", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	const chatId = "chat-stale-stream-generation";
@@ -1145,7 +1286,7 @@ test("stale stream operations cannot mutate a replacement generation", async () 
 	});
 	expect(
 		await t.run(async (ctx) =>
-			state.stream ? hydrateChatMessage(ctx, state.stream) : null,
+			state.stream ? hydrateActiveStream(ctx, state.stream) : null,
 		),
 	).toMatchObject({
 		assistantMessageId: currentAssistantMessageId,
@@ -1613,7 +1754,7 @@ test("stopActiveStream discards late snapshots and keeps the output saved at fai
 			runId: run._id,
 			chatId: run.chatId,
 			assistantMessageId: run.assistantMessageId,
-			contentId: await writeChatMessageContent(ctx, {
+			content: await writeActiveStreamContent(ctx, {
 				text: "Late stale terminal text.",
 				partsJson: JSON.stringify([
 					{ type: "text", text: "Late stale terminal text." },

@@ -49,6 +49,7 @@ import type * as assistantRunScheduling from "../assistantRunScheduling.js";
 import type * as assistantRunStateMachine from "../assistantRunStateMachine.js";
 import type * as assistantRunSteerInputModel from "../assistantRunSteerInputModel.js";
 import type * as assistantRunSteerInputState from "../assistantRunSteerInputState.js";
+import type * as assistantRunStreamModel from "../assistantRunStreamModel.js";
 import type * as assistantRunStreamState from "../assistantRunStreamState.js";
 import type * as assistantRunToolExecutions from "../assistantRunToolExecutions.js";
 import type * as assistantRunUserQuestions from "../assistantRunUserQuestions.js";
@@ -227,6 +228,7 @@ declare const fullApi: ApiFromModules<{
   assistantRunStateMachine: typeof assistantRunStateMachine;
   assistantRunSteerInputModel: typeof assistantRunSteerInputModel;
   assistantRunSteerInputState: typeof assistantRunSteerInputState;
+  assistantRunStreamModel: typeof assistantRunStreamModel;
   assistantRunStreamState: typeof assistantRunStreamState;
   assistantRunToolExecutions: typeof assistantRunToolExecutions;
   assistantRunUserQuestions: typeof assistantRunUserQuestions;

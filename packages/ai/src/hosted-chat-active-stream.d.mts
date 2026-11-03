@@ -39,6 +39,7 @@ export type HostedActiveStreamCallbacks<
 		assistantMessageId: string;
 		delta?: string;
 		partsJson?: string;
+		partsTextAppend?: { index: number; delta: string };
 	}) => Promise<unknown>;
 	finishActiveStream: (args: {
 		workspaceId: WorkspaceId;

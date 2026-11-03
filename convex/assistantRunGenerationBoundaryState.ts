@@ -15,10 +15,7 @@ import {
 	deleteAssistantRunSteerInputs,
 	loadPendingAssistantRunSteerMessages,
 } from "./assistantRunSteerInputState";
-import {
-	createAssistantRunStream,
-	updateAssistantRunStream,
-} from "./assistantRunStreamState";
+import { createAssistantRunStream } from "./assistantRunStreamState";
 
 type GenerationBoundaryAssistantMessage = Omit<
 	TrustedStoredUiMessageInput,
@@ -187,12 +184,10 @@ export const commitAssistantRunGenerationBoundary = async (
 		type: "start_assistant_message",
 		assistantMessageId: args.mode.nextAssistantMessageId,
 	});
-	await createAssistantRunStream(ctx, continuedRun);
-	if (args.mode.activeAssistantMessage) {
-		await updateAssistantRunStream(ctx, continuedRun, {
-			partsJson: args.mode.activeAssistantMessage.partsJson,
-			text: args.mode.activeAssistantMessage.text,
-		});
-	}
+	await createAssistantRunStream(
+		ctx,
+		continuedRun,
+		args.mode.activeAssistantMessage ?? undefined,
+	);
 	return continuedRun;
 };

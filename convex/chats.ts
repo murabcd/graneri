@@ -37,11 +37,13 @@ import {
 	cleanupAssistantRunToolExecutions,
 } from "./assistantRunStateMachine";
 import {
+	appendAssistantRunStream,
 	createAssistantRunStream,
 	type getActiveStreamForRun,
 	getActiveStreamRowForChat,
 	getActiveStreamRowForRun,
-	updateAssistantRunStream,
+	hydrateActiveStream,
+	releaseActiveStreamContent,
 } from "./assistantRunStreamState";
 import {
 	moveLinkedAutomationToFreshChat,
@@ -380,7 +382,7 @@ const deleteChatRuntimeBatch = async (
 	);
 
 	for (const stream of activeStreams) {
-		await releaseChatContent(ctx, stream.contentId);
+		await releaseActiveStreamContent(ctx, stream);
 		await ctx.db.delete(stream._id);
 	}
 
@@ -474,7 +476,7 @@ const withActiveStreamSnapshot = async <T extends StoredUiMessageSnapshot>(
 		return messages;
 	}
 	// Parts-only snapshots (tool calls before any text) stay hidden.
-	const stream = await hydrateChatMessage(ctx, streamRow);
+	const stream = await hydrateActiveStream(ctx, streamRow);
 	return stream.text.length > 0
 		? [...messages, toActiveMessage(stream)]
 		: messages;
@@ -1285,6 +1287,9 @@ export const updateActiveStream = mutation({
 		assistantMessageId: v.string(),
 		delta: v.optional(v.string()),
 		partsJson: v.optional(v.string()),
+		partsTextAppend: v.optional(
+			v.object({ index: v.number(), delta: v.string() }),
+		),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
@@ -1303,9 +1308,10 @@ export const updateActiveStream = mutation({
 				message: "Active stream snapshot not found.",
 			});
 		}
-		await updateAssistantRunStream(ctx, run, {
+		await appendAssistantRunStream(ctx, run, {
 			delta: args.delta,
 			partsJson: args.partsJson,
+			partsTextAppend: args.partsTextAppend,
 		});
 
 		return null;

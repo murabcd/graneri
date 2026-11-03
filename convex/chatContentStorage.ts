@@ -4,6 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import {
+	appendChatPayload,
 	deleteChatPayload,
 	readChatPayload,
 	writeChatPayload,
@@ -91,4 +92,17 @@ export const writeChatContent = async (
 	});
 	if (previous) await releaseChatContent(ctx, previous._id);
 	return id;
+};
+
+/** Appends to content this caller owns alone; shared content is never mutated. */
+export const appendChatContent = async (
+	ctx: MutationCtx,
+	id: Id<"chatContents">,
+	suffix: string,
+) => {
+	const content = await requireChatContent(ctx, id);
+	if (content.referenceCount !== 1)
+		throw new Error("Appending requires exclusively owned chat content.");
+	const payload = await appendChatPayload(ctx, content.payload, suffix);
+	await ctx.db.patch(id, { payload });
 };

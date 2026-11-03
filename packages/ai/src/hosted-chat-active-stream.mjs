@@ -1,3 +1,4 @@
+import { diffActiveStreamParts } from "./active-stream-parts-delta.mjs";
 import { createHostedChatStreamBroadcast } from "./hosted-chat-stream-broadcast.mjs";
 import { createHostedTurnInputBuffer } from "./hosted-chat-turn-input-buffer.mjs";
 
@@ -19,6 +20,9 @@ export class HostedActiveChatStreamPersister {
 	#messageId;
 	#latestParts = [];
 	#parts = null;
+	// Parts the server holds after the last successful flush; null forces a
+	// full replacement on the next parts flush.
+	#persistedParts = null;
 	#runId;
 	#startActiveStream;
 	#startActiveStreamToolCall;
@@ -87,6 +91,8 @@ export class HostedActiveChatStreamPersister {
 		this.#scheduleFlush();
 	}
 
+	// `parts` must be an immutable snapshot (as `readUIMessageStream` yields):
+	// it becomes the diff baseline for the next flush.
 	replaceParts(parts) {
 		if (!this.#acceptingAppends || this.#discarded) {
 			return;
@@ -150,6 +156,7 @@ export class HostedActiveChatStreamPersister {
 		this.#latestParts = args.activeAssistantMessage?.parts ?? [];
 		this.#buffer = "";
 		this.#parts = null;
+		this.#persistedParts = null;
 	}
 
 	async flush() {
@@ -190,15 +197,37 @@ export class HostedActiveChatStreamPersister {
 			const parts = this.#parts;
 			this.#buffer = "";
 			this.#parts = null;
+			const partsUpdate =
+				parts === null ? null : this.#createPartsUpdate(parts);
+			if (!delta && !partsUpdate) {
+				continue;
+			}
 			await this.#updateActiveStream({
 				workspaceId: this.#workspaceId,
 				chatId: this.#chatId,
 				runId: this.#runId,
 				assistantMessageId: this.#messageId,
 				...(delta && { delta }),
-				...(parts !== null && { partsJson: stringifyToolPayload(parts) }),
+				...partsUpdate,
 			});
+			if (parts !== null) {
+				this.#persistedParts = parts;
+			}
 		}
+	}
+
+	// Text-only growth sends the suffix; any structural change sends every part.
+	#createPartsUpdate(parts) {
+		const diff = diffActiveStreamParts(this.#persistedParts, parts);
+		if (diff.kind === "unchanged") {
+			return null;
+		}
+		if (diff.kind === "append") {
+			return {
+				partsTextAppend: { index: diff.index, delta: diff.delta },
+			};
+		}
+		return { partsJson: stringifyToolPayload(parts) };
 	}
 
 	async finish() {

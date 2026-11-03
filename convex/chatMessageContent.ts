@@ -40,23 +40,20 @@ export const hydrateChatMessage = async <
 	T extends {
 		contentId: Id<"chatContents">;
 		preview?: string;
-		hasContent?: boolean;
 	},
 >(
 	ctx: QueryCtx | MutationCtx,
 	record: T,
 ) => {
-	const {
-		contentId,
-		preview: _preview,
-		hasContent: _hasContent,
-		...metadata
-	} = record;
-	const body = messageContentSchema.parse(
-		JSON.parse(await readChatContent(ctx, contentId)),
-	);
-	return { ...metadata, ...body };
+	const { contentId, preview: _preview, ...metadata } = record;
+	return { ...metadata, ...(await readChatMessageContent(ctx, contentId)) };
 };
+
+const readChatMessageContent = async (
+	ctx: QueryCtx | MutationCtx,
+	contentId: Id<"chatContents">,
+): Promise<ChatMessageContent> =>
+	messageContentSchema.parse(JSON.parse(await readChatContent(ctx, contentId)));
 
 export const writeChatMessageContent = (
 	ctx: MutationCtx,

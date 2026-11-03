@@ -54,22 +54,9 @@ export const writeChatPayload = async (
 ): Promise<ChatPayloadReference> =>
 	writeChunks(ctx, key, content, await listChunks(ctx, key));
 
-const writeChunks = async (
-	ctx: MutationCtx,
-	key: string,
-	content: string,
-	existing: Awaited<ReturnType<typeof listChunks>>,
-): Promise<ChatPayloadReference> => {
-	const byteLength = new TextEncoder().encode(content).byteLength;
-	if (byteLength > MAX_CHAT_PAYLOAD_BYTES) {
-		throw new ConvexError({
-			code: "CHAT_PAYLOAD_TOO_LARGE",
-			message: "Chat content exceeds the 4 MiB payload limit.",
-			actualBytes: byteLength,
-			maxBytes: MAX_CHAT_PAYLOAD_BYTES,
-		});
-	}
-	let chunkCount = 0;
+/** Splits content into chunk strings without cutting a surrogate pair. */
+const splitChunks = (content: string) => {
+	const chunks: string[] = [];
 	for (let start = 0; start < content.length; ) {
 		let end = Math.min(start + CHAT_PAYLOAD_CHUNK_CHARACTERS, content.length);
 		// Convex strings must be valid Unicode: never cut a surrogate pair.
@@ -81,12 +68,35 @@ const writeChunks = async (
 		) {
 			end -= 1;
 		}
-		const chunk = {
-			key,
-			sequence: chunkCount,
-			content: content.slice(start, end),
-		};
-		const previous = existing[chunkCount];
+		chunks.push(content.slice(start, end));
+		start = end;
+	}
+	return chunks;
+};
+
+const requireWithinPayloadLimit = (byteLength: number) => {
+	if (byteLength > MAX_CHAT_PAYLOAD_BYTES) {
+		throw new ConvexError({
+			code: "CHAT_PAYLOAD_TOO_LARGE",
+			message: "Chat content exceeds the 4 MiB payload limit.",
+			actualBytes: byteLength,
+			maxBytes: MAX_CHAT_PAYLOAD_BYTES,
+		});
+	}
+};
+
+const writeChunks = async (
+	ctx: MutationCtx,
+	key: string,
+	content: string,
+	existing: Awaited<ReturnType<typeof listChunks>>,
+): Promise<ChatPayloadReference> => {
+	const byteLength = new TextEncoder().encode(content).byteLength;
+	requireWithinPayloadLimit(byteLength);
+	const chunks = splitChunks(content);
+	for (const [sequence, chunkContent] of chunks.entries()) {
+		const chunk = { key, sequence, content: chunkContent };
+		const previous = existing[sequence];
 		if (!previous) {
 			await ctx.db.insert("chatPayloadChunks", chunk);
 		} else if (
@@ -95,12 +105,61 @@ const writeChunks = async (
 		) {
 			await ctx.db.replace(previous._id, chunk);
 		}
-		chunkCount += 1;
-		start = end;
 	}
-	for (const stale of existing.slice(chunkCount))
+	for (const stale of existing.slice(chunks.length))
 		await ctx.db.delete(stale._id);
-	return { key, chunkCount, byteLength };
+	return { key, chunkCount: chunks.length, byteLength };
+};
+
+/**
+ * Appends without reading earlier chunks: only the last chunk is read and
+ * rewritten, so the cost is bounded by the suffix plus one chunk. Earlier
+ * chunks stay full, which keeps the chunk-count bound of full writes.
+ */
+export const appendChatPayload = async (
+	ctx: MutationCtx,
+	reference: ChatPayloadReference,
+	suffix: string,
+): Promise<ChatPayloadReference> => {
+	if (!suffix) return reference;
+	const byteLength =
+		reference.byteLength + new TextEncoder().encode(suffix).byteLength;
+	requireWithinPayloadLimit(byteLength);
+	const lastSequence = reference.chunkCount - 1;
+	const last =
+		lastSequence < 0
+			? null
+			: await ctx.db
+					.query("chatPayloadChunks")
+					.withIndex("by_key_and_sequence", (q) =>
+						q.eq("key", reference.key).eq("sequence", lastSequence),
+					)
+					.unique();
+	if (lastSequence >= 0 && !last) {
+		throw new ConvexError({
+			code: "CHAT_PAYLOAD_INCOMPLETE",
+			message: "The saved chat content is incomplete.",
+		});
+	}
+	const firstSequence = last ? lastSequence : 0;
+	const chunks = splitChunks(`${last?.content ?? ""}${suffix}`);
+	for (const [offset, content] of chunks.entries()) {
+		const chunk = {
+			key: reference.key,
+			sequence: firstSequence + offset,
+			content,
+		};
+		if (offset === 0 && last) {
+			await ctx.db.replace(last._id, chunk);
+		} else {
+			await ctx.db.insert("chatPayloadChunks", chunk);
+		}
+	}
+	return {
+		key: reference.key,
+		chunkCount: firstSequence + chunks.length,
+		byteLength,
+	};
 };
 
 export const deleteChatPayload = async (

@@ -22,6 +22,7 @@ export declare const startHostedChatRun: <
 		assistantMessageId: string;
 		delta?: string;
 		partsJson?: string;
+		partsTextAppend?: { index: number; delta: string };
 	}) => Promise<unknown>;
 	assistantMessageId: string;
 	attachableRun?: { _id: RunId } | null;
