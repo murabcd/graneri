@@ -18,6 +18,7 @@ import { usePaginatedQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { AlertCircle, Ban, CheckCircle2, CircleX } from "lucide-react";
 import * as React from "react";
+import { formatRelativeTimestamp } from "@/lib/chat-timestamp";
 import { logError } from "@/lib/logger";
 import { api } from "../../../../../convex/_generated/api";
 import type { AutomationListItem } from "./automation-types";
@@ -37,21 +38,6 @@ const FINISHED_RUN_STATUS = {
 	Exclude<AutomationRun["status"], "running">,
 	{ label: string; Icon: typeof CheckCircle2 }
 >;
-
-const relativeTimeFormatter = new Intl.RelativeTimeFormat(undefined, {
-	numeric: "auto",
-	style: "narrow",
-});
-function formatRunAge(timestamp: number) {
-	const seconds = Math.max(0, (Date.now() - timestamp) / 1000);
-	const [divisor, unit] =
-		seconds < 3600
-			? ([60, "minute"] as const)
-			: seconds < 86400
-				? ([3600, "hour"] as const)
-				: ([86400, "day"] as const);
-	return relativeTimeFormatter.format(-Math.floor(seconds / divisor), unit);
-}
 
 type AutomationRunsProps = {
 	automationId: AutomationListItem["id"];
@@ -111,9 +97,8 @@ function AutomationRunRow({
 			<time
 				className="shrink-0 text-xs text-muted-foreground"
 				dateTime={new Date(run.startedAt).toISOString()}
-				title={new Date(run.startedAt).toLocaleString()}
 			>
-				{formatRunAge(run.startedAt)}
+				{formatRelativeTimestamp(run.startedAt)}
 			</time>
 		</button>
 	);

@@ -17,7 +17,10 @@ import { createAssistantRunJob } from "./assistantRunJobState";
 import { scheduleAssistantRunExecution } from "./assistantRunScheduling";
 import { createAssistantRunStream } from "./assistantRunStreamState";
 import { startAssistantRunForOwner } from "./assistantRuns";
-import { reserveAutomationRun } from "./automationRunStateMachine";
+import {
+	automationOwnsRunChat,
+	reserveAutomationRun,
+} from "./automationRunStateMachine";
 import { getChatContextCheckpoint } from "./chatContextCompactions";
 import {
 	hydrateChatMessage,
@@ -242,7 +245,7 @@ const startAutomationAssistantRun = async (
 		automation: args.automation,
 		chat: args.chat,
 	});
-	const ownsDestinationChat = args.automation.destination === "standalone";
+	const ownsDestinationChat = automationOwnsRunChat(args.automation);
 	const userMessageId = createMessageId();
 	const assistantMessageId = createMessageId();
 	const metadataJson = JSON.stringify({

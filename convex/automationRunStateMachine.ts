@@ -77,6 +77,11 @@ const chatHasActiveAssistantRun = async (
 	return runs.some(Boolean);
 };
 
+/** Standalone runs each start a fresh chat; attached runs continue their chat. */
+export const automationOwnsRunChat = (
+	automation: Pick<Doc<"automations">, "destination">,
+) => automation.destination === "standalone";
+
 export const reserveAutomationRun = async (
 	ctx: MutationCtx,
 	args: ReserveAutomationRunArgs,
@@ -99,8 +104,7 @@ export const reserveAutomationRun = async (
 		return { status: "skipped" as const };
 	}
 
-	// Standalone runs each start a fresh chat; attached runs continue their chat.
-	const ownsRunChat = automation.destination === "standalone";
+	const ownsRunChat = automationOwnsRunChat(automation);
 	const chat = ownsRunChat ? null : await getAutomationChat(ctx, automation);
 	if (chat && (await chatHasActiveAssistantRun(ctx, chat._id))) {
 		return { status: "chat_busy" as const, chatId: automation.chatId };
@@ -517,9 +521,9 @@ export const transitionAutomationRun = async (
 	return { status: "transitioned" as const };
 };
 
-// Only chat-attached automations depend on their chat. Standalone run chats are
-// ordinary results: archiving or deleting one leaves the schedule alone.
-const getLinkedAutomations = async (
+// Standalone run chats are ordinary results: archiving or deleting one leaves
+// the schedule alone, so only chat-attached automations follow their chat.
+const getChatAttachedAutomations = async (
 	ctx: MutationCtx,
 	ownerTokenIdentifier: string,
 	workspaceId: Id<"workspaces">,
@@ -535,7 +539,7 @@ const getLinkedAutomations = async (
 					.eq("chatId", chatId),
 			)
 			.collect()
-	).filter((automation) => automation.destination === "current_chat");
+	).filter((automation) => !automationOwnsRunChat(automation));
 
 export const pauseLinkedAutomationForChat = async (
 	ctx: MutationCtx,
@@ -544,7 +548,7 @@ export const pauseLinkedAutomationForChat = async (
 	chatId: string,
 	now: number,
 ) => {
-	const automations = await getLinkedAutomations(
+	const automations = await getChatAttachedAutomations(
 		ctx,
 		ownerTokenIdentifier,
 		workspaceId,
@@ -572,7 +576,7 @@ export const resumeLinkedAutomationForChat = async (
 	chatId: string,
 	now: number,
 ) => {
-	const automations = await getLinkedAutomations(
+	const automations = await getChatAttachedAutomations(
 		ctx,
 		ownerTokenIdentifier,
 		workspaceId,
@@ -617,7 +621,7 @@ export const moveLinkedAutomationToFreshChat = async (
 	projectId: Id<"projects"> | null,
 	now: number,
 ) => {
-	const automations = await getLinkedAutomations(
+	const automations = await getChatAttachedAutomations(
 		ctx,
 		ownerTokenIdentifier,
 		workspaceId,
