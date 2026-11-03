@@ -13,10 +13,7 @@ import { REFERENCE_SHEET_SECTION_GROUP } from "@workspace/ui/lib/reference-sheet
 import { Pencil } from "lucide-react";
 import * as React from "react";
 import type { Doc } from "../../../../../convex/_generated/dataModel";
-import {
-	AutomationResults,
-	AutomationResultsBoundary,
-} from "./automation-results";
+import { AutomationChats } from "./automation-chats";
 import { AutomationSummaryFields } from "./automation-summary-fields";
 import type { AutomationListItem } from "./automation-types";
 
@@ -56,7 +53,7 @@ export function AutomationDetailsSheet({
 				}}
 			>
 				<SheetHeader className="shrink-0 p-4 pr-12">
-					<SheetTitle>Summary</SheetTitle>
+					<SheetTitle>Planned automation</SheetTitle>
 				</SheetHeader>
 				<ScrollArea
 					className="min-h-0 flex-1"
@@ -104,14 +101,12 @@ function AutomationSummaryContent({
 				automation={automation}
 				projectName={projectName}
 			/>
-			<SummarySection title="Previous runs" variant="sheet">
-				<AutomationResultsBoundary key={automation.id}>
-					<AutomationResults
-						automation={automation}
-						projectName={projectName}
-						onOpenChat={onOpenChat}
-					/>
-				</AutomationResultsBoundary>
+			<SummarySection title="Chats" variant="sheet">
+				<AutomationChats
+					key={automation.id}
+					automationId={automation.id}
+					onOpenChat={onOpenChat}
+				/>
 			</SummarySection>
 		</div>
 	);

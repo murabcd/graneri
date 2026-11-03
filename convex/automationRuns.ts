@@ -137,7 +137,14 @@ export const listForAutomation = query({
 		automationId: v.id("automations"),
 		paginationOpts: paginationOptsValidator,
 	},
-	returns: paginationResultValidator(automationRunItemValidator),
+	returns: paginationResultValidator(
+		automationRunItemValidator.extend({
+			chat: v.union(
+				v.object({ title: v.string(), updatedAt: v.number() }),
+				v.null(),
+			),
+		}),
+	),
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		const automation = await requireOwnedAutomation(
@@ -152,9 +159,29 @@ export const listForAutomation = query({
 			)
 			.order("desc")
 			.paginate(args.paginationOpts);
+		const chatIds = [...new Set(result.page.map((run) => run.chatId))];
+		const chats = new Map(
+			await Promise.all(
+				chatIds.map(async (chatId) => {
+					const chat = await getOwnedActiveChatById(
+						ctx,
+						identity.tokenIdentifier,
+						automation.workspaceId,
+						chatId,
+					);
+					return [
+						chatId,
+						chat ? { title: chat.title, updatedAt: chat.updatedAt } : null,
+					] as const;
+				}),
+			),
+		);
 		return {
 			...result,
-			page: result.page.map((run) => toRunSummary(run, automation.title)),
+			page: result.page.map((run) => ({
+				...toRunSummary(run, automation.title),
+				chat: chats.get(run.chatId) ?? null,
+			})),
 		};
 	},
 });

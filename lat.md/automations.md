@@ -96,9 +96,9 @@ open on the Automations page to bypass the lazy Suspense boundary.
 Automation list rows open a floating right drawer without navigating to a result chat.
 
 [[apps/web/src/components/automations/automation-details-sheet.tsx]] presents a
-plain Summary header and an Edit automation footer. Read-only
+Planned automation header and an Edit automation footer. Read-only
 [[apps/web/src/components/automations/automation-summary-fields.tsx]] content
-shows collapsible Status (state, next run, last run), then Details (cloud execution,
+shows collapsible Schedule (state, next run, last run), then Details (cloud execution,
 project, repeat interval, model, reasoning). Plain values retain the active status
 dot without badge backgrounds. Sections reuse
 [[packages/ui/src/components/summary-section.tsx]] with the chat summary's
@@ -110,15 +110,14 @@ from the shared model catalog. The drawer shares the floating sheet geometry
 and bottom scroll fade with the shortcut reference. Project-name resolution,
 date formatting, and history queries mount only when the drawer opens.
 
-[[apps/web/src/components/automations/automation-results.tsx]] renders a compact
-collapsible Previous runs list below those fields, including the latest run. Rows show run
-state, title, project context, and relative age; expanding a row fetches its
-stored result without replacing the definition summary.
-[[convex/automationRuns.ts]] exposes owner-authorized `listForAutomation` and
-`getResult` queries. History uses the automation/scheduled-time index and cursor
-pagination, including runs archived from the inbox. Only the expanded row loads
-full result text. Open chat is offered only while that run's owned, active
-chat still exists. Full result texts live in `automationRunResults` and the
+[[apps/web/src/components/automations/automation-chats.tsx]] lists the conversations
+associated with runs below the summary fields. Rows show the chat title and
+relative update time and open the conversation directly. Runs in the same chat
+share one row, with a spinner while a run is active. The owner-authorized `listForAutomation` query in
+[[convex/automationRuns.ts]] uses the automation/scheduled-time index and cursor
+pagination, including runs archived from the inbox. It resolves active chats
+once per distinct chat ID on each page. The `getResult` query still serves
+stored run details to existing clients. Full result texts live in `automationRunResults` and the
 last delivered observation in `automationObservedResults`, both behind
 [[convex/automationResultStore.ts]], so run lists, notification sweeps, and
 schedulers read only small rows. `automations.list` and the assistant's

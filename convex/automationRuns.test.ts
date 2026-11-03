@@ -950,6 +950,15 @@ test("a run result remains readable when its destination chat is archived or rem
 		resultText: "The full stored result.",
 		chatAvailable: true,
 	});
+	const getHistory = () =>
+		fixture.asOwner.query(api.automationRuns.listForAutomation, {
+			automationId: automation.id,
+			paginationOpts: { cursor: null, numItems: 1 },
+		});
+	expect((await getHistory()).page[0]?.chat).toEqual({
+		title: expect.any(String),
+		updatedAt: expect.any(Number),
+	});
 	const chatId = await fixture.t.run(async (ctx) => {
 		const chat = await ctx.db
 			.query("chats")
@@ -963,6 +972,7 @@ test("a run result remains readable when its destination chat is archived or rem
 		await ctx.db.patch(chat._id, { isArchived: true });
 		return chat._id;
 	});
+	expect((await getHistory()).page[0]?.chat).toBeNull();
 	expect(
 		await fixture.asOwner.query(api.automationRuns.getResult, { runId }),
 	).toMatchObject({

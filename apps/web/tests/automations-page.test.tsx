@@ -14,40 +14,26 @@ import {
 	DialogTitle,
 } from "@workspace/ui/components/dialog";
 import type { FunctionReturnType } from "convex/server";
-import { getFunctionName } from "convex/server";
 import * as React from "react";
-import {
-	afterEach,
-	beforeAll,
-	beforeEach,
-	describe,
-	expect,
-	it,
-	vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AutomationListItem } from "@/components/automations/automation-types";
 import {
 	AutomationsPage,
 	type AutomationsPageProps,
 } from "@/components/automations/automations-page";
-import { MarkdownStreamEntry } from "@/components/chat/markdown-stream-entry";
 import type { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 
-const { usePaginatedQueryMock, useQueryMock, loadMoreMock } = vi.hoisted(
-	() => ({
-		usePaginatedQueryMock: vi.fn(),
-		useQueryMock: vi.fn(),
-		loadMoreMock: vi.fn(),
-	}),
-);
+const { usePaginatedQueryMock, loadMoreMock } = vi.hoisted(() => ({
+	usePaginatedQueryMock: vi.fn(),
+	loadMoreMock: vi.fn(),
+}));
 vi.mock("convex/react", () => ({
 	usePaginatedQuery: usePaginatedQueryMock,
-	useQuery: useQueryMock,
 }));
-type RunResult = NonNullable<
-	FunctionReturnType<typeof api.automationRuns.getResult>
->;
+type RunResult = FunctionReturnType<
+	typeof api.automationRuns.listForAutomation
+>["page"][number];
 const run = (id: string, overrides: Partial<RunResult> = {}): RunResult => ({
 	id: id as Id<"automationRuns">,
 	automationId: "automation-1" as Id<"automations">,
@@ -62,8 +48,7 @@ const run = (id: string, overrides: Partial<RunResult> = {}): RunResult => ({
 	isUnread: false,
 	startedAt: Date.UTC(2026, 10, 3, 6),
 	completedAt: Date.UTC(2026, 10, 3, 6, 1),
-	resultText: `Full result ${id}`,
-	chatAvailable: true,
+	chat: { title: `Conversation ${id}`, updatedAt: Date.UTC(2026, 10, 3, 6) },
 	...overrides,
 });
 const setResults = (runs: RunResult[], status = "Exhausted") => {
@@ -72,13 +57,7 @@ const setResults = (runs: RunResult[], status = "Exhausted") => {
 		status,
 		loadMore: loadMoreMock,
 	});
-	useQueryMock.mockImplementation(
-		(_query, args) => runs.find((result) => result.id === args.runId) ?? null,
-	);
 };
-beforeAll(async () => {
-	await MarkdownStreamEntry.preload();
-}, 60000);
 beforeEach(() => {
 	vi.clearAllMocks();
 	setResults([]);
@@ -139,12 +118,12 @@ describe("automation details", () => {
 		await input.click(row);
 
 		const drawer = await screen.findByRole("dialog", {
-			name: "Summary",
+			name: "Planned automation",
 		});
 		expect(within(drawer).getByText("Never")).not.toBeNull();
 		expect(within(drawer).queryByText(automation.prompt)).toBeNull();
 		expect(
-			within(drawer).getByRole("heading", { name: "Status" }),
+			within(drawer).getByRole("heading", { name: "Schedule" }),
 		).not.toBeNull();
 		expect(
 			within(drawer).getByRole("heading", { name: "Details" }),
@@ -156,11 +135,11 @@ describe("automation details", () => {
 			within(drawer).queryByRole("button", { name: /Automation actions/ }),
 		).toBeNull();
 		await input.click(
-			within(drawer).getByRole("button", { name: "Status", exact: true }),
+			within(drawer).getByRole("button", { name: "Schedule", exact: true }),
 		);
 		expect(within(drawer).queryByText("Never")).toBeNull();
 		await input.click(
-			within(drawer).getByRole("button", { name: "Status", exact: true }),
+			within(drawer).getByRole("button", { name: "Schedule", exact: true }),
 		);
 		expect(within(drawer).getByText("Never")).not.toBeNull();
 		await input.click(
@@ -172,18 +151,18 @@ describe("automation details", () => {
 		);
 		await input.click(
 			within(drawer).getByRole("button", {
-				name: "Previous runs",
+				name: "Chats",
 				exact: true,
 			}),
 		);
-		expect(within(drawer).queryByText("No previous runs")).toBeNull();
+		expect(within(drawer).queryByText("No chats yet")).toBeNull();
 		await input.click(
 			within(drawer).getByRole("button", {
-				name: "Previous runs",
+				name: "Chats",
 				exact: true,
 			}),
 		);
-		expect(within(drawer).getByText("No previous runs")).not.toBeNull();
+		expect(within(drawer).getByText("No chats yet")).not.toBeNull();
 		expect(
 			within(drawer).queryByRole("button", { name: "Open chat" }),
 		).toBeNull();
@@ -245,105 +224,76 @@ describe("automation details", () => {
 			automation.id,
 		);
 		await waitFor(() => {
-			expect(screen.queryByRole("dialog", { name: "Summary" })).toBeNull();
+			expect(
+				screen.queryByRole("dialog", { name: "Planned automation" }),
+			).toBeNull();
 			expect(document.activeElement).toBe(
 				screen.getByRole("textbox", { name: "Title" }),
 			);
 		});
 	});
-	it("shows compact history and loads a run only when expanded", async () => {
+	it("lists distinct conversations and opens a chat directly", async () => {
 		const input = userEvent.setup();
 		const latest = run("latest");
-		const previous = run("previous", {
-			resultText: "Earlier result details",
-			startedAt: Date.UTC(2026, 10, 2, 6),
-		});
-		setResults([latest, previous], "CanLoadMore");
-		const props = createProps();
-		render(
-			<AutomationsPage
-				{...props}
-				automations={[
-					{ ...automation, projectId: "project-1" as Id<"projects"> },
-				]}
-				projects={[{ _id: "project-1" as Id<"projects">, name: "Documents" }]}
-			/>,
+		const earlier = run("earlier");
+		setResults(
+			[
+				latest,
+				run("same-chat", {
+					chatId: latest.chatId,
+					chat: latest.chat,
+					status: "running",
+					completedAt: null,
+				}),
+				earlier,
+				run("missing-chat", { chat: null }),
+			],
+			"CanLoadMore",
 		);
+		const props = createProps();
+		const { rerender } = render(<AutomationsPage {...props} />);
 		await input.click(screen.getByRole("button", { name: /^Morning summary/ }));
 		const drawer = await screen.findByRole("dialog", {
-			name: "Summary",
+			name: "Planned automation",
 		});
-		const details = within(drawer).getByRole("region", { name: "Details" });
-		expect(within(details).getByText("Documents")).not.toBeNull();
-		expect(within(drawer).queryByText("Full result latest")).toBeNull();
-		expect(useQueryMock).not.toHaveBeenCalled();
-		const history = within(drawer).getByRole("region", {
-			name: "Previous runs",
+		const chats = within(drawer).getByRole("region", { name: "Chats" });
+		expect(within(chats).getAllByRole("listitem")).toHaveLength(2);
+		const sharedChat = within(chats).getByRole("button", {
+			name: /Conversation latest/,
 		});
-		const runs = within(history).getAllByRole("button", {
-			name: /^Run completed:/,
-		});
-		expect(runs).toHaveLength(2);
-		await input.click(runs[0]);
 		expect(
-			await within(history).findByText("Full result latest"),
+			within(sharedChat).getByRole("status", { name: "Generating" }),
 		).not.toBeNull();
-		await input.click(
-			within(history).getByRole("button", { name: "Load more" }),
-		);
+		setResults([latest, earlier], "CanLoadMore");
+		rerender(<AutomationsPage {...props} />);
+		expect(within(sharedChat).queryByRole("status")).toBeNull();
+		await input.click(within(chats).getByRole("button", { name: "Load more" }));
 		expect(loadMoreMock).toHaveBeenCalledExactlyOnceWith(10);
-		await input.click(runs[1]);
-		expect(
-			await within(history).findByText("Earlier result details"),
-		).not.toBeNull();
-		expect(within(drawer).queryByText("Full result latest")).toBeNull();
-		expect(within(details).getByText("Documents")).not.toBeNull();
-		await input.click(
-			within(history).getByRole("button", { name: "Open chat" }),
-		);
-		expect(props.onOpenChat).toHaveBeenCalledExactlyOnceWith(previous.chatId);
+		const chat = within(chats).getByRole("button", {
+			name: /^Conversation earlier/,
+		});
+		expect(chat.hasAttribute("aria-expanded")).toBe(false);
+		await input.click(chat);
+		expect(props.onOpenChat).toHaveBeenCalledExactlyOnceWith(earlier.chatId);
 		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(
-			useQueryMock.mock.calls.some(
-				([query]) => getFunctionName(query) === "automationRuns:getResult",
-			),
-		).toBe(true);
 	});
 
-	it("shows loading, execution failures, and unavailable chats honestly", async () => {
+	it("distinguishes loading from an empty chat list", async () => {
 		const input = userEvent.setup();
 		setResults([], "LoadingFirstPage");
 		const props = createProps();
 		const { rerender } = render(<AutomationsPage {...props} />);
 		await input.click(screen.getByRole("button", { name: /^Morning summary/ }));
 		const drawer = await screen.findByRole("dialog", {
-			name: "Summary",
+			name: "Planned automation",
 		});
 		expect(
-			within(drawer).getAllByRole("status", {
-				name: "Loading task results",
-			})[0],
+			within(drawer).getByRole("status", { name: "Loading automation chats" }),
 		).not.toBeNull();
-		expect(within(drawer).queryByText("No previous runs")).toBeNull();
-		setResults([
-			run("failed", {
-				status: "failed",
-				resultText: null,
-				resultSummary: null,
-				error: "The connection expired.",
-				chatAvailable: false,
-			}),
-		]);
+		expect(within(drawer).queryByText("No chats yet")).toBeNull();
+		setResults([run("failed", { status: "failed", chat: null })]);
 		rerender(<AutomationsPage {...props} />);
-		await input.click(
-			within(drawer).getByRole("button", { name: /^Run failed:/ }),
-		);
-		expect(within(drawer).getByText("Run failed")).not.toBeNull();
-		expect(within(drawer).getByText("The connection expired.")).not.toBeNull();
-		expect(
-			within(drawer).queryByRole("button", { name: "Open chat" }),
-		).toBeNull();
-		expect(props.onOpenChat).not.toHaveBeenCalled();
+		expect(within(drawer).getByText("No chats yet")).not.toBeNull();
 	});
 
 	it("keeps editing available when result loading fails and retries in place", async () => {
@@ -354,7 +304,7 @@ describe("automation details", () => {
 		render(<AutomationsPage {...createProps()} />);
 		await input.click(screen.getByRole("button", { name: /^Morning summary/ }));
 		const drawer = await screen.findByRole("dialog", {
-			name: "Summary",
+			name: "Planned automation",
 		});
 		expect(within(drawer).getByRole("alert")).not.toBeNull();
 		expect(
@@ -364,6 +314,6 @@ describe("automation details", () => {
 		await input.click(
 			within(drawer).getByRole("button", { name: "Try again" }),
 		);
-		expect(within(drawer).getByText("No previous runs")).not.toBeNull();
+		expect(within(drawer).getByText("No chats yet")).not.toBeNull();
 	});
 });

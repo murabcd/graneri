@@ -69,7 +69,7 @@ export function AutomationSummaryFields({
 }) {
 	return (
 		<>
-			<SummarySection title="Status" variant="sheet">
+			<SummarySection title="Schedule" variant="sheet">
 				<dl className={REFERENCE_SHEET_ROW_GROUP}>
 					{getAutomationStatusRows(automation).map((row) => (
 						<SummaryRow key={row.label} label={row.label}>
