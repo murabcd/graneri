@@ -20,7 +20,7 @@ import {
 } from "./assistantRunSteerInputState";
 import {
 	createAssistantRunStream,
-	getActiveStreamForRun,
+	getActiveStreamRowForRun,
 } from "./assistantRunStreamState";
 import { persistAssistantRunUserQuestionResolution } from "./assistantRunUserQuestions";
 import { hydrateChatMessage } from "./chatMessageContent";
@@ -109,7 +109,7 @@ const requireMatchingConvexGeneration = async (
 		return;
 	}
 
-	const stream = await getActiveStreamForRun(ctx, run._id);
+	const stream = await getActiveStreamRowForRun(ctx, run._id);
 	if (!stream || stream.assistantMessageId !== run.assistantMessageId) {
 		throw new ConvexError({
 			code: "ASSISTANT_RUN_INVARIANT_VIOLATION",

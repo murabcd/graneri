@@ -701,7 +701,7 @@ function AutomationSummaryContent({
 							{automation.title}
 						</h2>
 						<p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
-							{automation.prompt}
+							{automation.promptPreview}
 						</p>
 					</div>
 				</div>

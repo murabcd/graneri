@@ -28,6 +28,9 @@ import {
 	tryParseUiMessageMetadataJson,
 } from "./ui-message-codec.mjs";
 
+const WHITESPACE_RUN_PATTERN = /\s+/g;
+const CARRIAGE_RETURN_PATTERN = /\r/g;
+
 const MAX_CHAT_PREVIEW_LENGTH = 180;
 const MAX_CHAT_TITLE_LENGTH = 80;
 const MAX_NOTE_CONTEXT_LENGTH = 16_000;
@@ -478,10 +481,13 @@ const generateMessageId = createIdGenerator({
 export const generateHostedChatMessageId = generateMessageId;
 
 export const clampHostedChatWhitespace = (value) =>
-	value.replace(/\s+/g, " ").trim();
+	value.replace(WHITESPACE_RUN_PATTERN, " ").trim();
 
 export const clampHostedNoteContext = (value) =>
-	value.replace(/\r/g, "").trim().slice(0, MAX_NOTE_CONTEXT_LENGTH);
+	value
+		.replace(CARRIAGE_RETURN_PATTERN, "")
+		.trim()
+		.slice(0, MAX_NOTE_CONTEXT_LENGTH);
 
 const truncate = (value, maxLength) =>
 	value.length > maxLength

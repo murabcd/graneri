@@ -4,7 +4,9 @@ import type {
 } from "@workspace/ai/automation-schedule";
 import type { AutomationDeliveryPolicy } from "@workspace/ai/automation-tools";
 import type { ServiceTier } from "@workspace/ai/models";
+import type { FunctionReturnType } from "convex/server";
 import type { ChatAppSourceProvider } from "@/lib/chat-source-display";
+import type { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 
 export const AUTOMATION_SCHEDULE_PERIODS = [
@@ -53,13 +55,11 @@ export type AutomationDraft = {
 	target: AutomationTarget;
 };
 
-export type AutomationListItem = AutomationDraft & {
-	id: Id<"automations">;
-	chatId: string;
-	createdAt: number;
-	updatedAt: number;
-	isPaused: boolean;
-	status: "active" | "paused" | "completed";
-	lastRunAt: number | null;
-	nextRunAt: number | null;
-};
+/** List rows omit the full prompt; edit flows load `AutomationRecord`. */
+export type AutomationListItem = FunctionReturnType<
+	typeof api.automations.list
+>[number];
+
+export type AutomationRecord = NonNullable<
+	FunctionReturnType<typeof api.automations.get>
+>;

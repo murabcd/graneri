@@ -12,14 +12,18 @@ export const createDesktopRealtimeClientSecret = async ({
 		getHostedSiteUrl(),
 		getConvexToken(),
 	]);
+	const hostedSiteUrl = new URL(baseUrl);
 	const response = await fetchImpl(
-		new URL(buildHostedRoutePath("realtimeTranscriptionSession"), baseUrl),
+		new URL(
+			buildHostedRoutePath("realtimeTranscriptionSession"),
+			hostedSiteUrl,
+		),
 		{
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${convexToken}`,
 				"Content-Type": "application/json",
-				Origin: new URL(baseUrl).origin,
+				Origin: hostedSiteUrl.origin,
 			},
 			body: JSON.stringify({
 				lang,

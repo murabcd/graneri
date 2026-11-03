@@ -9,6 +9,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { getOwnedActiveChatById } from "./assistantRunLifecycle";
 import { requireOwnedAutomation } from "./automationAccess";
+import { readAutomationRunResultText } from "./automationResultStore";
 import {
 	automationDeliveryStatusValidator,
 	automationRunReasonValidator,
@@ -60,12 +61,14 @@ const toRunSummary = (run: Doc<"automationRuns">, title: string) => ({
 	completedAt: run.completedAt ?? null,
 });
 
+const DELETED_AUTOMATION_TITLE = "Deleted automation";
+
 const toRunItem = async (
 	ctx: QueryCtx | MutationCtx,
 	run: Doc<"automationRuns">,
 ) => {
 	const automation = await ctx.db.get(run.automationId);
-	return toRunSummary(run, automation?.title ?? "Deleted automation");
+	return toRunSummary(run, automation?.title ?? DELETED_AUTOMATION_TITLE);
 };
 
 const requireOwnedRun = async (
@@ -104,9 +107,26 @@ export const list = query({
 			.order("desc")
 			.paginate(args.paginationOpts);
 
+		// Runs of one automation share a title lookup.
+		const automationIds = [
+			...new Set(result.page.map((run) => run.automationId)),
+		];
+		const automations = await Promise.all(
+			automationIds.map((automationId) => ctx.db.get(automationId)),
+		);
+		const titles = new Map(
+			automations.flatMap((automation) =>
+				automation ? [[automation._id, automation.title] as const] : [],
+			),
+		);
 		return {
 			...result,
-			page: await Promise.all(result.page.map((run) => toRunItem(ctx, run))),
+			page: result.page.map((run) =>
+				toRunSummary(
+					run,
+					titles.get(run.automationId) ?? DELETED_AUTOMATION_TITLE,
+				),
+			),
 		};
 	},
 });
@@ -156,7 +176,7 @@ export const getResult = query({
 			args.runId,
 		);
 		if (!run) return null;
-		const [summary, chat] = await Promise.all([
+		const [summary, chat, resultText] = await Promise.all([
 			toRunItem(ctx, run),
 			getOwnedActiveChatById(
 				ctx,
@@ -164,10 +184,11 @@ export const getResult = query({
 				run.workspaceId,
 				run.chatId,
 			),
+			readAutomationRunResultText(ctx, run),
 		]);
 		return {
 			...summary,
-			resultText: run.resultText ?? null,
+			resultText,
 			chatAvailable: chat !== null,
 		};
 	},
@@ -246,11 +267,11 @@ export const leaseNotifications = mutation({
 			notifications.push({
 				runId: run._id,
 				leaseToken,
-				title: automation?.title ?? "Deleted automation",
+				title: automation?.title ?? DELETED_AUTOMATION_TITLE,
 				body: (
 					run.error ??
 					run.resultSummary ??
-					run.resultText ??
+					(await readAutomationRunResultText(ctx, run)) ??
 					"The scheduled task finished."
 				).slice(0, 500),
 				chatId: run.chatId,

@@ -716,15 +716,18 @@ export function useConnectedAppSettingsSession() {
 		});
 	};
 
-	const jiraWebhookUrl =
-		convexSiteUrl && jiraConnection?.webhookSecret
-			? (() => {
-					const url = new URL("/api/webhooks/jira", convexSiteUrl);
-					url.searchParams.set("sourceId", jiraConnection.sourceId);
-					url.searchParams.set("secret", jiraConnection.webhookSecret);
-					return url.toString();
-				})()
-			: null;
+	const jiraSourceId = jiraConnection?.sourceId;
+	const jiraWebhookSecret = jiraConnection?.webhookSecret;
+	const jiraWebhookUrl = useMemo(() => {
+		if (!convexSiteUrl || jiraSourceId === undefined || !jiraWebhookSecret) {
+			return null;
+		}
+
+		const url = new URL("/api/webhooks/jira", convexSiteUrl);
+		url.searchParams.set("sourceId", jiraSourceId);
+		url.searchParams.set("secret", jiraWebhookSecret);
+		return url.toString();
+	}, [convexSiteUrl, jiraSourceId, jiraWebhookSecret]);
 
 	const handleCopyJiraWebhookUrl = async () => {
 		if (!jiraWebhookUrl) {

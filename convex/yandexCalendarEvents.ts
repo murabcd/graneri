@@ -13,7 +13,13 @@ import {
 	normalizeHrefPath,
 	normalizeYandexCalendarEmail,
 	requireSuccessfulDavResponse,
+	withTrailingSlash,
 } from "./yandexCalendar";
+import {
+	getYandexCalendarEventAuthority,
+	requireYandexCalendarEventOperation,
+	requireYandexCalendarEventUpdate,
+} from "./yandexCalendarEventAuthority";
 import {
 	cancelYandexCalendarOccurrence,
 	declineYandexCalendarOccurrence,
@@ -22,11 +28,6 @@ import {
 	updateYandexCalendarResource,
 	updateYandexCalendarResourceGuests,
 } from "./yandexCalendarEventMutation";
-import {
-	getYandexCalendarEventAuthority,
-	requireYandexCalendarEventOperation,
-	requireYandexCalendarEventUpdate,
-} from "./yandexCalendarEventAuthority";
 import { parseIcsEvents } from "./yandexCalendarIcs";
 import { buildYandexCalendarEventIcs } from "./yandexCalendarIcsWriter";
 import type { YandexCalendarConnection } from "./yandexCalendarTypes";
@@ -59,7 +60,7 @@ const getYandexCalendarEventTarget = async ({
 		});
 	}
 
-	const calendarPath = `${normalizeHrefPath(calendar.href).replace(/\/?$/u, "/")}`;
+	const calendarPath = withTrailingSlash(normalizeHrefPath(calendar.href));
 	const eventPath = normalizeHrefPath(providerEventId);
 
 	if (!eventPath.startsWith(calendarPath) || eventPath === calendarPath) {
@@ -229,7 +230,7 @@ export const updateYandexCalendarEvent = async ({
 		if (!filename) {
 			throw new Error("The Yandex event resource path is invalid.");
 		}
-		const destinationPath = `${normalizeHrefPath(destinationCalendar.href).replace(/\/?$/u, "/")}${filename}`;
+		const destinationPath = `${withTrailingSlash(normalizeHrefPath(destinationCalendar.href))}${filename}`;
 		const refreshed = await loadYandexCalendarEventResource({
 			connection,
 			path,
@@ -432,7 +433,7 @@ export const createYandexCalendarEvent = async ({
 		throw new Error("The selected Yandex calendar is not available.");
 	}
 
-	const eventPath = `${calendar.href.replace(/\/?$/u, "/")}${encodeURIComponent(uid)}.ics`;
+	const eventPath = `${withTrailingSlash(calendar.href)}${encodeURIComponent(uid)}.ics`;
 	const response = await fetchYandexDav({
 		body: buildYandexCalendarEventIcs({ input, now, uid }),
 		connection,

@@ -3,7 +3,8 @@ import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { query } from "./_generated/server";
 import { createResourceAccess, requireOwnedWorkspace } from "./domain";
-import { requirePersistedNoteDocument } from "./noteDocument";
+import { requirePersistedNoteDocumentWithContent } from "./noteDocument";
+import { requireNoteRevisionContent } from "./noteRevisionContent";
 import { MAX_RETAINED_NOTE_REVISIONS } from "./noteVersionPolicy";
 
 const noteVersionMetadataFields = {
@@ -108,7 +109,10 @@ export const get = query({
 		}
 
 		if (args.versionId === "current") {
-			const document = await requirePersistedNoteDocument(ctx, note._id);
+			const document = await requirePersistedNoteDocumentWithContent(
+				ctx,
+				note._id,
+			);
 			return {
 				id: "current" as const,
 				isCurrent: true,
@@ -130,13 +134,17 @@ export const get = query({
 			return null;
 		}
 
+		const { content, searchableText } = await requireNoteRevisionContent(
+			ctx,
+			revision,
+		);
 		return {
 			id: revision._id,
 			isCurrent: false,
 			authorName: revision.authorName,
 			title: revision.title,
-			content: revision.content,
-			searchableText: revision.searchableText,
+			content,
+			searchableText,
 			createdAt: revision.createdAt,
 		};
 	},

@@ -8,6 +8,8 @@ import {
 } from "./artifact-authoring-contract.mjs";
 import { toolUiMetadata } from "./tool-ui-metadata.mjs";
 
+const TIMESTAMP_SEPARATOR_PATTERN = /[:.]/g;
+
 const IMAGE_GENERATION_MODEL_ID = "gpt-image-2";
 const GENERATED_IMAGE_MEDIA_TYPE = "image/png";
 const MAX_SOURCE_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -62,7 +64,7 @@ const readBoundedResponse = async (response) => {
 };
 
 const createGeneratedImageFilename = () =>
-	`generated-image-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+	`generated-image-${new Date().toISOString().replace(TIMESTAMP_SEPARATOR_PATTERN, "-")}.png`;
 
 const toBlobPart = (bytes) =>
 	bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);

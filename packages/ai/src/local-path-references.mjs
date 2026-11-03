@@ -1,12 +1,19 @@
 const LOCAL_PATH_PATTERN =
 	/(file:\/\/\/(?:\\.|[^\s<>"'`)\]}])+|\/(?:Users|home|Volumes|private|tmp|var|opt|srv|mnt|media)\/(?:\\.|[^\s<>"'`)\]}])+|[A-Za-z]:[\\/](?:\\.|[^\s<>"'`)\]}])+|\\\\[^\\/\s<>"'`)\]}]+[\\/][^\\/\s<>"'`)\]}]+(?:[\\/](?:\\.|[^\s<>"'`)\]}])*)?)/gu;
 
+const TRAILING_PUNCTUATION_PATTERN = /[.,;:!?]+$/u;
+const TRAILING_CLOSING_BRACKETS_PATTERN = /[)\]}]+$/u;
+const ESCAPED_CHARACTER_PATTERN = /\\(.)/gu;
+const WINDOWS_DRIVE_PATH_PATTERN = /^[A-Za-z]:[\\/]/u;
+
 const trimTrailingPunctuation = (value) =>
-	value.replace(/[.,;:!?]+$/u, "").replace(/[)\]}]+$/u, "");
+	value
+		.replace(TRAILING_PUNCTUATION_PATTERN, "")
+		.replace(TRAILING_CLOSING_BRACKETS_PATTERN, "");
 
 const parseLocalPathReference = (value) => {
 	const trimmed = trimTrailingPunctuation(value.trim()).replace(
-		/\\(.)/gu,
+		ESCAPED_CHARACTER_PATTERN,
 		"$1",
 	);
 
@@ -23,7 +30,7 @@ const parseLocalPathReference = (value) => {
 		return null;
 	}
 
-	if (/^[A-Za-z]:[\\/]/u.test(trimmed) || trimmed.startsWith("\\\\")) {
+	if (WINDOWS_DRIVE_PATH_PATTERN.test(trimmed) || trimmed.startsWith("\\\\")) {
 		return trimmed.replaceAll("\\", "/");
 	}
 

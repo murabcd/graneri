@@ -1,5 +1,9 @@
 import { ConvexError } from "convex/values";
-import { isValidCalendarDateParts } from "./calendarDate";
+import {
+	CALENDAR_DATE_PATTERN,
+	ISO_MILLISECONDS_UTC_SUFFIX_PATTERN,
+	isValidCalendarDateParts,
+} from "./calendarDate";
 import {
 	getCalendarDateValueInTimeZone,
 	zonedCalendarDateTimeToUtc,
@@ -11,6 +15,11 @@ import type {
 	CalendarRecurrenceEnd,
 	CalendarWeekday,
 } from "./calendarTypes";
+
+const CALENDAR_DATE_PREFIX_PATTERN = /^(\d{4})-(\d{2})-(\d{2})/u;
+const ICS_UNTIL_DATE_PATTERN =
+	/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/u;
+const ICS_WEEKDAY_CODE_SUFFIX_PATTERN = /(MO|TU|WE|TH|FR|SA|SU)$/u;
 
 const CALENDAR_WEEKDAYS = [
 	"sun",
@@ -59,7 +68,7 @@ const formatIcsDateTime = (value: Date) =>
 		.toISOString()
 		.replaceAll("-", "")
 		.replaceAll(":", "")
-		.replace(/\.\d{3}Z$/u, "Z");
+		.replace(ISO_MILLISECONDS_UTC_SUFFIX_PATTERN, "Z");
 
 export const formatCalendarRecurrenceRule = ({
 	isAllDay,
@@ -116,7 +125,7 @@ export const getCalendarWeekdayByIndex = (
 export const getCalendarWeekdayFromDateValue = (
 	value: string | undefined,
 ): CalendarWeekday | undefined => {
-	const dateMatch = value?.match(/^(\d{4})-(\d{2})-(\d{2})/u);
+	const dateMatch = value?.match(CALENDAR_DATE_PREFIX_PATTERN);
 
 	if (
 		!dateMatch ||
@@ -203,7 +212,7 @@ export const normalizeCalendarEventRecurrenceInput = ({
 	}
 
 	if (recurrence.end.kind === "on_date") {
-		const dateMatch = recurrence.end.date.match(/^(\d{4})-(\d{2})-(\d{2})$/u);
+		const dateMatch = recurrence.end.date.match(CALENDAR_DATE_PATTERN);
 		const year = Number(dateMatch?.[1]);
 		const month = Number(dateMatch?.[2]);
 		const day = Number(dateMatch?.[3]);
@@ -232,9 +241,7 @@ export const normalizeCalendarEventRecurrenceInput = ({
 };
 
 const parseUntilDate = (value: string | undefined, timeZone?: string) => {
-	const match = value?.match(
-		/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/u,
-	);
+	const match = value?.match(ICS_UNTIL_DATE_PATTERN);
 
 	if (!match) {
 		return undefined;
@@ -317,7 +324,7 @@ export const parseCalendarRecurrence = ({
 					const match = entry
 						.trim()
 						.toUpperCase()
-						.match(/(MO|TU|WE|TH|FR|SA|SU)$/u);
+						.match(ICS_WEEKDAY_CODE_SUFFIX_PATTERN);
 					const weekday = match?.[1]
 						? WEEKDAY_BY_ICS_CODE[match[1]]
 						: undefined;

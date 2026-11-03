@@ -7,6 +7,8 @@ import {
 } from "@anthropic-ai/sandbox-runtime";
 import { localProcessEventSchema } from "./local-process-protocol.mjs";
 
+const SANDBOX_WILDCARD_CHARACTER_PATTERN = /[[*?{}]/u;
+
 const quoteShellArgument = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 const systemReadPaths = [
 	"/System",
@@ -64,7 +66,7 @@ export const createLocalProcessLauncher = ({
 			throw new Error("Shared folder root is no longer canonical.");
 		if (
 			[rootPath, runtime, temporaryDirectory].some((path) =>
-				/[[*?{}]/u.test(path),
+				SANDBOX_WILDCARD_CHARACTER_PATTERN.test(path),
 			)
 		)
 			throw new Error(

@@ -220,7 +220,7 @@ test("artifact expiry preserves an upload still owned by a queued follow-up", as
 			chatId: run.chatId,
 			idempotencyKey: "artifact",
 			requestHash: "hash",
-			operationJson: "{}",
+			outputs: [],
 			callbackToken: "token",
 			status: "completed",
 			createdAt: 1,

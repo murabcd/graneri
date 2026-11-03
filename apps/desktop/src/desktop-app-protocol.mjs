@@ -5,6 +5,7 @@ import { isRendererAppRoutePath } from "../../../packages/platform/src/renderer-
 
 const appProtocolScheme = "app";
 const appProtocolHost = "ui";
+const LEADING_SLASHES_PATTERN = /^\/+/u;
 
 const mimeTypes = {
 	".css": "text/css; charset=utf-8",
@@ -63,7 +64,7 @@ const resolveAssetPath = (pathname, rendererDistDir) => {
 		return null;
 	}
 
-	const relativePath = decodedPathname.replace(/^\/+/u, "");
+	const relativePath = decodedPathname.replace(LEADING_SLASHES_PATTERN, "");
 	const assetPath = resolve(rendererDistDir, relativePath);
 	const relativeAssetPath = relative(rendererDistDir, assetPath);
 

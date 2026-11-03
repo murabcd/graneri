@@ -65,6 +65,10 @@ export type AutomationToolResult = {
 	chatId: string;
 };
 
+export type AutomationListToolResult = Omit<AutomationToolResult, "prompt"> & {
+	promptPreview: string;
+};
+
 export type AutomationActions = {
 	createAutomation: (
 		automation: AutomationToolInput,
@@ -73,7 +77,7 @@ export type AutomationActions = {
 	getAutomation?: (args: {
 		automationId: string;
 	}) => Promise<AutomationToolResult | null>;
-	listAutomations?: () => Promise<AutomationToolResult[]>;
+	listAutomations?: () => Promise<AutomationListToolResult[]>;
 	runAutomationNow?: (args: { automationId: string }) => Promise<unknown>;
 	togglePaused?: (args: {
 		automationId: string;

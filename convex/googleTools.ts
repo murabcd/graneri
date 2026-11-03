@@ -3,6 +3,7 @@
 import { type Infer, v } from "convex/values";
 import { api } from "./_generated/api";
 import { action } from "./_generated/server";
+import { GOOGLE_DRIVE_API_URL, withGoogleApiQuery } from "./googleApiUrls";
 import {
 	fetchGoogleJsonWithRetry,
 	GOOGLE_CALENDAR_SCOPE,
@@ -17,6 +18,8 @@ import {
 export const GOOGLE_CALENDAR_SOURCE_ID = "app:google-calendar";
 export const GOOGLE_DRIVE_SOURCE_ID = "app:google-drive";
 const GOOGLE_DRIVE_FILE_EXCERPT_LIMIT = 12000;
+const DRIVE_SEARCH_QUOTE_PATTERN = /['"]/g;
+const WHITESPACE_RUN_PATTERN = /\s+/;
 
 const googleToolSourceValidator = v.object({
 	id: v.string(),
@@ -116,8 +119,8 @@ const normalizeDriveFile = (
 const buildDriveSearchQuery = (query: string) => {
 	const terms = query
 		.trim()
-		.replaceAll(/['"]/g, " ")
-		.split(/\s+/)
+		.replaceAll(DRIVE_SEARCH_QUOTE_PATTERN, " ")
+		.split(WHITESPACE_RUN_PATTERN)
 		.map((term) => term.trim())
 		.filter(Boolean)
 		.slice(0, 6);
@@ -136,7 +139,7 @@ const fetchGoogleText = async ({
 	url,
 }: {
 	accessToken: string;
-	url: URL;
+	url: string;
 }) => {
 	const response = await fetch(url, {
 		headers: {
@@ -163,7 +166,7 @@ const fetchGoogleTextWithRetry = async ({
 }: {
 	authContext: GoogleAuthContext;
 	initialTokens: GoogleAccessTokenResult;
-	url: URL;
+	url: string;
 }) => {
 	try {
 		return await fetchGoogleText({
@@ -295,19 +298,15 @@ export const searchGoogleDriveFiles = async ({
 		};
 	}
 
-	const url = new URL("https://www.googleapis.com/drive/v3/files");
-	url.searchParams.set("includeItemsFromAllDrives", "true");
-	url.searchParams.set("supportsAllDrives", "true");
-	url.searchParams.set(
-		"fields",
-		"files(id,name,mimeType,modifiedTime,webViewLink,webContentLink,owners(displayName,emailAddress))",
-	);
-	url.searchParams.set("orderBy", "modifiedTime desc");
-	url.searchParams.set(
-		"pageSize",
-		String(Math.max(1, Math.min(limit ?? 5, 10))),
-	);
-	url.searchParams.set("q", buildDriveSearchQuery(query));
+	const url = withGoogleApiQuery(`${GOOGLE_DRIVE_API_URL}/files`, {
+		includeItemsFromAllDrives: "true",
+		supportsAllDrives: "true",
+		fields:
+			"files(id,name,mimeType,modifiedTime,webViewLink,webContentLink,owners(displayName,emailAddress))",
+		orderBy: "modifiedTime desc",
+		pageSize: String(Math.max(1, Math.min(limit ?? 5, 10))),
+		q: buildDriveSearchQuery(query),
+	});
 
 	const response = await fetchGoogleJsonWithRetry<GoogleDriveListResponse>(
 		authContext,
@@ -357,14 +356,12 @@ export const getGoogleDriveFile = async ({
 		};
 	}
 
-	const metadataUrl = new URL(
-		`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
-	);
-	metadataUrl.searchParams.set(
-		"fields",
-		"id,name,mimeType,modifiedTime,webViewLink,webContentLink,owners(displayName,emailAddress)",
-	);
-	metadataUrl.searchParams.set("supportsAllDrives", "true");
+	const fileUrl = `${GOOGLE_DRIVE_API_URL}/files/${encodeURIComponent(fileId)}`;
+	const metadataUrl = withGoogleApiQuery(fileUrl, {
+		fields:
+			"id,name,mimeType,modifiedTime,webViewLink,webContentLink,owners(displayName,emailAddress)",
+		supportsAllDrives: "true",
+	});
 	const file = await fetchGoogleJsonWithRetry<GoogleDriveFileResponse>(
 		authContext,
 		tokens,
@@ -377,10 +374,9 @@ export const getGoogleDriveFile = async ({
 		const exportMimeType = getGoogleDocumentExportMimeType(file.mimeType);
 
 		if (exportMimeType) {
-			const exportUrl = new URL(
-				`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export`,
-			);
-			exportUrl.searchParams.set("mimeType", exportMimeType);
+			const exportUrl = withGoogleApiQuery(`${fileUrl}/export`, {
+				mimeType: exportMimeType,
+			});
 			excerpt = (
 				await fetchGoogleTextWithRetry({
 					authContext,
@@ -392,11 +388,10 @@ export const getGoogleDriveFile = async ({
 				.slice(0, GOOGLE_DRIVE_FILE_EXCERPT_LIMIT);
 		}
 	} else if (isTextLikeMimeType(file.mimeType)) {
-		const mediaUrl = new URL(
-			`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
-		);
-		mediaUrl.searchParams.set("alt", "media");
-		mediaUrl.searchParams.set("supportsAllDrives", "true");
+		const mediaUrl = withGoogleApiQuery(fileUrl, {
+			alt: "media",
+			supportsAllDrives: "true",
+		});
 		excerpt = (
 			await fetchGoogleTextWithRetry({
 				authContext,

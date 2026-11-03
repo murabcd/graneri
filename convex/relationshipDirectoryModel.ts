@@ -1,5 +1,7 @@
 import { type Infer, v } from "convex/values";
 
+const NON_ALPHANUMERIC_RUN_PATTERN = /[^\p{L}\p{N}]+/gu;
+
 export const RELATIONSHIP_DIRECTORY_PAGE_SIZE = 100;
 export const RELATIONSHIP_DIRECTORY_RESULT_LIMIT = 100;
 
@@ -12,10 +14,7 @@ export const directoryEntryValidator = v.object({
 export type DirectoryEntry = Infer<typeof directoryEntryValidator>;
 
 export const normalizeRelationshipSearchText = (value: string) =>
-	value
-		.toLowerCase()
-		.replaceAll(/[^\p{L}\p{N}]+/gu, " ")
-		.trim();
+	value.toLowerCase().replaceAll(NON_ALPHANUMERIC_RUN_PATTERN, " ").trim();
 
 export const selectDirectoryEntries = (
 	entries: DirectoryEntry[],

@@ -7,6 +7,8 @@ import {
 	type CompactNavigationRailItem,
 } from "@/components/navigation/compact-navigation-rail";
 
+const HEADING_TAG_NAME_PATTERN = /^H[1-6]$/u;
+
 type NoteTableOfContentsItem = CompactNavigationRailItem & {
 	anchor: TableOfContentDataItem;
 };
@@ -16,7 +18,7 @@ const getHeadingPreviewText = (anchor: TableOfContentDataItem) => {
 	let element = anchor.dom.nextElementSibling;
 
 	while (element) {
-		if (/^H[1-6]$/u.test(element.tagName)) {
+		if (HEADING_TAG_NAME_PATTERN.test(element.tagName)) {
 			break;
 		}
 

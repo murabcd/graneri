@@ -785,26 +785,28 @@ const closeLocalServer = async () => {
 	await server.close();
 };
 
+const getAllowedLocalServerOrigins = () => {
+	if (app.isPackaged === true) {
+		return [appRendererOrigin];
+	}
+
+	const developmentUrl = process.env.GRANERI_RENDERER_URL?.trim();
+	if (!developmentUrl) {
+		return [];
+	}
+
+	try {
+		return [new URL(developmentUrl).origin];
+	} catch {
+		return [];
+	}
+};
+
 const ensureLocalServer = async () => {
 	if (!localServer) {
 		localServer = await startLocalServer({
 			executeLocalFolderTool: localCapabilitySession.executeLocalFolderTool,
-			getAllowedOrigins: () => {
-				if (app.isPackaged === true) {
-					return [appRendererOrigin];
-				}
-
-				const developmentUrl = process.env.GRANERI_RENDERER_URL?.trim();
-				if (!developmentUrl) {
-					return [];
-				}
-
-				try {
-					return [new URL(developmentUrl).origin];
-				} catch {
-					return [];
-				}
-			},
+			allowedOrigins: getAllowedLocalServerOrigins(),
 			onAuthCallback: handleDesktopAuthCallback,
 		});
 	}
@@ -896,9 +898,8 @@ const getNavigationUrl = async ({
 	return targetUrl.toString();
 };
 
-const buildAuthCallbackUrl = async (callbackUrl) => {
+const buildAuthCallbackUrl = async (incomingUrl) => {
 	const rendererUrl = new URL(await resolveRendererUrl());
-	const incomingUrl = new URL(callbackUrl);
 	const authError = incomingUrl.searchParams.get("error");
 	const authErrorDescription =
 		incomingUrl.searchParams.get("error_description");
@@ -1038,7 +1039,7 @@ const handleDesktopAuthCallback = async (callbackUrl) => {
 		await verifyDesktopOneTimeToken(oneTimeToken);
 	}
 
-	const targetUrl = await buildAuthCallbackUrl(callbackUrl);
+	const targetUrl = await buildAuthCallbackUrl(incomingUrl);
 
 	await requireDesktopService(desktopWindow, "desktopWindow").loadUrlAndFocus(
 		targetUrl,

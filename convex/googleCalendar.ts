@@ -6,6 +6,7 @@ import {
 	normalizeCalendarAttendees,
 } from "./calendarAttendees";
 import { requireCalendarEventEtag } from "./calendarProviderConcurrency";
+import { CALENDAR_HEX_COLOR_PATTERN } from "./calendarProviderModule";
 import {
 	formatCalendarRecurrenceRule,
 	getCalendarWeekdayFromDateValue,
@@ -20,6 +21,12 @@ import type {
 	UpcomingCalendarEvent,
 	UpdateCalendarEventInput,
 } from "./calendarTypes";
+import {
+	GOOGLE_CALENDAR_LIST_API_URL,
+	getGoogleCalendarEventApiUrl,
+	getGoogleCalendarEventsApiUrl,
+	withGoogleApiQuery,
+} from "./googleApiUrls";
 import {
 	fetchGoogleJsonWithRetry,
 	fetchGoogleResponseWithRetry,
@@ -134,7 +141,7 @@ const getGoogleEventCapabilities = (
 const requireCalendarColor = (calendar: GoogleCalendarListEntry) => {
 	const color = calendar.backgroundColor?.trim();
 
-	if (!color || !/^#[0-9a-f]{6}$/iu.test(color)) {
+	if (!color || !CALENDAR_HEX_COLOR_PATTERN.test(color)) {
 		throw new Error(
 			`Google calendar "${calendar.id}" did not expose a valid color.`,
 		);
@@ -338,9 +345,7 @@ const fetchGoogleSeriesRecurrences = async ({
 		);
 		const results = await Promise.allSettled(
 			batch.map(async (seriesId) => {
-				const eventUrl = new URL(
-					`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(seriesId)}`,
-				);
+				const eventUrl = getGoogleCalendarEventApiUrl(calendarId, seriesId);
 				const seriesEvent = await fetchGoogleJsonWithRetry<GoogleCalendarEvent>(
 					authContext,
 					googleTokens,
@@ -390,12 +395,11 @@ export const fetchGoogleCalendarEvents = async ({
 		};
 	}
 
-	const calendarListUrl = new URL(
-		"https://www.googleapis.com/calendar/v3/users/me/calendarList",
-	);
-	calendarListUrl.searchParams.set("colorRgbFormat", "true");
-	calendarListUrl.searchParams.set("minAccessRole", "reader");
-	calendarListUrl.searchParams.set("showDeleted", "false");
+	const calendarListUrl = withGoogleApiQuery(GOOGLE_CALENDAR_LIST_API_URL, {
+		colorRgbFormat: "true",
+		minAccessRole: "reader",
+		showDeleted: "false",
+	});
 	const calendarList =
 		await fetchGoogleJsonWithRetry<GoogleCalendarListResponse>(
 			authContext,
@@ -452,15 +456,17 @@ export const fetchGoogleCalendarEvents = async ({
 
 	const perCalendarEvents = await Promise.all(
 		providerCalendars.map(async (calendar) => {
-			const eventsUrl = new URL(
-				`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar.id)}/events`,
+			const eventsUrl = withGoogleApiQuery(
+				getGoogleCalendarEventsApiUrl(calendar.id),
+				{
+					maxResults: String(eventLimit),
+					orderBy: "startTime",
+					showDeleted: "false",
+					singleEvents: "true",
+					timeMax,
+					timeMin,
+				},
 			);
-			eventsUrl.searchParams.set("maxResults", String(eventLimit));
-			eventsUrl.searchParams.set("orderBy", "startTime");
-			eventsUrl.searchParams.set("showDeleted", "false");
-			eventsUrl.searchParams.set("singleEvents", "true");
-			eventsUrl.searchParams.set("timeMax", timeMax);
-			eventsUrl.searchParams.set("timeMin", timeMin);
 
 			const response =
 				await fetchGoogleJsonWithRetry<GoogleCalendarEventsResponse>(
@@ -519,11 +525,10 @@ const getWritableCalendar = async ({
 		});
 	}
 
-	const calendarListUrl = new URL(
-		"https://www.googleapis.com/calendar/v3/users/me/calendarList",
-	);
-	calendarListUrl.searchParams.set("minAccessRole", "writer");
-	calendarListUrl.searchParams.set("showDeleted", "false");
+	const calendarListUrl = withGoogleApiQuery(GOOGLE_CALENDAR_LIST_API_URL, {
+		minAccessRole: "writer",
+		showDeleted: "false",
+	});
 	const calendarList =
 		await fetchGoogleJsonWithRetry<GoogleCalendarListResponse>(
 			authContext,
@@ -558,13 +563,11 @@ export const createGoogleCalendarEvent = async ({
 		authContext,
 		calendarId: input.calendarId,
 	});
-	const eventsUrl = new URL(
-		`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar.id)}/events`,
-	);
-
-	if (input.guests.length > 0) {
-		eventsUrl.searchParams.set("sendUpdates", "all");
-	}
+	const calendarEventsUrl = getGoogleCalendarEventsApiUrl(calendar.id);
+	const eventsUrl =
+		input.guests.length > 0
+			? withGoogleApiQuery(calendarEventsUrl, { sendUpdates: "all" })
+			: calendarEventsUrl;
 
 	const body =
 		input.time.kind === "all_day"
@@ -715,8 +718,9 @@ export const updateGoogleCalendarEvent = async ({
 		authContext,
 		calendarId: input.calendarId,
 	});
-	const eventUrl = new URL(
-		`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar.id)}/events/${encodeURIComponent(input.providerEventId)}`,
+	const eventUrl = getGoogleCalendarEventApiUrl(
+		calendar.id,
+		input.providerEventId,
 	);
 	const event = await fetchGoogleJsonWithRetry<GoogleCalendarEvent>(
 		authContext,
@@ -749,11 +753,10 @@ export const updateGoogleCalendarEvent = async ({
 	}
 
 	const concurrencyEtag = requireCalendarEventEtag(event.etag);
-	eventUrl.searchParams.set("sendUpdates", "all");
 	const updatedEvent = await fetchGoogleJsonWithRetry<GoogleCalendarEvent>(
 		authContext,
 		googleTokens,
-		eventUrl,
+		withGoogleApiQuery(eventUrl, { sendUpdates: "all" }),
 		{
 			body: JSON.stringify(
 				capabilities.canEdit
@@ -776,9 +779,7 @@ export const updateGoogleCalendarEvent = async ({
 		const moveEventId = input.seriesProviderEventId ?? input.providerEventId;
 		let moveEtag = updatedEvent.etag;
 		if (moveEventId !== input.providerEventId) {
-			const seriesUrl = new URL(
-				`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar.id)}/events/${encodeURIComponent(moveEventId)}`,
-			);
+			const seriesUrl = getGoogleCalendarEventApiUrl(calendar.id, moveEventId);
 			const seriesEvent = await fetchGoogleJsonWithRetry<GoogleCalendarEvent>(
 				authContext,
 				googleTokens,
@@ -792,11 +793,10 @@ export const updateGoogleCalendarEvent = async ({
 			}
 			moveEtag = seriesEvent.etag;
 		}
-		const moveUrl = new URL(
-			`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar.id)}/events/${encodeURIComponent(moveEventId)}/move`,
+		const moveUrl = withGoogleApiQuery(
+			`${getGoogleCalendarEventApiUrl(calendar.id, moveEventId)}/move`,
+			{ destination: input.destinationCalendarId, sendUpdates: "all" },
 		);
-		moveUrl.searchParams.set("destination", input.destinationCalendarId);
-		moveUrl.searchParams.set("sendUpdates", "all");
 		await fetchGoogleJsonWithRetry<GoogleCalendarEvent>(
 			authContext,
 			googleTokens,
@@ -823,9 +823,7 @@ export const removeGoogleCalendarEvent = async ({
 		authContext,
 		calendarId,
 	});
-	const eventUrl = new URL(
-		`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar.id)}/events/${encodeURIComponent(providerEventId)}`,
-	);
+	const eventUrl = getGoogleCalendarEventApiUrl(calendar.id, providerEventId);
 	const event = await fetchGoogleJsonWithRetry<GoogleCalendarEvent>(
 		authContext,
 		googleTokens,
@@ -839,11 +837,15 @@ export const removeGoogleCalendarEvent = async ({
 		});
 	}
 
-	eventUrl.searchParams.set("sendUpdates", "all");
-	await fetchGoogleResponseWithRetry(authContext, googleTokens, eventUrl, {
-		headers: { "If-Match": requireCalendarEventEtag(event.etag) },
-		method: "DELETE",
-	});
+	await fetchGoogleResponseWithRetry(
+		authContext,
+		googleTokens,
+		withGoogleApiQuery(eventUrl, { sendUpdates: "all" }),
+		{
+			headers: { "If-Match": requireCalendarEventEtag(event.etag) },
+			method: "DELETE",
+		},
+	);
 	return null;
 };
 
@@ -860,9 +862,7 @@ export const deleteGoogleCalendarEvent = async ({
 		authContext,
 		calendarId,
 	});
-	const eventUrl = new URL(
-		`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendar.id)}/events/${encodeURIComponent(providerEventId)}`,
-	);
+	const eventUrl = getGoogleCalendarEventApiUrl(calendar.id, providerEventId);
 	const event = await fetchGoogleJsonWithRetry<GoogleCalendarEvent>(
 		authContext,
 		googleTokens,
@@ -877,11 +877,15 @@ export const deleteGoogleCalendarEvent = async ({
 	}
 
 	const concurrencyEtag = requireCalendarEventEtag(event.etag);
-	eventUrl.searchParams.set("sendUpdates", "all");
-	await fetchGoogleResponseWithRetry(authContext, googleTokens, eventUrl, {
-		headers: { "If-Match": concurrencyEtag },
-		method: "DELETE",
-	});
+	await fetchGoogleResponseWithRetry(
+		authContext,
+		googleTokens,
+		withGoogleApiQuery(eventUrl, { sendUpdates: "all" }),
+		{
+			headers: { "If-Match": concurrencyEtag },
+			method: "DELETE",
+		},
+	);
 	return null;
 };
 

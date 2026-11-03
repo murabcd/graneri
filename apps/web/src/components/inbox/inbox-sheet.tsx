@@ -88,10 +88,13 @@ import {
 } from "@/components/layout/use-docked-panel-widths";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
 import { navigateToAppLocation } from "@/lib/app-navigation";
-import { getAvatarSrc } from "@/lib/avatar";
+import { getAvatarLabel, getAvatarSrc } from "@/lib/avatar";
 import { DESKTOP_MAIN_HEADER_CONTENT_CLASS } from "@/lib/desktop-chrome";
 import { getErrorMessage } from "@/lib/error-message";
 import { api } from "../../../../../convex/_generated/api";
+
+const JIRA_LEGACY_MENTION_PATTERN = /\[~accountid:[^\]]+\]/gi;
+const WHITESPACE_RUN_PATTERN = /\s+/g;
 
 type InboxView = "all" | "unread" | "archived";
 type InboxItem = FunctionReturnType<typeof api.inboxItems.list>[number];
@@ -237,17 +240,6 @@ export function InboxSheet({
 				{inboxPane}
 			</SheetContent>
 		</Sheet>
-	);
-}
-
-function getAvatarLabel(name?: string | null) {
-	return (
-		(name ?? "")
-			.split(/\s+/)
-			.filter(Boolean)
-			.slice(0, 2)
-			.map((part) => part[0]?.toUpperCase() ?? "")
-			.join("") || "?"
 	);
 }
 
@@ -949,8 +941,8 @@ function formatInboxTimestamp(value: number) {
 
 function formatInboxPreview(value: string) {
 	return value
-		.replace(/\[~accountid:[^\]]+\]/gi, "")
-		.replace(/\s+/g, " ")
+		.replace(JIRA_LEGACY_MENTION_PATTERN, "")
+		.replace(WHITESPACE_RUN_PATTERN, " ")
 		.trim();
 }
 

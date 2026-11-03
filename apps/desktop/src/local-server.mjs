@@ -20,9 +20,12 @@ const preferredLocalServerPorts = Array.from(
 	(_value, index) => 42831 + index,
 );
 
-const handleHostedAiProxyRequest = async (request, response, route) => {
-	const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
-
+const handleHostedAiProxyRequest = async (
+	request,
+	response,
+	route,
+	requestUrl,
+) => {
 	await proxyHostedAiRequest({
 		path: requestUrl.pathname + requestUrl.search,
 		request,
@@ -70,7 +73,7 @@ const emitLocalRequestWideEventOnCompletion = ({
 
 export const startLocalServer = async ({
 	executeLocalFolderTool,
-	getAllowedOrigins,
+	allowedOrigins: rendererOrigins = [],
 	onAuthCallback,
 } = {}) => {
 	let localServerOrigin = null;
@@ -90,10 +93,7 @@ export const startLocalServer = async ({
 		const hostedRoute = matchHostedRoutePath(requestPath);
 		const isReconnectRoute = hostedRoute?.id === "chatStream";
 		const localRouteHandler = localAppRoutes.get(requestPath) ?? null;
-		const allowedOrigins = [
-			localServerOrigin,
-			...(typeof getAllowedOrigins === "function" ? getAllowedOrigins() : []),
-		];
+		const allowedOrigins = [localServerOrigin, ...rendererOrigins];
 
 		if (requestPath === "/auth/callback") {
 			const wideEvent = createWideEvent({
@@ -181,7 +181,7 @@ export const startLocalServer = async ({
 			}
 
 			const routeRequest = hostedRoute
-				? handleHostedAiProxyRequest(request, response, hostedRoute)
+				? handleHostedAiProxyRequest(request, response, hostedRoute, requestUrl)
 				: localRouteHandler(request, response);
 			void routeRequest.catch((error) => {
 				wideEvent.outcome = "error";

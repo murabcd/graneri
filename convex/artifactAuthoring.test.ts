@@ -10,16 +10,6 @@ import { modules } from "./test.setup";
 const ownerTokenIdentifier = "test|artifact-owner";
 const documentMediaType =
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const documentOperation = {
-	kind: "document_create" as const,
-	document: {
-		title: "Report",
-		blocks: [{ type: "paragraph" as const, text: "Validated." }],
-		orientation: "portrait" as const,
-		pageSize: "a4" as const,
-	},
-	outputs: [{ filename: "report.docx", format: "docx" as const }],
-};
 const workerSecret = "artifact-worker-test-secret-that-is-long-enough";
 const testEnvironment = {
 	CONVEX_SITE_URL: "https://graneri.test",
@@ -113,7 +103,6 @@ const prepareDocumentJob = async (
 		chatId: "artifact-chat",
 		idempotencyKey,
 		requestHash: `${idempotencyKey}-hash`,
-		operationJson: JSON.stringify(documentOperation),
 		outputs: [
 			{
 				filename: "report.docx",

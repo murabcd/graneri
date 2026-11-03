@@ -1,5 +1,8 @@
 import { authClient } from "@/lib/auth-client";
 
+const BASE64URL_DASH_PATTERN = /-/g;
+const BASE64URL_UNDERSCORE_PATTERN = /_/g;
+
 const TOKEN_EXPIRATION_TOLERANCE_MS = 60 * 1000;
 
 let cachedToken: string | null = null;
@@ -15,7 +18,9 @@ const decodeJwtExpiration = (token: string) => {
 			return null;
 		}
 
-		const normalizedPayload = payload.replace(/-/g, "+").replace(/_/g, "/");
+		const normalizedPayload = payload
+			.replace(BASE64URL_DASH_PATTERN, "+")
+			.replace(BASE64URL_UNDERSCORE_PATTERN, "/");
 		const paddedPayload = normalizedPayload.padEnd(
 			Math.ceil(normalizedPayload.length / 4) * 4,
 			"=",

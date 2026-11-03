@@ -75,14 +75,6 @@ export const commentsUiReducer = (
 	patch: Partial<CommentsUiState>,
 ) => ({ ...state, ...patch });
 
-export const getAvatarLabel = (name?: string | null) =>
-	(name ?? "")
-		.split(/\s+/)
-		.filter(Boolean)
-		.slice(0, 2)
-		.map((part) => part[0]?.toUpperCase() ?? "")
-		.join("") || "?";
-
 export const getDisplayName = (name?: string | null) => {
 	const trimmed = name?.trim();
 	return trimmed && trimmed.length > 0 ? trimmed : "Unknown";

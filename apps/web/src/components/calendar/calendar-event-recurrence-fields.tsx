@@ -30,6 +30,8 @@ import {
 } from "@/components/calendar/calendar-event-draft";
 import { WeekdayPicker } from "@/components/scheduling/weekday-picker";
 
+const RECURRENCE_INTERVAL_INPUT_PATTERN = /^\d*$/;
+
 const FIELD_LABEL_CLASS_NAME = "text-xs font-medium text-muted-foreground";
 
 const WEEKDAYS = [
@@ -165,7 +167,7 @@ export function CalendarEventRecurrenceFields({
 								value={recurrence.interval ?? ""}
 								onChange={(event) => {
 									const value = event.currentTarget.value;
-									if (!/^\d*$/.test(value)) {
+									if (!RECURRENCE_INTERVAL_INPUT_PATTERN.test(value)) {
 										return;
 									}
 									patchRecurrence({

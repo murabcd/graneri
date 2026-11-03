@@ -1,13 +1,18 @@
+const TRAILING_SLASHES_PATTERN = /\/+$/;
+const GOOGLE_MEET_CODE_PATH_PATTERN = /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
+const GOOGLE_MEET_LOOKUP_PATH_PATTERN = /^\/lookup\/[\w.-]+$/i;
+const YANDEX_TELEMOST_JOIN_PATH_PATTERN = /^\/j\/[^/]+$/i;
+
 const normalizePathname = (pathname) => {
-	const normalizedPathname = pathname.replace(/\/+$/, "");
+	const normalizedPathname = pathname.replace(TRAILING_SLASHES_PATTERN, "");
 	return normalizedPathname.length > 0 ? normalizedPathname : "/";
 };
 
 const isGoogleMeetCodePath = (pathname) =>
-	/^\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/i.test(normalizePathname(pathname));
+	GOOGLE_MEET_CODE_PATH_PATTERN.test(normalizePathname(pathname));
 
 const isGoogleMeetLookupPath = (pathname) =>
-	/^\/lookup\/[\w.-]+$/i.test(normalizePathname(pathname));
+	GOOGLE_MEET_LOOKUP_PATH_PATTERN.test(normalizePathname(pathname));
 
 export const desktopMeetingSourceProviders = [
 	{
@@ -92,7 +97,7 @@ const meetingUrlProviders = [
 		matches: ({ hostname, pathname }) =>
 			(hostname === "telemost.yandex.ru" ||
 				hostname === "telemost.360.yandex.ru") &&
-			/^\/j\/[^/]+$/i.test(normalizePathname(pathname)),
+			YANDEX_TELEMOST_JOIN_PATH_PATTERN.test(normalizePathname(pathname)),
 		provider: "Yandex Telemost",
 	},
 	{

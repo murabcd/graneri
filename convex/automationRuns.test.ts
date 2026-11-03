@@ -10,6 +10,11 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { readAssistantRunJob } from "./assistantRunJobState";
+import {
+	readAutomationObservedResult,
+	readAutomationRunResultText,
+} from "./automationResultStore";
 import {
 	failAutomationDelivery,
 	syncAutomationRunFromAssistant,
@@ -104,11 +109,14 @@ const readAutomationRuntime = async (
 			? await ctx.db.get(assistantRunId)
 			: null;
 		const chat = assistantRun ? await ctx.db.get(assistantRun.chatId) : null;
-		const job = assistantRunId
+		const runJob = assistantRunId
 			? await ctx.db
 					.query("assistantRunJobs")
 					.withIndex("by_runId", (q) => q.eq("runId", assistantRunId))
 					.unique()
+			: null;
+		const job = runJob
+			? { ...runJob, job: await readAssistantRunJob(ctx, runJob) }
 			: null;
 
 		return { assistantRun, chat, job };
@@ -649,12 +657,21 @@ test("one-time automations complete after their scheduled assistant run", async 
 		status: "completed",
 		nextRunAt: null,
 	});
-	const stored = await fixture.t.run(async (ctx) => ({
-		automation: await ctx.db.get(automation.id),
-		run: await ctx.db.get(run._id),
-	}));
-	expect(stored.run?.resultText).toHaveLength(64_000);
-	expect(stored.automation?.lastObservedResult).toHaveLength(64_000);
+	const stored = await fixture.t.run(async (ctx) => {
+		const [storedAutomation, storedRun] = await Promise.all([
+			ctx.db.get(automation.id),
+			ctx.db.get(run._id),
+		]);
+		if (!storedAutomation || !storedRun) {
+			throw new Error("Expected the completed automation run.");
+		}
+		return {
+			observedResult: await readAutomationObservedResult(ctx, storedAutomation),
+			runResult: await readAutomationRunResultText(ctx, storedRun),
+		};
+	});
+	expect(stored.runResult).toHaveLength(64_000);
+	expect(stored.observedResult).toHaveLength(64_000);
 });
 
 test("a chat can own multiple automations", async () => {

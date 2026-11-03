@@ -6,8 +6,9 @@ import {
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { appendAssistantRunEvent } from "./assistantRunEvents";
-import { getActiveStreamForRun } from "./assistantRunStreamState";
+import { getActiveStreamRowForRun } from "./assistantRunStreamState";
 import { normalizeChatPreview } from "./chatFormatting";
+import { hydrateChatMessage } from "./chatMessageContent";
 import { writeChatMessage } from "./chatMessagePersistence";
 
 /** Snapshot promotion and its caller's terminal transition share one transaction. */
@@ -15,8 +16,9 @@ export const preserveInterruptedAssistantMessage = async (
 	ctx: MutationCtx,
 	run: Doc<"assistantRuns">,
 ) => {
-	const stream = await getActiveStreamForRun(ctx, run._id);
-	if (!stream || stream.assistantMessageId !== run.assistantMessageId) return;
+	const streamRow = await getActiveStreamRowForRun(ctx, run._id);
+	if (!streamRow || streamRow.assistantMessageId !== run.assistantMessageId)
+		return;
 	const existing = await ctx.db
 		.query("chatMessages")
 		.withIndex("by_chatId_and_messageId", (q) =>
@@ -25,6 +27,7 @@ export const preserveInterruptedAssistantMessage = async (
 		.unique();
 	// A committed final message is authoritative over an older active snapshot.
 	if (existing) return;
+	const stream = await hydrateChatMessage(ctx, streamRow);
 	const message = await decodeStoredUiMessage({
 		id: stream.assistantMessageId,
 		role: "assistant",

@@ -26,13 +26,39 @@ export const getAssistantRunJob = async (
 		.withIndex("by_runId", (q) => q.eq("runId", runId))
 		.unique();
 
+const readAssistantRunJobInstructions = async (
+	ctx: QueryCtx | MutationCtx,
+	runJob: Doc<"assistantRunJobs">,
+) => {
+	if (runJob.instructions) {
+		return await readChatPayload(ctx, runJob.instructions);
+	}
+	if (runJob.job.instructions === undefined) {
+		throw new ConvexError({
+			code: "ASSISTANT_RUN_JOB_INVALID",
+			message: "Assistant run background job has no instructions.",
+		});
+	}
+	return runJob.job.instructions;
+};
+
+/** Instructions and messages live in payload chunks; only generation reads them. */
 export const readAssistantRunJob = async (
 	ctx: QueryCtx | MutationCtx,
 	runJob: Doc<"assistantRunJobs">,
-): Promise<AssistantRunJob> => ({
-	...runJob.job,
-	messagesJson: await readChatPayload(ctx, runJob.messages),
-});
+): Promise<AssistantRunJob> => {
+	const [instructions, messagesJson] = await Promise.all([
+		readAssistantRunJobInstructions(ctx, runJob),
+		readChatPayload(ctx, runJob.messages),
+	]);
+	return { ...runJob.job, instructions, messagesJson };
+};
+
+/** Chunked payload keys owned by one run job. */
+export const getAssistantRunJobPayloadKey = (
+	runId: Id<"assistantRuns">,
+	payload: "instructions" | "messages",
+) => `${runId}:${payload}`;
 
 export const createAssistantRunJob = async (
 	ctx: MutationCtx,
@@ -57,11 +83,16 @@ export const createAssistantRunJob = async (
 	}
 
 	const now = Date.now();
-	const { messagesJson, ...job } = args.job;
+	const { messagesJson, instructions: instructionsText, ...job } = args.job;
 	const messages = await writeChatPayload(
 		ctx,
-		`${run._id}:messages`,
+		getAssistantRunJobPayloadKey(run._id, "messages"),
 		messagesJson,
+	);
+	const instructions = await writeChatPayload(
+		ctx,
+		getAssistantRunJobPayloadKey(run._id, "instructions"),
+		instructionsText,
 	);
 	await ctx.db.insert("assistantRunJobs", {
 		ownerTokenIdentifier: run.ownerTokenIdentifier,
@@ -70,6 +101,7 @@ export const createAssistantRunJob = async (
 		googleAuthUserId: args.googleAuthUserId,
 		job,
 		messages,
+		instructions,
 		execution: {
 			assistantMessageId: run.assistantMessageId,
 			completedStepCount: 0,
@@ -114,23 +146,26 @@ export const deleteAssistantRunJob = async (
 	const job = await getAssistantRunJob(ctx, runId);
 	if (job) {
 		await deleteChatPayload(ctx, job.messages);
+		if (job.instructions) {
+			await deleteChatPayload(ctx, job.instructions);
+		}
 		await ctx.db.delete(job._id);
 	}
 };
 
+const projectMessagesJsonForNewGeneration = async (messagesJson: string) => {
+	const messages = await validateUiMessages({
+		messages: parseUiMessagesJson(messagesJson),
+	});
+	return JSON.stringify(projectUiMessagesForAssistantGeneration(messages));
+};
+
 export const projectAssistantRunJobForNewGeneration = async (
 	job: AssistantRunJob,
-) => {
-	const messages = await validateUiMessages({
-		messages: parseUiMessagesJson(job.messagesJson),
-	});
-	return {
-		...job,
-		messagesJson: JSON.stringify(
-			projectUiMessagesForAssistantGeneration(messages),
-		),
-	};
-};
+) => ({
+	...job,
+	messagesJson: await projectMessagesJsonForNewGeneration(job.messagesJson),
+});
 
 export const projectPersistedAssistantRunJobForNewGeneration = async (
 	ctx: MutationCtx,
@@ -146,13 +181,7 @@ export const projectPersistedAssistantRunJobForNewGeneration = async (
 	const messages = await updateChatPayload(
 		ctx,
 		runJob.messages,
-		async (messagesJson) => {
-			const job = await projectAssistantRunJobForNewGeneration({
-				...runJob.job,
-				messagesJson,
-			});
-			return job.messagesJson;
-		},
+		projectMessagesJsonForNewGeneration,
 	);
 	await ctx.db.patch(runJob._id, { messages, updatedAt: Date.now() });
 };

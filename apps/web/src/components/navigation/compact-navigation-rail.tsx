@@ -2,6 +2,8 @@ import { cn } from "cn";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
+const DOUBLE_QUOTE_PATTERN = /"/g;
+
 export type CompactNavigationRailItem = {
 	ariaLabel: string;
 	id: string;
@@ -42,7 +44,7 @@ const getMarkerWidthClass = (distance: number) => {
 const escapeSelectorValue = (value: string) =>
 	typeof CSS !== "undefined" && typeof CSS.escape === "function"
 		? CSS.escape(value)
-		: value.replace(/"/g, '\\"');
+		: value.replace(DOUBLE_QUOTE_PATTERN, '\\"');
 
 export function CompactNavigationRail<TItem extends CompactNavigationRailItem>({
 	activeIndex,

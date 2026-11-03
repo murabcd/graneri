@@ -1,3 +1,5 @@
+const LINE_BREAK_PATTERN = /\r?\n/u;
+
 const suppressedStderrPatterns = [
 	/NSSpellServer dataFromCheckingString timed out/u,
 	/NSSpellServer dataFromCheckingString succeeded/u,
@@ -13,7 +15,7 @@ const forwardStream = (stream, target, shouldSuppressLine) => {
 	stream.setEncoding("utf8");
 	stream.on("data", (chunk) => {
 		pending += chunk;
-		const lines = pending.split(/\r?\n/u);
+		const lines = pending.split(LINE_BREAK_PATTERN);
 		pending = lines.pop() ?? "";
 
 		for (const line of lines) {

@@ -50,3 +50,20 @@ mutation that replaces the durable storage reference, then delete the previous
 avatar or icon. The client enters only through
 [[apps/web/src/lib/settings-image-upload.ts]]; the former profile- and
 workspace-specific signed-upload endpoints are not retained.
+
+## Large field placement
+
+Frequently read rows stay small; unbounded text lives in side tables that only the readers needing it load.
+
+Convex always reads whole documents, so a large field on a row that is polled,
+listed, or rewritten per step taxes every reader. Note editor JSON, note
+revision bodies, automation result texts, assistant run instructions, and
+artifact job outputs therefore live in side tables or chunked payloads keyed by
+their parent, behind one owning module each. Every new write uses the side
+location and clears the legacy field in the same transaction.
+
+[[convex/documentSplitMigration.ts]] backfills documents written before the
+split; `start` schedules one bounded batch chain per table and `verify` pages
+through each table counting remaining legacy fields. Read paths fall back to
+legacy fields only until production verifies clean, after which the legacy
+schema fields, fallbacks, and the migration module are removed together.

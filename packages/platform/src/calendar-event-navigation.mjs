@@ -3,6 +3,9 @@ import { z } from "zod";
 const calendarEventRequestSearchParam = "calendarEventRequestId";
 const maxCalendarEventPayloadLength = 256_000;
 const maxCalendarAttendees = 250;
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+const UUID_V4_PATTERN =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 const attendeeSchema = z.strictObject({
 	displayName: z.string().optional(),
@@ -99,7 +102,7 @@ const normalizeRecurrenceEnd = (end) => {
 		return { count: end.count, kind: "after_count" };
 	}
 
-	if (/^\d{4}-\d{2}-\d{2}$/u.test(end.date)) {
+	if (ISO_DATE_PATTERN.test(end.date)) {
 		const [year, month, day] = end.date.split("-").map(Number);
 		const date = new Date(Date.UTC(year, month - 1, day));
 
@@ -203,11 +206,7 @@ export const normalizeCalendarEventPayload = (value) => {
 
 const normalizeCalendarEventRequestId = (value) => {
 	const requestId = typeof value === "string" ? value.trim() : "";
-	return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
-		requestId,
-	)
-		? requestId
-		: null;
+	return UUID_V4_PATTERN.test(requestId) ? requestId : null;
 };
 
 export const appendCalendarEventRequestSearchParam = ({

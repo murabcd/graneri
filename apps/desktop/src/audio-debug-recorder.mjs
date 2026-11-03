@@ -4,11 +4,17 @@ import { join } from "node:path";
 import { createPcm16MonoWavHeader } from "./dictation-audio-buffer.mjs";
 import { logError, logInfo } from "./logger.mjs";
 
+const TIMESTAMP_SEPARATOR_PATTERN = /[:.]/g;
+const NON_PATH_SAFE_CHARACTER_PATTERN = /[^0-9A-Za-z_-]/g;
+const DEBUG_AUDIO_FILE_NAME_PATTERN = /_(microphone|system)\.wav$/;
+
 const debugAudioDataLength = 0x7fffffff;
 const debugAudioRetentionMs = 7 * 24 * 60 * 60 * 1000;
 
 const sanitizeTimestampForPath = (value) =>
-	value.replace(/[:.]/g, "-").replace(/[^0-9A-Za-z_-]/g, "-");
+	value
+		.replace(TIMESTAMP_SEPARATOR_PATTERN, "-")
+		.replace(NON_PATH_SAFE_CHARACTER_PATTERN, "-");
 
 const isExplicitlyDisabled = (value) =>
 	value === "0" || value === "false" || value === "off";
@@ -162,7 +168,7 @@ export const createAudioDebugRecorder = ({
 				entries
 					.filter(
 						(entry) =>
-							entry.isFile() && /_(microphone|system)\.wav$/.test(entry.name),
+							entry.isFile() && DEBUG_AUDIO_FILE_NAME_PATTERN.test(entry.name),
 					)
 					.map(async (entry) => {
 						const path = join(debugDir, entry.name);

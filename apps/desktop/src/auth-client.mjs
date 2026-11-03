@@ -6,6 +6,7 @@ const cookieStore = createDesktopAuthCookieStore({
 	userDataPath: app.getPath("userData"),
 });
 const authBasePath = "/api/auth";
+const TRAILING_SLASH_PATTERN = /\/$/u;
 
 const getAuthBaseUrl = () => {
 	const value = process.env.CONVEX_SITE_URL?.trim();
@@ -149,8 +150,8 @@ const parseResponse = async (response) => {
 	return text ? text : null;
 };
 
-const toAbsoluteUrl = (path) =>
-	new URL(`${authBasePath}${path}`, getAuthBaseUrl()).toString();
+const toAbsoluteUrl = (path, authBaseUrl) =>
+	new URL(`${authBasePath}${path}`, authBaseUrl).toString();
 
 const createAuthRequestError = (message, status, statusText) => {
 	const error = new Error(message);
@@ -161,8 +162,9 @@ const createAuthRequestError = (message, status, statusText) => {
 
 const authFetch = async (path, options = {}) => {
 	const requestHeaders = new Headers(options.headers ?? {});
-	const authBaseUrl = getAuthBaseUrl();
-	const authOrigin = getAuthOrigin();
+	const authBaseUrlValue = getAuthBaseUrl();
+	const authBaseUrl = new URL(authBaseUrlValue);
+	const authOrigin = authBaseUrl.origin;
 	const cookie = getCookie(authOrigin);
 	const method = options.method ?? "GET";
 
@@ -175,7 +177,10 @@ const authFetch = async (path, options = {}) => {
 	}
 
 	if (!requestHeaders.has("referer")) {
-		requestHeaders.set("referer", `${authBaseUrl.replace(/\/$/u, "")}/`);
+		requestHeaders.set(
+			"referer",
+			`${authBaseUrlValue.replace(TRAILING_SLASH_PATTERN, "")}/`,
+		);
 	}
 
 	const request = {
@@ -184,10 +189,11 @@ const authFetch = async (path, options = {}) => {
 		body: options.body,
 		redirect: "follow",
 	};
+	const requestUrl = toAbsoluteUrl(path, authBaseUrl);
 	const response =
 		method === "GET" || method === "HEAD"
-			? await fetchWithRetry(toAbsoluteUrl(path), request)
-			: await fetch(toAbsoluteUrl(path), request);
+			? await fetchWithRetry(requestUrl, request)
+			: await fetch(requestUrl, request);
 
 	mergeSetCookieHeaders(response.headers, authOrigin);
 

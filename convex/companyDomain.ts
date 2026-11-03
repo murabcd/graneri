@@ -3,13 +3,17 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { normalizeRelationshipSearchText } from "./relationshipDirectoryModel";
 
+const DOMAIN_LABEL_SEPARATOR_PATTERN = /[-_]+/u;
+const LEADING_AT_SIGN_PATTERN = /^@/u;
+const DOMAIN_SEARCH_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/u;
+
 export const getCompanyFallbackDisplayName = (domain: string) => {
 	const domainLabel =
 		getDomainWithoutSuffix(domain, { allowPrivateDomains: true }) ??
 		domain.split(".")[0] ??
 		domain;
 	const words = domainLabel
-		.split(/[-_]+/u)
+		.split(DOMAIN_LABEL_SEPARATOR_PATTERN)
 		.filter(Boolean)
 		.map((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`);
 
@@ -35,10 +39,8 @@ export const getCompanySearchText = ({
 }) => normalizeRelationshipSearchText(`${displayName} ${domain}`);
 
 const normalizeDomainSearch = (value: string) => {
-	const candidate = value.replace(/^@/u, "").toLowerCase();
-	return /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/u.test(candidate)
-		? candidate
-		: null;
+	const candidate = value.replace(LEADING_AT_SIGN_PATTERN, "").toLowerCase();
+	return DOMAIN_SEARCH_PATTERN.test(candidate) ? candidate : null;
 };
 
 const mergeCompanyMatches = (

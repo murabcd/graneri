@@ -6,7 +6,7 @@ import {
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getOwnedActiveChatById } from "./assistantRunLifecycle";
-import { getActiveStreamForChat } from "./assistantRunStreamState";
+import { getActiveStreamRowForChat } from "./assistantRunStreamState";
 import { copyChatMessageAttachmentReferences } from "./chatAttachmentReferences";
 import { retainChatContent } from "./chatContentStorage";
 import { hydrateChatMessage } from "./chatMessageContent";
@@ -115,8 +115,10 @@ export const readMessage = query({
 				createdAt: message.createdAt,
 			};
 		}
-		const stream = await getActiveStreamForChat(ctx, chat._id);
-		if (!stream || stream.assistantMessageId !== args.messageId) return null;
+		const streamRow = await getActiveStreamRowForChat(ctx, chat._id);
+		if (!streamRow || streamRow.assistantMessageId !== args.messageId)
+			return null;
+		const stream = await hydrateChatMessage(ctx, streamRow);
 		return {
 			id: stream.assistantMessageId,
 			role: "assistant" as const,

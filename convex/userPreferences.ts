@@ -4,6 +4,8 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import { createResourceAccess } from "./domain";
 import { consumeSettingsImageUpload } from "./settingsImageUploads";
 
+const WHITESPACE_RUN_PATTERN = /\s+/u;
+
 const userPreferencesValidator = v.object({
 	transcriptionLanguage: v.union(v.string(), v.null()),
 	jobTitle: v.union(v.string(), v.null()),
@@ -54,7 +56,7 @@ const getFirstName = (value: string | null | undefined) => {
 		return null;
 	}
 
-	return trimmedValue.split(/\s+/u)[0] ?? null;
+	return trimmedValue.split(WHITESPACE_RUN_PATTERN)[0] ?? null;
 };
 
 const getUserPreferencesRecord = async (

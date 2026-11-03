@@ -1,10 +1,22 @@
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
+import {
+	deleteAutomationObservedResult,
+	deleteAutomationRunResult,
+} from "./automationResultStore";
 import { stopAutomationRun } from "./automationRunStateMachine";
 import { cancelAutomationSchedule } from "./automationSchedule";
 
 const DELETE_RUNS_BATCH_SIZE = 50;
+
+const deleteAutomationRun = async (
+	ctx: MutationCtx,
+	runId: Id<"automationRuns">,
+) => {
+	await deleteAutomationRunResult(ctx, runId);
+	await ctx.db.delete(runId);
+};
 const DELETE_AUTOMATIONS_BATCH_SIZE = 50;
 
 export const removeOrphanedAutomationRuns = async (
@@ -21,7 +33,7 @@ export const removeOrphanedAutomationRuns = async (
 			q.eq("automationId", automationId),
 		)
 		.take(DELETE_RUNS_BATCH_SIZE);
-	await Promise.all(runs.map((run) => ctx.db.delete(run._id)));
+	await Promise.all(runs.map((run) => deleteAutomationRun(ctx, run._id)));
 	const hasMore = runs.length === DELETE_RUNS_BATCH_SIZE;
 
 	if (hasMore) {
@@ -61,7 +73,7 @@ export const removeAllAutomationsForOwner = async (
 					});
 				}
 			}
-			await ctx.db.delete(run._id);
+			await deleteAutomationRun(ctx, run._id);
 		}),
 	);
 
@@ -81,6 +93,7 @@ export const removeAllAutomationsForOwner = async (
 	await Promise.all(
 		automations.map(async (automation) => {
 			await cancelAutomationSchedule(ctx, automation.scheduledFunctionId);
+			await deleteAutomationObservedResult(ctx, automation._id);
 			await ctx.db.delete(automation._id);
 		}),
 	);

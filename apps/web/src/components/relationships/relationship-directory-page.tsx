@@ -18,6 +18,8 @@ import type {
 } from "../../../../../convex/relationshipDirectoryModel";
 import { useRelationshipDirectory } from "./use-relationship-directory";
 
+const WHITESPACE_PATTERN = /\s+/u;
+
 type RelationshipDirectoryPageProps = {
 	isDesktopMac: boolean;
 	workspaceId: Id<"workspaces"> | null;
@@ -241,7 +243,7 @@ function DirectoryRow({ entity }: { entity: DirectoryEntry }) {
 
 function getInitials(value: string) {
 	const words = value
-		.split(/\s+/u)
+		.split(WHITESPACE_PATTERN)
 		.map((word) => word.trim())
 		.filter(Boolean);
 	const initials = words

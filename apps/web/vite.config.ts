@@ -15,6 +15,7 @@ const platformSrcDir = fileURLToPath(
 const envFileName =
 	process.env.GRANERI_ENV_MODE?.trim() === "production" ? ".env" : ".env.local";
 const envFilePath = path.resolve(workspaceRoot, envFileName);
+const LINE_BREAK_PATTERN = /\r?\n/;
 
 const parseEnvLine = (line: string) => {
 	const trimmed = line.trim();
@@ -49,7 +50,7 @@ const loadSelectedEnvFile = () => {
 	const rawEnv = fs.readFileSync(envFilePath, "utf8");
 	const shouldOverrideExistingEnv = envFileName !== ".env";
 
-	for (const line of rawEnv.split(/\r?\n/)) {
+	for (const line of rawEnv.split(LINE_BREAK_PATTERN)) {
 		const entry = parseEnvLine(line);
 		if (
 			!entry ||

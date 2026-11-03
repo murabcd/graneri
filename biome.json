@@ -105,7 +105,10 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "performance": {
+        "useTopLevelRegex": "error"
+      }
     }
   },
   "javascript": {
@@ -119,6 +122,21 @@
     }
   },
   "overrides": [
+    {
+      "includes": [
+        "**/*.test.*",
+        "**/tests/**",
+        "**/test/**",
+        "**/*.fixtures.*"
+      ],
+      "linter": {
+        "rules": {
+          "performance": {
+            "useTopLevelRegex": "off"
+          }
+        }
+      }
+    },
     {
       "includes": ["packages/ui/src/components/sidebar.tsx"],
       "linter": {

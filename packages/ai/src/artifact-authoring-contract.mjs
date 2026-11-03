@@ -23,8 +23,12 @@ export const ARTIFACT_MEDIA_TYPES = Object.freeze({
 const boundedText = (maximum = 50_000) => z.string().min(1).max(maximum);
 const optionalText = (maximum = 10_000) => z.string().max(maximum).optional();
 const MAX_SPREADSHEET_CELLS_PER_REQUEST = 250_000;
+const PATH_SEPARATOR_OR_NUL_PATTERN = /[\\/\0]/u;
 const filenameSchema = boundedText(240).refine(
-	(value) => value !== "." && value !== ".." && !/[\\/\0]/u.test(value),
+	(value) =>
+		value !== "." &&
+		value !== ".." &&
+		!PATH_SEPARATOR_OR_NUL_PATTERN.test(value),
 	"Artifact filenames must not contain a path.",
 );
 

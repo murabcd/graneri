@@ -4,6 +4,8 @@ import type {
 	CalendarAttendeeResponseStatus,
 } from "./calendarTypes";
 
+const SURROUNDING_QUOTE_PATTERN = /^"|"$/gu;
+
 export const MAX_CALENDAR_ATTENDEES = 250;
 const MAX_ATTENDEE_DISPLAY_NAME_LENGTH = 320;
 const MAX_EMAIL_LENGTH = 320;
@@ -44,6 +46,8 @@ const PERSONAL_EMAIL_DOMAINS = new Set([
 ]);
 
 const EMAIL_PATTERN = /^[^\s@]+@([^\s@]+)$/u;
+const TRAILING_DOT_PATTERN = /\.$/u;
+export const MAILTO_PREFIX_PATTERN = /^mailto:/iu;
 
 export const normalizeEmail = (value: string) => {
 	const normalizedEmail = value.trim().toLowerCase();
@@ -51,7 +55,7 @@ export const normalizeEmail = (value: string) => {
 		return null;
 	}
 	const match = normalizedEmail.match(EMAIL_PATTERN);
-	const domain = match?.[1]?.replace(/\.$/u, "");
+	const domain = match?.[1]?.replace(TRAILING_DOT_PATTERN, "");
 
 	if (!domain?.includes(".") || domain.includes("..")) {
 		return null;
@@ -72,7 +76,8 @@ export const getBusinessEmailDomain = (email: string) => {
 };
 
 const normalizeDisplayName = (value: string | undefined) => {
-	const displayName = value?.replace(/^"|"$/gu, "").trim() || undefined;
+	const displayName =
+		value?.replace(SURROUNDING_QUOTE_PATTERN, "").trim() || undefined;
 	if (!displayName || displayName.length > MAX_ATTENDEE_DISPLAY_NAME_LENGTH) {
 		return undefined;
 	}
@@ -110,7 +115,9 @@ export const createCalendarAttendee = ({
 	isSelf?: boolean;
 	responseStatus?: string;
 }): CalendarAttendee | null => {
-	const normalizedEmail = normalizeEmail(email.replace(/^mailto:/iu, ""));
+	const normalizedEmail = normalizeEmail(
+		email.replace(MAILTO_PREFIX_PATTERN, ""),
+	);
 
 	if (!normalizedEmail) {
 		return null;

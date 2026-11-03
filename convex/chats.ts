@@ -38,8 +38,9 @@ import {
 } from "./assistantRunStateMachine";
 import {
 	createAssistantRunStream,
-	getActiveStreamForChat,
-	getActiveStreamForRun,
+	type getActiveStreamForRun,
+	getActiveStreamRowForChat,
+	getActiveStreamRowForRun,
 	updateAssistantRunStream,
 } from "./assistantRunStreamState";
 import {
@@ -330,16 +331,6 @@ const getStoredChatMessages = async (
 	);
 };
 
-const getActiveStreamByChatId = async (
-	ctx: QueryCtx | MutationCtx,
-	chatId: Doc<"chats">["_id"],
-) => await getActiveStreamForChat(ctx, chatId);
-
-const getActiveStreamByRunId = async (
-	ctx: QueryCtx | MutationCtx,
-	runId: Id<"assistantRuns">,
-) => await getActiveStreamForRun(ctx, runId);
-
 const deleteChatRuntimeBatch = async (
 	ctx: MutationCtx,
 	chatId: Doc<"chats">["_id"],
@@ -467,16 +458,6 @@ type StoredUiMessage = StoredUiMessageSnapshot & {
 	text: string;
 };
 
-const shouldAppendActiveStreamMessage = (
-	stream: NonNullable<Awaited<ReturnType<typeof getActiveStreamForRun>>> | null,
-	messages: Array<{ id: string }>,
-) =>
-	Boolean(
-		stream &&
-			stream.text.length > 0 &&
-			!messages.some((message) => message.id === stream.assistantMessageId),
-	);
-
 const withActiveStreamSnapshot = async <T extends StoredUiMessageSnapshot>(
 	ctx: QueryCtx | MutationCtx,
 	chatId: Doc<"chats">["_id"],
@@ -485,13 +466,18 @@ const withActiveStreamSnapshot = async <T extends StoredUiMessageSnapshot>(
 		stream: NonNullable<Awaited<ReturnType<typeof getActiveStreamForRun>>>,
 	) => T,
 ) => {
-	const stream = await getActiveStreamByChatId(ctx, chatId);
-
-	if (!stream || !shouldAppendActiveStreamMessage(stream, messages)) {
+	const streamRow = await getActiveStreamRowForChat(ctx, chatId);
+	if (
+		!streamRow?.hasContent ||
+		messages.some((message) => message.id === streamRow.assistantMessageId)
+	) {
 		return messages;
 	}
-
-	return [...messages, toActiveMessage(stream)];
+	// Parts-only snapshots (tool calls before any text) stay hidden.
+	const stream = await hydrateChatMessage(ctx, streamRow);
+	return stream.text.length > 0
+		? [...messages, toActiveMessage(stream)]
+		: messages;
 };
 
 const getStoredUiMessagesForOwner = async (
@@ -1450,7 +1436,7 @@ export const deleteActiveStreamSnapshot = mutation({
 			});
 		}
 
-		const stream = await getActiveStreamByRunId(ctx, args.runId);
+		const stream = await getActiveStreamRowForRun(ctx, args.runId);
 
 		if (
 			!stream ||
@@ -1600,7 +1586,7 @@ export const stopActiveStream = mutation({
 			return null;
 		}
 
-		const stream = await getActiveStreamByRunId(ctx, args.runId);
+		const stream = await getActiveStreamRowForRun(ctx, args.runId);
 		if (stream && stream.assistantMessageId !== args.assistantMessageId) {
 			return null;
 		}

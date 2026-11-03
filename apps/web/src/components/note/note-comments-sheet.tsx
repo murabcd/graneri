@@ -95,7 +95,6 @@ import {
 	type FlattenedThreadComment,
 	flattenCommentTree,
 	formatCommentTimestamp,
-	getAvatarLabel,
 	INITIAL_COMMENTS_UI_STATE,
 	resolveAuthorIdentity,
 	THREAD_VIEW_OPTIONS,
@@ -106,6 +105,7 @@ import {
 } from "@/components/note/note-comments-utils";
 import { writeTextToClipboard } from "@/components/note/share-note";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
+import { getAvatarLabel } from "@/lib/avatar";
 import { DESKTOP_MAIN_HEADER_CONTENT_CLASS } from "@/lib/desktop-chrome";
 import { getErrorMessage } from "@/lib/error-message";
 import { logError } from "@/lib/logger";

@@ -6,9 +6,10 @@ import { MarkdownStream } from "@/components/chat/markdown-stream";
 
 const COLLAPSIBLE_MESSAGE_CHARACTER_THRESHOLD = 900;
 const COLLAPSIBLE_MESSAGE_LINE_THRESHOLD = 12;
+const LINE_BREAK_PATTERN = /\r?\n/;
 
 const estimateRenderedLineCount = (text: string) =>
-	text.split(/\r?\n/).reduce((lineCount, line) => {
+	text.split(LINE_BREAK_PATTERN).reduce((lineCount, line) => {
 		const normalizedLine = line.trim();
 
 		if (normalizedLine.length === 0) {

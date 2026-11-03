@@ -1,6 +1,11 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Editor } from "@tiptap/react";
 
+const MARKDOWN_EXTENSION_PATTERN = /\.md$/i;
+const NON_FILE_NAME_CHARACTER_RUN_PATTERN = /[^a-z0-9]+/g;
+const EDGE_HYPHENS_PATTERN = /^-+|-+$/g;
+const PARAGRAPH_BREAK_PATTERN = /\n{2,}/;
+
 type NoteContentEditor = Pick<Editor, "getHTML" | "getMarkdown" | "getText">;
 
 const escapeHtml = (value: string) =>
@@ -47,11 +52,11 @@ export const getMarkdownContent = ({
 };
 
 export const getExportFileName = (title: string) => {
-	const titleStem = title.trim().replace(/\.md$/i, "");
+	const titleStem = title.trim().replace(MARKDOWN_EXTENSION_PATTERN, "");
 	const fileNameStem = titleStem
 		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-+|-+$/g, "");
+		.replace(NON_FILE_NAME_CHARACTER_RUN_PATTERN, "-")
+		.replace(EDGE_HYPHENS_PATTERN, "");
 
 	return `${fileNameStem || "note"}.md`;
 };
@@ -78,7 +83,7 @@ export const getRichTextContent = ({
 			? editorHtml
 			: searchableText
 					.trim()
-					.split(/\n{2,}/)
+					.split(PARAGRAPH_BREAK_PATTERN)
 					.flatMap((paragraph) => {
 						const trimmedParagraph = paragraph.trim();
 						return trimmedParagraph
@@ -94,7 +99,7 @@ export const getRichTextContent = ({
 };
 
 export const plainTextToDocumentNodes = (text: string): JSONContent[] =>
-	text.split(/\n{2,}/).flatMap((chunk) => {
+	text.split(PARAGRAPH_BREAK_PATTERN).flatMap((chunk) => {
 		const trimmedChunk = chunk.trim();
 		return trimmedChunk
 			? [

@@ -1,5 +1,7 @@
 import type { Id } from "./_generated/dataModel";
 
+const TIMESTAMP_SEPARATOR_PATTERN = /[:.]/gu;
+
 const GENERATED_IMAGE_MEDIA_TYPE = "image/png";
 
 type AssistantRunImageStorage = {
@@ -9,7 +11,7 @@ type AssistantRunImageStorage = {
 };
 
 const createGeneratedImageFilename = () =>
-	`generated-image-${new Date().toISOString().replace(/[:.]/gu, "-")}.png`;
+	`generated-image-${new Date().toISOString().replace(TIMESTAMP_SEPARATOR_PATTERN, "-")}.png`;
 
 export const createAssistantRunGeneratedImageUploader =
 	({

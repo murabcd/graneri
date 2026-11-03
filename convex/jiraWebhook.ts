@@ -2,6 +2,10 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
+import { clampWhitespace } from "./domain";
+
+const REGEXP_SPECIAL_CHARACTER_PATTERN = /[.*+?^${}()|[\]\\]/g;
+const JIRA_LEGACY_MENTION_PATTERN = /\[~accountid:[^\]]+\]/gi;
 
 type JiraWebhookConnection = {
 	connectionId: Id<"appConnections">;
@@ -140,10 +144,8 @@ const toIssueCommentUrl = (
 		focusedCommentId: commentId,
 	}).toString();
 
-const clampWhitespace = (value: string) => value.replace(/\s+/g, " ").trim();
-
 const escapeRegExp = (value: string) =>
-	value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	value.replace(REGEXP_SPECIAL_CHARACTER_PATTERN, "\\$&");
 
 const stringHasMention = (value: string, accountId: string) => {
 	const normalizedValue = value.trim();
@@ -165,7 +167,7 @@ const stringHasMention = (value: string, accountId: string) => {
 };
 
 const stripLegacyMentionSyntax = (value: string) =>
-	value.replace(/\[~accountid:[^\]]+\]/gi, "").trim();
+	value.replace(JIRA_LEGACY_MENTION_PATTERN, "").trim();
 
 const extractJiraText = (value: unknown, limit = 240) => {
 	const parts: string[] = [];

@@ -1,5 +1,8 @@
+const TRAILING_PERIODS_PATTERN = /\.+$/u;
+const CONVEX_ERROR_DATA_PATTERN = /Uncaught ConvexError:\s*(\{.*?\})\s+at/su;
+
 export const withoutTrailingPeriod = (message: string) =>
-	message.trimEnd().replace(/\.+$/u, "");
+	message.trimEnd().replace(TRAILING_PERIODS_PATTERN, "");
 
 export const getErrorMessageWithoutTrailingPeriod = (
 	error: unknown,
@@ -11,7 +14,7 @@ export const getConvexErrorDataMessage = (error: unknown) => {
 		return "";
 	}
 
-	const match = error.message.match(/Uncaught ConvexError:\s*(\{.*?\})\s+at/su);
+	const match = error.message.match(CONVEX_ERROR_DATA_PATTERN);
 	if (!match?.[1]) {
 		return "";
 	}

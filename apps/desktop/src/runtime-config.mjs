@@ -1,6 +1,9 @@
 import { app } from "electron";
 import { hostedRuntimeConfig } from "./hosted-runtime-config.mjs";
 
+const CONVEX_CLOUD_HOSTNAME_SUFFIX_PATTERN = /\.convex\.cloud$/u;
+const TRAILING_SLASH_PATTERN = /\/$/u;
+
 const trimConfigValue = (value) =>
 	typeof value === "string" ? value.trim() : "";
 
@@ -13,11 +16,14 @@ const deriveConvexSiteUrl = (convexUrl) => {
 		const url = new URL(convexUrl);
 
 		if (url.hostname.endsWith(".convex.cloud")) {
-			url.hostname = url.hostname.replace(/\.convex\.cloud$/u, ".convex.site");
+			url.hostname = url.hostname.replace(
+				CONVEX_CLOUD_HOSTNAME_SUFFIX_PATTERN,
+				".convex.site",
+			);
 			url.pathname = "/";
 			url.search = "";
 			url.hash = "";
-			return url.toString().replace(/\/$/u, "");
+			return url.toString().replace(TRAILING_SLASH_PATTERN, "");
 		}
 	} catch {}
 

@@ -29,10 +29,13 @@ import {
 	serviceTiers,
 } from "@/lib/ai/models";
 
+const GPT_MODEL_NAME_PREFIX_PATTERN = /^GPT-/;
+
 export type ChatModel = (typeof chatModels)[number];
 export type { ReasoningEffort, ServiceTier };
 
-const getSelectedModelDisplayName = (name: string) => name.replace(/^GPT-/, "");
+const getSelectedModelDisplayName = (name: string) =>
+	name.replace(GPT_MODEL_NAME_PREFIX_PATTERN, "");
 const keepModelPickerOpen = (event: Event) => event.preventDefault();
 
 type ChatModelPickerProps = {

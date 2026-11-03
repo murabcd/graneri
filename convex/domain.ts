@@ -2,6 +2,8 @@ import { ConvexError } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 
+const WHITESPACE_RUN_PATTERN = /\s+/g;
+
 export type AuthenticatedIdentity = NonNullable<
 	Awaited<ReturnType<QueryCtx["auth"]["getUserIdentity"]>>
 >;
@@ -48,7 +50,7 @@ export const getAuthorName = (identity: AuthenticatedIdentity) =>
 	identity.name?.trim() || identity.email?.trim() || "Unknown user";
 
 export const clampWhitespace = (value: string) =>
-	value.replace(/\s+/g, " ").trim();
+	value.replace(WHITESPACE_RUN_PATTERN, " ").trim();
 
 export const truncate = (value: string, maxLength: number) =>
 	value.length > maxLength

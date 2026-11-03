@@ -1,6 +1,7 @@
 import { vWorkflowId } from "@convex-dev/workflow";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { artifactJobOutputSpecValidator } from "./artifactJobModel";
 import { assistantQueuedMessageAcceptanceTableValidator } from "./assistantQueuedMessageAcceptanceModel";
 import { assistantQueuedMessageTableValidator } from "./assistantQueuedMessageModel";
 import { assistantRunPlanValidator } from "./assistantRunActivityModel";
@@ -393,7 +394,8 @@ export default defineSchema({
 		noteId: v.id("notes"),
 		projectId: v.optional(v.id("projects")),
 		isArchived: v.boolean(),
-		content: v.string(),
+		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
+		content: v.optional(v.string()),
 		searchableText: v.string(),
 		createdAt: v.number(),
 		updatedAt: v.number(),
@@ -408,6 +410,11 @@ export default defineSchema({
 				"isArchived",
 			],
 		}),
+	/** Tiptap JSON kept apart so search and context reads skip it. */
+	noteContents: defineTable({
+		noteId: v.id("notes"),
+		content: v.string(),
+	}).index("by_noteId", ["noteId"]),
 	people: defineTable({
 		ownerTokenIdentifier: v.string(),
 		workspaceId: v.id("workspaces"),
@@ -499,8 +506,9 @@ export default defineSchema({
 		noteId: v.id("notes"),
 		authorName: v.string(),
 		title: v.string(),
-		content: v.string(),
-		searchableText: v.string(),
+		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
+		content: v.optional(v.string()),
+		searchableText: v.optional(v.string()),
 		createdAt: v.number(),
 	})
 		.index("by_owner_ws_note_createdAt", [
@@ -513,6 +521,12 @@ export default defineSchema({
 			"ownerTokenIdentifier",
 			"noteId",
 		]),
+	/** Revision bodies kept apart so autosave and pruning read metadata only. */
+	noteRevisionContents: defineTable({
+		revisionId: v.id("noteRevisions"),
+		content: v.string(),
+		searchableText: v.string(),
+	}).index("by_revisionId", ["revisionId"]),
 	noteImages: defineTable({
 		ownerTokenIdentifier: v.string(),
 		workspaceId: v.id("workspaces"),
@@ -745,7 +759,9 @@ export default defineSchema({
 		runId: v.optional(v.id("assistantRuns")),
 		idempotencyKey: v.string(),
 		requestHash: v.string(),
-		operationJson: v.string(),
+		/** Legacy: jobs created before `outputs` existed. Expires with job retention. */
+		operationJson: v.optional(v.string()),
+		outputs: v.optional(v.array(artifactJobOutputSpecValidator)),
 		callbackToken: v.string(),
 		status: v.union(
 			v.literal("processing"),
@@ -848,8 +864,12 @@ export default defineSchema({
 		runId: v.id("assistantRuns"),
 		authorName: v.string(),
 		googleAuthUserId: v.union(v.string(), v.null()),
-		job: assistantRunJobValidator.omit("messagesJson"),
+		job: assistantRunJobValidator.omit("messagesJson", "instructions").extend({
+			/** Legacy: moved to a side table; cleared by documentSplitMigration. */
+			instructions: v.optional(v.string()),
+		}),
 		messages: chatPayloadReferenceValidator,
+		instructions: v.optional(chatPayloadReferenceValidator),
 		execution: assistantRunExecutionValidator,
 		createdAt: v.number(),
 		updatedAt: v.number(),
@@ -983,6 +1003,7 @@ export default defineSchema({
 		destination: automationDestinationValidator,
 		deliveryPolicy: automationDeliveryPolicyValidator,
 		stopCondition: v.optional(v.string()),
+		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
 		lastObservedResult: v.optional(v.string()),
 		chatId: v.string(),
 		isPaused: v.boolean(),
@@ -1037,6 +1058,7 @@ export default defineSchema({
 		assistantMessageId: v.optional(v.string()),
 		assistantRunId: v.optional(v.id("assistantRuns")),
 		deliveryWorkflowId: v.optional(vWorkflowId),
+		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
 		resultText: v.optional(v.string()),
 		resultSummary: v.optional(v.string()),
 		deliveryStatus: v.optional(automationDeliveryStatusValidator),
@@ -1066,6 +1088,16 @@ export default defineSchema({
 		])
 		.index("by_assistantRunId", ["assistantRunId"])
 		.index("by_status_and_startedAt", ["status", "startedAt"]),
+	/** Full run output (up to 64K) kept off the frequently listed run row. */
+	automationRunResults: defineTable({
+		runId: v.id("automationRuns"),
+		resultText: v.string(),
+	}).index("by_runId", ["runId"]),
+	/** Last delivered result an automation compares new runs against. */
+	automationObservedResults: defineTable({
+		automationId: v.id("automations"),
+		resultText: v.string(),
+	}).index("by_automationId", ["automationId"]),
 	appConnections: defineTable({
 		ownerTokenIdentifier: v.string(),
 		workspaceId: v.id("workspaces"),

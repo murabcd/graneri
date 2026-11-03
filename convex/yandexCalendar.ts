@@ -1,4 +1,5 @@
 import { ConvexError } from "convex/values";
+import { CALENDAR_HEX_COLOR_PATTERN } from "./calendarProviderModule";
 import { parseYandexCalendarData } from "./yandexCalendarIcs";
 import { formatCalDavTimestamp } from "./yandexCalendarIcsWriter";
 import type {
@@ -6,9 +7,52 @@ import type {
 	YandexCalendarConnection,
 } from "./yandexCalendarTypes";
 
+const DAV_STATUS_CODE_PATTERN =
+	/<(?:[\w-]+:)?status\b[^>]*>[^<]*\s(\d{3})(?:\s|<)/giu;
+
 const XML_CONTENT_TYPE = "application/xml; charset=utf-8";
 const CALDAV_NAMESPACE = "urn:ietf:params:xml:ns:caldav";
 const WEBDAV_NAMESPACE = "DAV:";
+const XML_RESPONSE_BLOCK_PATTERN =
+	/<(?:[\w-]+:)?response\b[\s\S]*?<\/(?:[\w-]+:)?response>/giu;
+const VEVENT_COMPONENT_PATTERN =
+	/<(?:[\w-]+:)?comp\b[^>]*\bname\s*=\s*["']VEVENT["']/iu;
+const WRITE_CONTENT_PRIVILEGE_PATTERN =
+	/<(?:[\w-]+:)?(?:all|write|write-content)(?:\s|\/|>)/iu;
+const WRITE_PROPERTIES_PRIVILEGE_PATTERN =
+	/<(?:[\w-]+:)?(?:all|write|write-properties)(?:\s|\/|>)/iu;
+const CALENDAR_RESOURCE_TYPE_PATTERN = /<(?:[\w-]+:)?calendar\b/iu;
+const COLLECTION_RESOURCE_TYPE_PATTERN = /<(?:[\w-]+:)?collection(?:\s|\/|>)/iu;
+const TRAILING_SLASHES_PATTERN = /\/+$/u;
+const OPTIONAL_TRAILING_SLASH_PATTERN = /\/?$/u;
+
+/** Matches `<ns:tag ...>content</ns:tag>`; tag names are WebDAV literals. */
+const createXmlTagContentPattern = (tagName: string) =>
+	new RegExp(
+		`<(?:[\\w-]+:)?${tagName}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w-]+:)?${tagName}>`,
+		"iu",
+	);
+const XML_TAG_PATTERNS = {
+	calendarColor: createXmlTagContentPattern("calendar-color"),
+	calendarData: createXmlTagContentPattern("calendar-data"),
+	calendarHomeSet: createXmlTagContentPattern("calendar-home-set"),
+	currentUserPrivilegeSet: createXmlTagContentPattern(
+		"current-user-privilege-set",
+	),
+	displayName: createXmlTagContentPattern("displayname"),
+	href: createXmlTagContentPattern("href"),
+	resourceType: createXmlTagContentPattern("resourcetype"),
+	scheduleDefaultCalendarUrl: createXmlTagContentPattern(
+		"schedule-default-calendar-URL",
+	),
+	scheduleInboxUrl: createXmlTagContentPattern("schedule-inbox-URL"),
+	supportedCalendarComponentSet: createXmlTagContentPattern(
+		"supported-calendar-component-set",
+	),
+};
+
+export const withTrailingSlash = (path: string) =>
+	path.replace(OPTIONAL_TRAILING_SLASH_PATTERN, "/");
 
 export const YANDEX_CALENDAR_SERVER_ADDRESS = "caldav.yandex.ru";
 
@@ -28,50 +72,40 @@ const decodeXmlText = (value: string) =>
 		.replaceAll("&apos;", "'")
 		.replaceAll("&amp;", "&");
 
-const escapeRegExp = (value: string) =>
-	value.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
-const getXmlTagContent = (xml: string, tagName: string) => {
-	const expression = new RegExp(
-		`<(?:[\\w-]+:)?${escapeRegExp(tagName)}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w-]+:)?${escapeRegExp(tagName)}>`,
-		"iu",
-	);
-
-	return expression.exec(xml)?.[1] ?? null;
-};
+const getXmlTagContent = (xml: string, tag: keyof typeof XML_TAG_PATTERNS) =>
+	XML_TAG_PATTERNS[tag].exec(xml)?.[1] ?? null;
 
 const getXmlHrefValue = (xml: string) =>
 	decodeXmlText(getXmlTagContent(xml, "href") ?? "").trim();
 
 const getXmlResponseBlocks = (xml: string) =>
-	xml.match(/<(?:[\w-]+:)?response\b[\s\S]*?<\/(?:[\w-]+:)?response>/giu) ?? [];
+	xml.match(XML_RESPONSE_BLOCK_PATTERN) ?? [];
 
 const supportsCalendarEvents = (xml: string) => {
 	const supportedComponents =
-		getXmlTagContent(xml, "supported-calendar-component-set") ?? "";
+		getXmlTagContent(xml, "supportedCalendarComponentSet") ?? "";
 
-	return /<(?:[\w-]+:)?comp\b[^>]*\bname\s*=\s*["']VEVENT["']/iu.test(
-		supportedComponents,
-	);
+	return VEVENT_COMPONENT_PATTERN.test(supportedComponents);
 };
 
 const hasCalendarWritePrivilege = (xml: string) => {
-	const privileges = getXmlTagContent(xml, "current-user-privilege-set") ?? "";
+	const privileges = getXmlTagContent(xml, "currentUserPrivilegeSet") ?? "";
 
-	return /<(?:[\w-]+:)?(?:all|write|write-content)(?:\s|\/|>)/iu.test(
-		privileges,
-	);
+	return WRITE_CONTENT_PRIVILEGE_PATTERN.test(privileges);
 };
 
 const hasCalendarPropertyWritePrivilege = (xml: string) => {
-	const privileges = getXmlTagContent(xml, "current-user-privilege-set") ?? "";
+	const privileges = getXmlTagContent(xml, "currentUserPrivilegeSet") ?? "";
 
-	return /<(?:[\w-]+:)?(?:all|write|write-properties)(?:\s|\/|>)/iu.test(
-		privileges,
-	);
+	return WRITE_PROPERTIES_PRIVILEGE_PATTERN.test(privileges);
 };
 
 export const normalizeHrefPath = (href: string) => {
+	// A leading slash can never parse as an absolute URL, so skip the throw.
+	if (href.startsWith("/")) {
+		return href;
+	}
+
 	try {
 		return new URL(href).pathname;
 	} catch {
@@ -90,7 +124,7 @@ const normalizeComparableHrefPath = (href: string) =>
 			}
 		})
 		.join("/")
-		.replace(/\/+$/u, "");
+		.replace(TRAILING_SLASHES_PATTERN, "");
 
 export const buildYandexCalendarUrl = (serverAddress: string, path: string) =>
 	new URL(path, `https://${serverAddress}`);
@@ -160,9 +194,9 @@ const requireSuccessfulDavPropertyUpdate = async (
 	errorContext: string,
 ) => {
 	const xml = await requireSuccessfulDavResponse(response, errorContext);
-	const statusCodes = Array.from(
-		xml.matchAll(/<(?:[\w-]+:)?status\b[^>]*>[^<]*\s(\d{3})(?:\s|<)/giu),
-	).map((match) => Number(match[1]));
+	const statusCodes = Array.from(xml.matchAll(DAV_STATUS_CODE_PATTERN)).map(
+		(match) => Number(match[1]),
+	);
 	const failedStatus = statusCodes.find(
 		(status) => status < 200 || status >= 300,
 	);
@@ -213,7 +247,7 @@ const resolveCalendarHomePathFromPrincipal = async ({
 		response,
 		"Failed to connect Yandex Calendar",
 	);
-	const calendarHomeSetXml = getXmlTagContent(xml, "calendar-home-set") ?? "";
+	const calendarHomeSetXml = getXmlTagContent(xml, "calendarHomeSet") ?? "";
 	const calendarHomeHref = getXmlHrefValue(calendarHomeSetXml);
 
 	if (calendarHomeHref) {
@@ -246,7 +280,7 @@ const resolveYandexSchedulingInboxPath = async ({
 		response,
 		"Failed to load Yandex scheduling settings",
 	);
-	const scheduleInboxXml = getXmlTagContent(xml, "schedule-inbox-URL") ?? "";
+	const scheduleInboxXml = getXmlTagContent(xml, "scheduleInboxUrl") ?? "";
 	const scheduleInboxPath = getXmlHrefValue(scheduleInboxXml);
 
 	if (!scheduleInboxPath) {
@@ -283,7 +317,7 @@ const loadYandexDefaultCalendarState = async ({
 		"Failed to load the default Yandex calendar",
 	);
 	const defaultCalendarXml =
-		getXmlTagContent(xml, "schedule-default-calendar-URL") ?? "";
+		getXmlTagContent(xml, "scheduleDefaultCalendarUrl") ?? "";
 	const defaultCalendarPath = getXmlHrefValue(defaultCalendarXml);
 
 	if (!defaultCalendarPath) {
@@ -332,24 +366,24 @@ const parseYandexCalendarCollections = (
 		.map((block) => {
 			const href = decodeXmlText(getXmlTagContent(block, "href") ?? "").trim();
 			const responsePath = normalizeHrefPath(href);
-			const resourceType = getXmlTagContent(block, "resourcetype") ?? "";
+			const resourceType = getXmlTagContent(block, "resourceType") ?? "";
 
 			if (
 				!href ||
 				normalizeComparableHrefPath(responsePath) === normalizedHomePath ||
-				!/<(?:[\w-]+:)?calendar\b/iu.test(resourceType) ||
+				!CALENDAR_RESOURCE_TYPE_PATTERN.test(resourceType) ||
 				!supportsCalendarEvents(block)
 			) {
 				return null;
 			}
 
 			const color = decodeXmlText(
-				getXmlTagContent(block, "calendar-color") ?? "",
+				getXmlTagContent(block, "calendarColor") ?? "",
 			)
 				.trim()
 				.slice(0, 7);
 
-			if (!/^#[0-9a-f]{6}$/iu.test(color)) {
+			if (!CALENDAR_HEX_COLOR_PATTERN.test(color)) {
 				throw new Error(
 					`Yandex calendar "${responsePath}" did not expose a valid color.`,
 				);
@@ -361,7 +395,7 @@ const parseYandexCalendarCollections = (
 				color,
 				id: `yandex:${responsePath}`,
 				displayName:
-					decodeXmlText(getXmlTagContent(block, "displayname") ?? "").trim() ||
+					decodeXmlText(getXmlTagContent(block, "displayName") ?? "").trim() ||
 					"Yandex Calendar",
 				href: responsePath,
 			} satisfies YandexCalendarCollection;
@@ -420,7 +454,7 @@ const parseYandexCalendarReport = ({
 	getXmlResponseBlocks(xml).flatMap((block) => {
 		const href = decodeXmlText(getXmlTagContent(block, "href") ?? "").trim();
 		const calendarData = decodeXmlText(
-			getXmlTagContent(block, "calendar-data") ?? "",
+			getXmlTagContent(block, "calendarData") ?? "",
 		).trim();
 
 		if (!href || !calendarData) {
@@ -612,7 +646,7 @@ export const createYandexCalendar = async ({
 	request?: typeof fetch;
 	uid?: string;
 }) => {
-	const calendarPath = `${connection.calendarHomePath.replace(/\/?$/u, "/")}graneri-${encodeURIComponent(uid)}/`;
+	const calendarPath = `${withTrailingSlash(connection.calendarHomePath)}graneri-${encodeURIComponent(uid)}/`;
 	const response = await fetchYandexDav({
 		body: `<?xml version="1.0" encoding="utf-8"?>
 <c:mkcalendar xmlns:d="${WEBDAV_NAMESPACE}" xmlns:c="${CALDAV_NAMESPACE}" xmlns:a="http://apple.com/ns/ical/">
@@ -732,15 +766,15 @@ const listYandexCalendarResourcePaths = async ({
 		response,
 		"Failed to load Yandex calendar events",
 	);
-	const calendarPath = `${normalizeHrefPath(calendar.href).replace(/\/?$/u, "/")}`;
+	const calendarPath = withTrailingSlash(normalizeHrefPath(calendar.href));
 
 	return getXmlResponseBlocks(xml).flatMap((block) => {
 		const href = normalizeHrefPath(getXmlHrefValue(block));
-		const resourceType = getXmlTagContent(block, "resourcetype") ?? "";
+		const resourceType = getXmlTagContent(block, "resourceType") ?? "";
 
 		return href.startsWith(calendarPath) &&
 			href !== calendarPath &&
-			!/<(?:[\w-]+:)?collection(?:\s|\/|>)/iu.test(resourceType)
+			!COLLECTION_RESOURCE_TYPE_PATTERN.test(resourceType)
 			? [href]
 			: [];
 	});
@@ -803,7 +837,9 @@ export const removeYandexCalendar = async ({
 			request,
 		}),
 	]);
-	const destinationPath = `${normalizeHrefPath(destinationCalendar.href).replace(/\/?$/u, "/")}`;
+	const destinationPath = withTrailingSlash(
+		normalizeHrefPath(destinationCalendar.href),
+	);
 	const destinationNames = new Set(
 		destinationPaths.map((path) => path.split("/").filter(Boolean).at(-1)),
 	);

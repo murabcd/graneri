@@ -1,3 +1,6 @@
+const NON_WORD_CHARACTER_RUN_PATTERN = /[^\p{L}\p{N}\s]+/gu;
+const WHITESPACE_RUN_PATTERN = /\s+/g;
+
 export const REALTIME_TRANSCRIPTION_MODEL = "gpt-live-transcribe";
 export const DICTATION_TRANSCRIPTION_MODEL = "gpt-transcribe";
 export const AUDIO_TRANSCRIPTION_SAMPLE_RATE = 24_000;
@@ -24,8 +27,8 @@ export const normalizeTranscriptText = (value) =>
 	typeof value === "string"
 		? value
 				.toLowerCase()
-				.replace(/[^\p{L}\p{N}\s]+/gu, " ")
-				.replace(/\s+/g, " ")
+				.replace(NON_WORD_CHARACTER_RUN_PATTERN, " ")
+				.replace(WHITESPACE_RUN_PATTERN, " ")
 				.trim()
 		: "";
 

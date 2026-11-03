@@ -9,14 +9,33 @@ import {
 	writeChatMessageContent,
 } from "./chatMessageContent";
 
+/**
+ * Row-only lookups: use these when the caller needs ids or existence, so the
+ * accumulated stream content (up to several MiB) is not loaded.
+ */
+export const getActiveStreamRowForChat = async (
+	ctx: QueryCtx | MutationCtx,
+	chatId: Id<"chats">,
+) =>
+	await ctx.db
+		.query("chatActiveStreams")
+		.withIndex("by_chatId", (q) => q.eq("chatId", chatId))
+		.unique();
+
+export const getActiveStreamRowForRun = async (
+	ctx: QueryCtx | MutationCtx,
+	runId: Id<"assistantRuns">,
+) =>
+	await ctx.db
+		.query("chatActiveStreams")
+		.withIndex("by_runId", (q) => q.eq("runId", runId))
+		.unique();
+
 export const getActiveStreamForChat = async (
 	ctx: QueryCtx | MutationCtx,
 	chatId: Id<"chats">,
 ) => {
-	const stream = await ctx.db
-		.query("chatActiveStreams")
-		.withIndex("by_chatId", (q) => q.eq("chatId", chatId))
-		.unique();
+	const stream = await getActiveStreamRowForChat(ctx, chatId);
 	return stream ? await hydrateChatMessage(ctx, stream) : null;
 };
 
@@ -24,10 +43,7 @@ export const getActiveStreamForRun = async (
 	ctx: QueryCtx | MutationCtx,
 	runId: Id<"assistantRuns">,
 ) => {
-	const stream = await ctx.db
-		.query("chatActiveStreams")
-		.withIndex("by_runId", (q) => q.eq("runId", runId))
-		.unique();
+	const stream = await getActiveStreamRowForRun(ctx, runId);
 	return stream ? await hydrateChatMessage(ctx, stream) : null;
 };
 
@@ -42,7 +58,7 @@ export const createAssistantRunStream = async (
 		});
 	}
 
-	if (await getActiveStreamForChat(ctx, run.chatId)) {
+	if (await getActiveStreamRowForChat(ctx, run.chatId)) {
 		throw new ConvexError({
 			code: "ACTIVE_STREAM_EXISTS",
 			message: "Chat already has an active stream snapshot.",

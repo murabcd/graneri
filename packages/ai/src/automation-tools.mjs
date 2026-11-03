@@ -82,10 +82,9 @@ const validateSelectedAppSources = ({ appSourceIds, appSources }) => {
 	return appSources.filter((source) => appSourceIds.includes(source.id));
 };
 
-const toAutomationToolResult = (automation) => ({
+const toAutomationToolSummary = (automation) => ({
 	id: automation.id,
 	title: automation.title,
-	prompt: automation.prompt,
 	model: automation.model,
 	reasoningEffort: automation.reasoningEffort,
 	serviceTier: automation.serviceTier,
@@ -102,8 +101,17 @@ const toAutomationToolResult = (automation) => ({
 	chatId: automation.chatId,
 });
 
+const toAutomationToolResult = (automation) => ({
+	...toAutomationToolSummary(automation),
+	prompt: automation.prompt,
+});
+
+// Lists carry a prompt preview; get_automation returns the full prompt.
 const toAutomationListToolResult = (automations) =>
-	automations.map(toAutomationToolResult);
+	automations.map((automation) => ({
+		...toAutomationToolSummary(automation),
+		promptPreview: automation.promptPreview,
+	}));
 
 const toAutomationMutationTarget = (target) =>
 	target?.kind === "notes"
@@ -273,7 +281,7 @@ const createListAutomationsTool = ({ listAutomations }) =>
 	defineAiTool({
 		name: "list_automations",
 		description:
-			"List the user's automations in the current workspace. Use this before updating, pausing, resuming, running, or deleting when the target automation is ambiguous.",
+			"List the user's automations in the current workspace with a short prompt preview. Use this before updating, pausing, resuming, running, or deleting when the target automation is ambiguous; get the automation for its full prompt.",
 		inputSchema: z.object({}),
 		namespace: AUTOMATION_TOOL_NAMESPACE,
 		policy: {

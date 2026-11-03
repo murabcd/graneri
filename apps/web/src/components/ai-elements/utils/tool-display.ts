@@ -1,11 +1,15 @@
 import type { JSONValue } from "ai";
 
+const TOOL_NAME_PREFIX_PATTERN = /^tool-/u;
+const TOOL_NAME_SEPARATORS_PATTERN = /[_-]+/gu;
+const WHITESPACE_RUN_PATTERN = /\s+/gu;
+
 export const getReadableToolName = (name: string) =>
 	name
 		.trim()
-		.replace(/^tool-/u, "")
-		.replace(/[_-]+/gu, " ")
-		.replace(/\s+/gu, " ")
+		.replace(TOOL_NAME_PREFIX_PATTERN, "")
+		.replace(TOOL_NAME_SEPARATORS_PATTERN, " ")
+		.replace(WHITESPACE_RUN_PATTERN, " ")
 		.trim();
 
 export const getToolDisplayName = (name: string) => {

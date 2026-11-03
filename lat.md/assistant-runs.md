@@ -389,6 +389,10 @@ tool receipt, completion, and failure harmless. Workflow completion performs
 generation-bound failure handling and removes its component journal. Terminal
 run cleanup and chat retirement must delete the job row and tool execution
 receipts; access tokens and connected-app credentials must never enter them.
+The job row stays small because every step checkpoint rewrites its `execution`:
+the sanitized messages and the top-level instructions live in chunked payloads
+(`messages` and `instructions` references), and only the generation context
+read in [[convex/assistantRunJobState.ts]] assembles them.
 
 ## Generated artifacts
 

@@ -1,9 +1,15 @@
+const MARKDOWN_HEADING_PREFIX_PATTERN = /^#{1,6}\s+/;
+const MARKDOWN_BULLET_PREFIX_PATTERN = /^[*-]\s+/;
+const MARKDOWN_ORDERED_LIST_PREFIX_PATTERN = /^\d+\.\s+/;
+const MARKDOWN_HEADING_LINE_PATTERN = /^#{1,6}\s+(.+)$/;
+const CARRIAGE_RETURN_PATTERN = /\r/g;
+
 const stripMarkdownDecoration = (text) =>
 	text
 		.trim()
-		.replace(/^#{1,6}\s+/, "")
-		.replace(/^[*-]\s+/, "")
-		.replace(/^\d+\.\s+/, "")
+		.replace(MARKDOWN_HEADING_PREFIX_PATTERN, "")
+		.replace(MARKDOWN_BULLET_PREFIX_PATTERN, "")
+		.replace(MARKDOWN_ORDERED_LIST_PREFIX_PATTERN, "")
 		.trim();
 
 const getTemplateSectionTitles = (template) =>
@@ -16,7 +22,7 @@ export const parseTemplateStreamToStructuredNote = ({
 	template,
 	isFinal,
 }) => {
-	const normalizedText = text.replace(/\r/g, "");
+	const normalizedText = text.replace(CARRIAGE_RETURN_PATTERN, "");
 	const rawLines = normalizedText.split("\n");
 	const lines =
 		isFinal || normalizedText.endsWith("\n") ? rawLines : rawLines.slice(0, -1);
@@ -39,7 +45,7 @@ export const parseTemplateStreamToStructuredNote = ({
 			continue;
 		}
 
-		const headingMatch = line.match(/^#{1,6}\s+(.+)$/);
+		const headingMatch = line.match(MARKDOWN_HEADING_LINE_PATTERN);
 		if (headingMatch) {
 			const headingTitle = stripMarkdownDecoration(headingMatch[1]);
 			const sectionIndex = headingOrder.length;

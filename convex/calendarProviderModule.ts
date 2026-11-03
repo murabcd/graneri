@@ -12,6 +12,8 @@ import type {
 	UpdateCalendarEventInput,
 } from "./calendarTypes";
 
+export const CALENDAR_HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/iu;
+
 export type CalendarProviderReadInput = {
 	eventLimit: number;
 	minimumEndAt: number;
@@ -217,7 +219,7 @@ const normalizeCalendarDetails = (
 		});
 	}
 
-	if (!/^#[0-9a-f]{6}$/u.test(color)) {
+	if (!CALENDAR_HEX_COLOR_PATTERN.test(color)) {
 		throw new ConvexError({
 			code: "INVALID_CALENDAR_COLOR",
 			message: "Calendar color is invalid.",

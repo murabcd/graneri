@@ -1,3 +1,6 @@
+export const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/u;
+export const ISO_MILLISECONDS_UTC_SUFFIX_PATTERN = /\.\d{3}Z$/u;
+
 export const isValidCalendarDateParts = (
 	year: number,
 	month: number,
@@ -23,7 +26,7 @@ export const isValidCalendarDateParts = (
 };
 
 export const isCalendarDateValue = (value: string) => {
-	const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/u);
+	const match = value.match(CALENDAR_DATE_PATTERN);
 
 	return Boolean(
 		match &&

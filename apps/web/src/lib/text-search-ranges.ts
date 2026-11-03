@@ -1,5 +1,7 @@
+const REGEXP_SPECIAL_CHARACTER_PATTERN = /[.*+?^${}()|[\]\\]/g;
+
 export const escapeRegExp = (value: string) =>
-	value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	value.replace(REGEXP_SPECIAL_CHARACTER_PATTERN, "\\$&");
 
 export const createTextMatchRanges = ({
 	element,

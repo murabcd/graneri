@@ -1,3 +1,5 @@
+const CHAT_STREAM_PATH_PATTERN = /^\/api\/chat\/[^/]+\/stream$/;
+
 const staticRoute = ({ id, method, path, proxyBodyMode }) =>
 	Object.freeze({
 		id,
@@ -17,7 +19,7 @@ const chatStreamRoute = Object.freeze({
 		}
 		return `/api/chat/${encodeURIComponent(chatId)}/stream`;
 	},
-	matches: (pathname) => /^\/api\/chat\/[^/]+\/stream$/.test(pathname),
+	matches: (pathname) => CHAT_STREAM_PATH_PATTERN.test(pathname),
 });
 
 const routeDefinitions = Object.freeze([

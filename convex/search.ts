@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
+import { normalizeChatPreview } from "./chatFormatting";
 import { createResourceAccess, requireOwnedWorkspace } from "./domain";
 import { requirePersistedNoteDocument } from "./noteDocument";
 
@@ -112,11 +113,11 @@ export const command = query({
 						.take(MAX_RESULTS_PER_SOURCE),
 		]);
 		const [textMatchedNotes, titleMatchedDocuments] = await Promise.all([
-			Promise.all(documentsByText.map((document) => ctx.db.get(document.noteId))),
 			Promise.all(
-				notesByTitle.map((note) =>
-					requirePersistedNoteDocument(ctx, note._id),
-				),
+				documentsByText.map((document) => ctx.db.get(document.noteId)),
+			),
+			Promise.all(
+				notesByTitle.map((note) => requirePersistedNoteDocument(ctx, note._id)),
 			),
 		]);
 		const notesById = new Map(notesByTitle.map((note) => [note._id, note]));
@@ -172,7 +173,8 @@ export const command = query({
 				projectName: note.projectId
 					? projectNamesById.get(note.projectId)
 					: undefined,
-				preview: document.searchableText.trim() || undefined,
+				// The full note text is unbounded; results only need a short snippet.
+				preview: normalizeChatPreview(document.searchableText) || undefined,
 				updatedAt: note.updatedAt,
 			});
 		}

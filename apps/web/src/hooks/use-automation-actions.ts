@@ -148,7 +148,7 @@ export const useAutomationActions = ({
 	);
 
 	const pauseAutomation = React.useCallback(
-		async (automation: AutomationListItem | null) => {
+		async (automation: Pick<AutomationListItem, "id" | "isPaused"> | null) => {
 			if (!automation || automation.isPaused) {
 				return false;
 			}

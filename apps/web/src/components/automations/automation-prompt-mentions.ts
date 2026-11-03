@@ -5,6 +5,7 @@ import {
 	type ChatAppSourceProvider,
 	getAppSourceLabel,
 } from "@/lib/chat-source-display";
+import { escapeRegExp } from "@/lib/text-search-ranges";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 
 export type AutomationNoteSource = {
@@ -180,9 +181,6 @@ export const getPromptDocument = (
 		],
 	};
 };
-
-const escapeRegExp = (value: string) =>
-	value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const findMentionRange = ({
 	label,

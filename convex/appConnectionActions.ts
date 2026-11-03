@@ -26,6 +26,11 @@ import {
 	verifyYandexCalendarConnection,
 	YANDEX_CALENDAR_SERVER_ADDRESS,
 } from "./yandexCalendar";
+import { ZOOM_OAUTH_TOKEN_URL } from "./zoomOAuth";
+
+const ZOOM_OAUTH_AUTHORIZE_URL = "https://zoom.us/oauth/authorize";
+const TRAILING_SLASHES_PATTERN = /\/+$/u;
+const TRAILING_SLASH_PATTERN = /\/$/u;
 
 const yandexTrackerOrgTypeValidator = v.union(
 	v.literal("x-org-id"),
@@ -167,7 +172,7 @@ const getConvexSiteUrl = () => {
 		});
 	}
 
-	return siteUrl.replace(/\/+$/u, "");
+	return siteUrl.replace(TRAILING_SLASHES_PATTERN, "");
 };
 
 const getZoomOAuthRedirectUri = () =>
@@ -213,9 +218,10 @@ const refreshZoomOAuthToken = async ({
 	clientSecret: string;
 	refreshToken: string;
 }) => {
-	const tokenUrl = new URL("https://zoom.us/oauth/token");
-	tokenUrl.searchParams.set("grant_type", "refresh_token");
-	tokenUrl.searchParams.set("refresh_token", refreshToken);
+	const tokenUrl = `${ZOOM_OAUTH_TOKEN_URL}?${new URLSearchParams({
+		grant_type: "refresh_token",
+		refresh_token: refreshToken,
+	})}`;
 
 	const response = await fetch(tokenUrl, {
 		method: "POST",
@@ -365,7 +371,10 @@ const discoverMcpOAuthMetadata = async (
 	}
 
 	const authServer = new URL(authServerUrl);
-	const authServerPath = authServer.pathname.replace(/\/$/u, "");
+	const authServerPath = authServer.pathname.replace(
+		TRAILING_SLASH_PATTERN,
+		"",
+	);
 	const metadataUrls = [
 		new URL(
 			`/.well-known/oauth-authorization-server${authServerPath === "/" ? "" : authServerPath}`,
@@ -658,11 +667,11 @@ const normalizeJiraBaseUrl = (value: string) => {
 		});
 	}
 
-	url.pathname = url.pathname.replace(/\/+$/, "");
+	url.pathname = url.pathname.replace(TRAILING_SLASHES_PATTERN, "");
 	url.search = "";
 	url.hash = "";
 
-	return url.toString().replace(/\/$/, "");
+	return url.toString().replace(TRAILING_SLASH_PATTERN, "");
 };
 
 const normalizeZoomMcpEndpoint = (value: string) => {
@@ -1350,16 +1359,16 @@ export const connectZoom = action({
 			expiresAt: Date.now() + ZOOM_OAUTH_STATE_TTL_MS,
 		});
 
-		const authorizationUrl = new URL("https://zoom.us/oauth/authorize");
-		authorizationUrl.searchParams.set("response_type", "code");
-		authorizationUrl.searchParams.set("client_id", oauthClientId);
-		authorizationUrl.searchParams.set(
-			"redirect_uri",
-			getZoomOAuthRedirectUri(),
-		);
-		authorizationUrl.searchParams.set("state", state);
+		const authorizationParams = new URLSearchParams({
+			response_type: "code",
+			client_id: oauthClientId,
+			redirect_uri: getZoomOAuthRedirectUri(),
+			state,
+		});
 
-		return { authorizationUrl: authorizationUrl.toString() };
+		return {
+			authorizationUrl: `${ZOOM_OAUTH_AUTHORIZE_URL}?${authorizationParams}`,
+		};
 	},
 });
 

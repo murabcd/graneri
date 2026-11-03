@@ -8,7 +8,11 @@ import {
 	mutation,
 	query,
 } from "./_generated/server";
-import { createResourceAccess, requireOwnedWorkspace } from "./domain";
+import {
+	clampWhitespace,
+	createResourceAccess,
+	requireOwnedWorkspace,
+} from "./domain";
 import { seedDefaultRecipesForWorkspace } from "./recipes";
 import { consumeSettingsImageUpload } from "./settingsImageUploads";
 import { seedDefaultTemplatesForWorkspace } from "./templates";
@@ -50,11 +54,8 @@ export const assertAccess = internalQuery({
 	},
 });
 
-const normalizeWorkspaceName = (value: string) =>
-	value.replace(/\s+/g, " ").trim();
-
 const toNormalizedWorkspaceKey = (value: string) =>
-	normalizeWorkspaceName(value).toLowerCase();
+	clampWhitespace(value).toLowerCase();
 
 const deleteWorkspaceBatch = async (
 	ctx: MutationCtx,
@@ -119,7 +120,7 @@ export const create = mutation({
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		const ownerTokenIdentifier = identity.tokenIdentifier;
-		const name = normalizeWorkspaceName(args.name);
+		const name = clampWhitespace(args.name);
 
 		if (name.length < 2) {
 			throw new ConvexError({
@@ -205,7 +206,7 @@ export const update = mutation({
 		const nextName =
 			args.name === undefined
 				? existingWorkspace.name
-				: normalizeWorkspaceName(args.name);
+				: clampWhitespace(args.name);
 
 		if (nextName.length < 2) {
 			throw new ConvexError({

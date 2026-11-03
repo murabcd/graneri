@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { requirePersistedNoteDocumentWithContent } from "./noteDocument";
 import { insertTestNote } from "./noteDocument.fixtures";
 import schema from "./schema";
 import { modules } from "./test.setup";
@@ -133,10 +134,7 @@ test("notes.save updates content without dropping existing metadata", async () =
 	});
 	expect(note?.updatedAt).toBe(Date.now());
 	const persistedDocument = await t.run((ctx) =>
-		ctx.db
-			.query("noteDocuments")
-			.withIndex("by_noteId", (query) => query.eq("noteId", noteId))
-			.unique(),
+		requirePersistedNoteDocumentWithContent(ctx, noteId),
 	);
 	expect(persistedDocument).toMatchObject({
 		noteId,
@@ -195,10 +193,7 @@ test("creating a note from an assistant response preserves its stored attachment
 	});
 	const storedNoteState = await t.run(async (ctx) => ({
 		note: await ctx.db.get(noteId),
-		document: await ctx.db
-			.query("noteDocuments")
-			.withIndex("by_noteId", (query) => query.eq("noteId", noteId))
-			.unique(),
+		document: await requirePersistedNoteDocumentWithContent(ctx, noteId),
 		attachments: await ctx.db
 			.query("noteAttachmentReferences")
 			.withIndex("by_noteId", (query) => query.eq("noteId", noteId))
@@ -790,10 +785,7 @@ test("restoring the oldest retained revision preserves its images while pruning"
 	});
 
 	const stored = await t.run(async (ctx) => ({
-		document: await ctx.db
-			.query("noteDocuments")
-			.withIndex("by_noteId", (query) => query.eq("noteId", noteId))
-			.unique(),
+		document: await requirePersistedNoteDocumentWithContent(ctx, noteId),
 		image: await ctx.db.get(uploaded.noteImageId),
 		note: await ctx.db.get(noteId),
 		references: await ctx.db

@@ -14,6 +14,8 @@ import {
 	useIsCodeFenceIncomplete,
 } from "streamdown";
 
+const TRAILING_LINE_BREAK_PATTERN = /\r?\n[\t ]*$/;
+
 type MarkdownNode = Parameters<NonNullable<StreamdownProps["allowElement"]>>[0];
 
 type MarkdownCodeBlockProps = React.ComponentProps<"code"> & {
@@ -40,7 +42,7 @@ const getCodeText = (children: React.ReactNode): string =>
 		.join("");
 
 const getCopiedCodeText = (children: React.ReactNode): string =>
-	getCodeText(children).replace(/\r?\n[\t ]*$/, "");
+	getCodeText(children).replace(TRAILING_LINE_BREAK_PATTERN, "");
 
 const getCodeLabel = (language: string) => {
 	if (!language || language === "text" || language === "plaintext") {

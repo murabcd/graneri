@@ -29,9 +29,11 @@ import {
 } from "./noteAttachmentReferences";
 import {
 	commitCurrentNoteDocument,
+	type PersistedNoteDocumentWithContent,
 	parseNoteDocument,
 	removePersistedNoteDocument,
 	requirePersistedNoteDocument,
+	requirePersistedNoteDocumentWithContent,
 	syncNoteDocumentState,
 } from "./noteDocument";
 import {
@@ -39,6 +41,10 @@ import {
 	removeNoteImageReferences,
 } from "./noteImageReferences";
 import { insertNote, setNoteArchived, setNoteProject } from "./noteRecords";
+import {
+	deleteNoteRevisionContent,
+	requireNoteRevisionContent,
+} from "./noteRevisionContent";
 import { MAX_RETAINED_NOTE_REVISIONS } from "./noteVersionPolicy";
 import {
 	getNoteProjectContext,
@@ -51,13 +57,14 @@ const noteVisibilityValidator = v.union(
 	v.literal("public"),
 );
 
-const noteMetadataFields = {
+// List items omit the calendar snapshot: lists never read it, and its
+// provider description is unbounded. `get` returns it with the document.
+const noteListItemFields = {
 	_id: v.id("notes"),
 	_creationTime: v.number(),
 	ownerTokenIdentifier: v.string(),
 	workspaceId: v.id("workspaces"),
 	projectId: v.optional(v.id("projects")),
-	calendarEvent: v.optional(calendarEventSnapshotValidator),
 	authorName: v.optional(v.string()),
 	isStarred: v.optional(v.boolean()),
 	starredSortOrder: v.number(),
@@ -72,16 +79,18 @@ const noteMetadataFields = {
 	updatedAt: v.number(),
 };
 
-const noteMetadataValidator = v.object(noteMetadataFields);
+const noteListItemValidator = v.object(noteListItemFields);
 
 const noteValidator = v.object({
-	...noteMetadataFields,
+	...noteListItemFields,
+	calendarEvent: v.optional(calendarEventSnapshotValidator),
 	content: v.string(),
 	searchableText: v.string(),
 });
 
 const sharedNoteValidator = v.object({
-	...noteMetadataFields,
+	...noteListItemFields,
+	calendarEvent: v.optional(calendarEventSnapshotValidator),
 	content: v.string(),
 	searchableText: v.string(),
 	isOwner: v.boolean(),
@@ -119,13 +128,12 @@ const NOTE_REVISION_INTERVAL_MS = 30_000;
 const { requireIdentity, requireTokenIdentifier } =
 	createResourceAccess("notes");
 
-const toNoteMetadata = (note: Doc<"notes">) => ({
+const toNoteListItem = (note: Doc<"notes">) => ({
 	_id: note._id,
 	_creationTime: note._creationTime,
 	ownerTokenIdentifier: note.ownerTokenIdentifier,
 	workspaceId: note.workspaceId,
 	projectId: note.projectId,
-	calendarEvent: note.calendarEvent,
 	authorName: note.authorName,
 	isStarred: note.isStarred ?? false,
 	starredSortOrder: note.starredSortOrder,
@@ -144,9 +152,10 @@ const toNoteWithDocument = async (
 	ctx: QueryCtx | MutationCtx,
 	note: Doc<"notes">,
 ) => {
-	const document = await requirePersistedNoteDocument(ctx, note._id);
+	const document = await requirePersistedNoteDocumentWithContent(ctx, note._id);
 	return {
-		...toNoteMetadata(note),
+		...toNoteListItem(note),
+		calendarEvent: note.calendarEvent,
 		content: document.content,
 		searchableText: document.searchableText,
 	};
@@ -228,18 +237,19 @@ const pruneNoteRevisions = async ({
 		.slice(0, Math.max(0, revisions.length - MAX_RETAINED_NOTE_REVISIONS));
 
 	for (const revision of revisionsToPrune) {
-		await removeNoteAttachmentDocumentReferences({
-			ctx,
-			noteId,
-			revisionId: revision._id,
-		});
-		await removeNoteImageReferences({
-			ctx,
-			noteId,
-			revisionId: revision._id,
-		});
-		await ctx.db.delete(revision._id);
+		await deleteNoteRevision(ctx, noteId, revision._id);
 	}
+};
+
+const deleteNoteRevision = async (
+	ctx: MutationCtx,
+	noteId: Id<"notes">,
+	revisionId: Id<"noteRevisions">,
+) => {
+	await removeNoteAttachmentDocumentReferences({ ctx, noteId, revisionId });
+	await removeNoteImageReferences({ ctx, noteId, revisionId });
+	await deleteNoteRevisionContent(ctx, revisionId);
+	await ctx.db.delete(revisionId);
 };
 
 const createNoteRevision = async ({
@@ -251,7 +261,7 @@ const createNoteRevision = async ({
 }: {
 	ctx: MutationCtx;
 	note: Doc<"notes">;
-	currentDocument: Doc<"noteDocuments">;
+	currentDocument: PersistedNoteDocumentWithContent;
 	now: number;
 	preserveRevisionId?: Id<"noteRevisions">;
 }) => {
@@ -261,9 +271,12 @@ const createNoteRevision = async ({
 		noteId: note._id,
 		authorName: note.authorName ?? "",
 		title: note.title,
+		createdAt: now,
+	});
+	await ctx.db.insert("noteRevisionContents", {
+		revisionId,
 		content: currentDocument.content,
 		searchableText: currentDocument.searchableText,
-		createdAt: now,
 	});
 	await syncNoteDocumentState({
 		ctx,
@@ -289,7 +302,7 @@ const maybeCreateNoteRevision = async ({
 }: {
 	ctx: MutationCtx;
 	note: Doc<"notes">;
-	currentDocument: Doc<"noteDocuments">;
+	currentDocument: PersistedNoteDocumentWithContent;
 	now: number;
 }) => {
 	const latestRevision = await ctx.db
@@ -330,17 +343,7 @@ const removeNoteRevisions = async ({
 		.take(MAX_RETAINED_NOTE_REVISIONS);
 
 	for (const revision of revisions) {
-		await removeNoteAttachmentDocumentReferences({
-			ctx,
-			noteId,
-			revisionId: revision._id,
-		});
-		await removeNoteImageReferences({
-			ctx,
-			noteId,
-			revisionId: revision._id,
-		});
-		await ctx.db.delete(revision._id);
+		await deleteNoteRevision(ctx, noteId, revision._id);
 	}
 };
 
@@ -431,7 +434,7 @@ export const list = query({
 		workspaceId: v.id("workspaces"),
 		paginationOpts: paginationOptsValidator,
 	},
-	returns: paginationResultValidator(noteMetadataValidator),
+	returns: paginationResultValidator(noteListItemValidator),
 	handler: async (ctx, args) => {
 		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
 		await requireOwnedWorkspace(ctx, ownerTokenIdentifier, args.workspaceId);
@@ -446,7 +449,7 @@ export const list = query({
 			.order("desc")
 			.paginate(args.paginationOpts);
 
-		return { ...result, page: result.page.map(toNoteMetadata) };
+		return { ...result, page: result.page.map(toNoteListItem) };
 	},
 });
 
@@ -455,7 +458,7 @@ export const listArchived = query({
 		workspaceId: v.id("workspaces"),
 		paginationOpts: paginationOptsValidator,
 	},
-	returns: paginationResultValidator(noteMetadataValidator),
+	returns: paginationResultValidator(noteListItemValidator),
 	handler: async (ctx, args) => {
 		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
 		await requireOwnedWorkspace(ctx, ownerTokenIdentifier, args.workspaceId);
@@ -470,7 +473,7 @@ export const listArchived = query({
 			.order("desc")
 			.paginate(args.paginationOpts);
 
-		return { ...result, page: result.page.map(toNoteMetadata) };
+		return { ...result, page: result.page.map(toNoteListItem) };
 	},
 });
 
@@ -558,8 +561,12 @@ export const restoreVersion = mutation({
 		}
 
 		const now = Date.now();
-		const restoredDocument = parseNoteDocument(revision.content);
-		const currentDocument = await requirePersistedNoteDocument(ctx, note._id);
+		const revisionContent = await requireNoteRevisionContent(ctx, revision);
+		const restoredDocument = parseNoteDocument(revisionContent.content);
+		const currentDocument = await requirePersistedNoteDocumentWithContent(
+			ctx,
+			note._id,
+		);
 		const restoredNote = { ...note, isArchived: false, updatedAt: now };
 
 		await createNoteRevision({
@@ -580,7 +587,7 @@ export const restoreVersion = mutation({
 			ctx,
 			note: restoredNote,
 			document: restoredDocument,
-			searchableText: revision.searchableText,
+			searchableText: revisionContent.searchableText,
 			now,
 		});
 
@@ -819,7 +826,7 @@ export const save = mutation({
 				ownerTokenIdentifier,
 				workspaceId: args.workspaceId,
 			});
-			const existingDocument = await requirePersistedNoteDocument(
+			const existingDocument = await requirePersistedNoteDocumentWithContent(
 				ctx,
 				existing._id,
 			);

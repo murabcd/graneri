@@ -2,6 +2,14 @@
 
 import { ConvexError } from "convex/values";
 import {
+	GOOGLE_CALENDAR_API_URL,
+	GOOGLE_CALENDAR_LIST_API_URL,
+	getGoogleCalendarApiUrl,
+	getGoogleCalendarEventApiUrl,
+	getGoogleCalendarEventsApiUrl,
+	withGoogleApiQuery,
+} from "./googleApiUrls";
+import {
 	fetchGoogleJsonWithRetry,
 	fetchGoogleResponseWithRetry,
 	GOOGLE_CALENDAR_LIST_MANAGE_SCOPE,
@@ -15,6 +23,12 @@ import type {
 	GoogleCalendarListEntry,
 	GoogleCalendarListResponse,
 } from "./googleCalendarApiTypes";
+
+const getGoogleCalendarListEntryApiUrl = (calendarId: string) =>
+	withGoogleApiQuery(
+		`${GOOGLE_CALENDAR_LIST_API_URL}/${encodeURIComponent(calendarId)}`,
+		{ colorRgbFormat: "true" },
+	);
 
 type GoogleCalendarEventListItem = {
 	eventType?: string;
@@ -41,10 +55,7 @@ const requireGoogleCalendarManagement = async ({
 		});
 	}
 
-	const calendarListEntryUrl = new URL(
-		`https://www.googleapis.com/calendar/v3/users/me/calendarList/${encodeURIComponent(calendarId)}`,
-	);
-	calendarListEntryUrl.searchParams.set("colorRgbFormat", "true");
+	const calendarListEntryUrl = getGoogleCalendarListEntryApiUrl(calendarId);
 	const calendar = await fetchGoogleJsonWithRetry<GoogleCalendarListEntry>(
 		authContext,
 		googleTokens,
@@ -69,11 +80,10 @@ const requireWritableGoogleCalendar = async ({
 		accessToken: string;
 	};
 }) => {
-	const calendarListUrl = new URL(
-		"https://www.googleapis.com/calendar/v3/users/me/calendarList",
-	);
-	calendarListUrl.searchParams.set("minAccessRole", "writer");
-	calendarListUrl.searchParams.set("showDeleted", "false");
+	const calendarListUrl = withGoogleApiQuery(GOOGLE_CALENDAR_LIST_API_URL, {
+		minAccessRole: "writer",
+		showDeleted: "false",
+	});
 	const calendarList =
 		await fetchGoogleJsonWithRetry<GoogleCalendarListResponse>(
 			authContext,
@@ -118,7 +128,7 @@ export const createGoogleCalendar = async ({
 	const createdCalendar = await fetchGoogleJsonWithRetry<{ id: string }>(
 		authContext,
 		googleTokens,
-		new URL("https://www.googleapis.com/calendar/v3/calendars"),
+		`${GOOGLE_CALENDAR_API_URL}/calendars`,
 		{
 			body: JSON.stringify({ summary: name }),
 			headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -130,10 +140,9 @@ export const createGoogleCalendar = async ({
 		throw new Error("Google Calendar did not return the created calendar.");
 	}
 
-	const calendarListEntryUrl = new URL(
-		`https://www.googleapis.com/calendar/v3/users/me/calendarList/${encodeURIComponent(createdCalendar.id)}`,
+	const calendarListEntryUrl = getGoogleCalendarListEntryApiUrl(
+		createdCalendar.id,
 	);
-	calendarListEntryUrl.searchParams.set("colorRgbFormat", "true");
 
 	try {
 		await fetchGoogleJsonWithRetry<unknown>(
@@ -151,9 +160,7 @@ export const createGoogleCalendar = async ({
 			},
 		);
 	} catch (colorError) {
-		const calendarUrl = new URL(
-			`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(createdCalendar.id)}`,
-		);
+		const calendarUrl = getGoogleCalendarApiUrl(createdCalendar.id);
 
 		try {
 			await fetchGoogleResponseWithRetry(
@@ -197,9 +204,7 @@ export const updateGoogleCalendar = async ({
 			});
 		}
 
-		const calendarUrl = new URL(
-			`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}`,
-		);
+		const calendarUrl = getGoogleCalendarApiUrl(calendarId);
 		await fetchGoogleJsonWithRetry<unknown>(
 			authContext,
 			googleTokens,
@@ -234,9 +239,7 @@ export const updateGoogleCalendar = async ({
 			throw calendarListError;
 		}
 
-		const calendarUrl = new URL(
-			`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}`,
-		);
+		const calendarUrl = getGoogleCalendarApiUrl(calendarId);
 		try {
 			await fetchGoogleJsonWithRetry<unknown>(
 				authContext,
@@ -271,18 +274,16 @@ const listGoogleCalendarEventIds = async ({
 	};
 }) => {
 	const eventIds: string[] = [];
+	const calendarEventsUrl = getGoogleCalendarEventsApiUrl(calendarId);
 	let pageToken: string | undefined;
 
 	do {
-		const eventsUrl = new URL(
-			`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
-		);
-		eventsUrl.searchParams.set("maxResults", "2500");
-		eventsUrl.searchParams.set("showDeleted", "false");
-		eventsUrl.searchParams.set("singleEvents", "false");
-		if (pageToken) {
-			eventsUrl.searchParams.set("pageToken", pageToken);
-		}
+		const eventsUrl = withGoogleApiQuery(calendarEventsUrl, {
+			maxResults: "2500",
+			showDeleted: "false",
+			singleEvents: "false",
+			...(pageToken && { pageToken }),
+		});
 		const page = await fetchGoogleJsonWithRetry<{
 			items?: GoogleCalendarEventListItem[];
 			nextPageToken?: string;
@@ -359,23 +360,20 @@ export const removeGoogleCalendar = async ({
 		calendarId,
 		googleTokens,
 	});
+	const calendarUrl = getGoogleCalendarApiUrl(calendarId);
+	const moveQuery = new URLSearchParams({
+		destination: destinationCalendarId,
+		sendUpdates: "all",
+	}).toString();
 	for (const eventId of eventIds) {
-		const moveUrl = new URL(
-			`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}/move`,
-		);
-		moveUrl.searchParams.set("destination", destinationCalendarId);
-		moveUrl.searchParams.set("sendUpdates", "all");
 		await fetchGoogleJsonWithRetry<unknown>(
 			authContext,
 			googleTokens,
-			moveUrl,
+			`${getGoogleCalendarEventApiUrl(calendarId, eventId)}/move?${moveQuery}`,
 			{ method: "POST" },
 		);
 	}
 
-	const calendarUrl = new URL(
-		`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}`,
-	);
 	await fetchGoogleResponseWithRetry(authContext, googleTokens, calendarUrl, {
 		method: "DELETE",
 	});

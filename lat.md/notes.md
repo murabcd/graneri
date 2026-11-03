@@ -21,15 +21,17 @@ chat-response capture are explicit ingestion paths that convert to that format
 before saving; stored-content readers do not repair Markdown, malformed JSON,
 unowned images, or legacy document shapes.
 
-Persisted note bodies live in one `noteDocuments` row per note. Note catalog
-queries return metadata only; editor, sharing, chat-context, revision, and
-search readers explicitly load the canonical document they need. The document
-row also carries project and archive projections exclusively for its indexed
-full-text search path. [[convex/noteRecords.ts]] owns project and archive
+Persisted note bodies are split across two rows per note: `noteDocuments`
+holds `searchableText` plus the project and archive projections its indexed
+full-text search path needs, and `noteContents` holds the Tiptap JSON. Note
+catalog queries return metadata only; search, chat-context, and project readers
+load the index row through `requirePersistedNoteDocument`, and only editor,
+sharing, save, and revision paths load the editor JSON through
+`requirePersistedNoteDocumentWithContent` in [[convex/noteDocument.ts]]. [[convex/noteRecords.ts]] owns project and archive
 transitions across both records, so callers cannot update metadata without its
-matching required search projection in the same transaction. Product readers
-and writers have no compatibility fallback or dual-write path; note catalog
-rows do not accept or store document bodies.
+matching required search projection in the same transaction. Note catalog rows
+do not accept or store document bodies. The only compatibility read is the
+temporary legacy-content fallback described in [[convex#Large field placement]].
 
 ## Editor files and images
 
@@ -184,6 +186,9 @@ from `noteVersions.list`. The dialog reuses the already-open current document an
 calls `noteVersions.get` only when a historical revision is selected. Revision bodies
 never travel with the history list, and the selected-body query verifies that
 the revision belongs to the owned workspace and note before returning content.
+`noteRevisions` rows hold metadata only; bodies live in `noteRevisionContents`
+behind [[convex/noteRevisionContent.ts]], so autosave's revision-interval check,
+pruning, and the history list never load document bodies.
 
 ## Transcript-driven generation
 

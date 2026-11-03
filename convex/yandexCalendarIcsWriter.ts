@@ -1,3 +1,4 @@
+import { ISO_MILLISECONDS_UTC_SUFFIX_PATTERN } from "./calendarDate";
 import { formatCalendarRecurrenceRule } from "./calendarRecurrence";
 import { getCalendarDateTimePartsInTimeZone } from "./calendarTimeZone";
 import type { CalendarEventDetailsInput } from "./calendarTypes";
@@ -34,7 +35,7 @@ export const formatIcsDateTime = (value: string) =>
 		.toISOString()
 		.replaceAll("-", "")
 		.replaceAll(":", "")
-		.replace(/\.\d{3}Z$/u, "Z");
+		.replace(ISO_MILLISECONDS_UTC_SUFFIX_PATTERN, "Z");
 
 const formatIcsZonedDateTime = (value: string, timeZone: string) => {
 	const parts = getCalendarDateTimePartsInTimeZone(new Date(value), timeZone);

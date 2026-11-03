@@ -259,9 +259,9 @@ describe("Google Calendar provider", () => {
 			interval: 2,
 			weekdays: ["mon", "wed"],
 		});
-		expect(fetchGoogleJsonWithRetry.mock.calls[2]?.[2]).toMatchObject({
-			pathname: "/calendar/v3/calendars/work/events/series-1",
-		});
+		expect(fetchGoogleJsonWithRetry.mock.calls[2]?.[2]).toBe(
+			"https://www.googleapis.com/calendar/v3/calendars/work/events/series-1",
+		);
 	});
 
 	it("exposes guest editing without exposing organizer deletion", async () => {
@@ -685,10 +685,7 @@ describe("Google Calendar provider", () => {
 		expect(fetchGoogleResponseWithRetry).toHaveBeenCalledWith(
 			authContext,
 			expect.objectContaining({ accessToken: "access-token" }),
-			expect.objectContaining({
-				pathname: "/calendar/v3/calendars/work/events/event-1",
-				search: "?sendUpdates=all",
-			}),
+			"https://www.googleapis.com/calendar/v3/calendars/work/events/event-1?sendUpdates=all",
 			{
 				headers: { "If-Match": '"event-etag"' },
 				method: "DELETE",
@@ -747,7 +744,7 @@ describe("Google Calendar provider", () => {
 			1,
 			authContext,
 			expect.anything(),
-			expect.objectContaining({ pathname: "/calendar/v3/calendars" }),
+			"https://www.googleapis.com/calendar/v3/calendars",
 			expect.objectContaining({
 				body: JSON.stringify({ summary: "Projects" }),
 				method: "POST",
@@ -757,9 +754,7 @@ describe("Google Calendar provider", () => {
 			2,
 			authContext,
 			expect.anything(),
-			expect.objectContaining({
-				pathname: "/calendar/v3/users/me/calendarList/created-calendar",
-			}),
+			"https://www.googleapis.com/calendar/v3/users/me/calendarList/created-calendar?colorRgbFormat=true",
 			expect.objectContaining({
 				body: JSON.stringify({
 					backgroundColor: "#3b82f6",
@@ -797,9 +792,7 @@ describe("Google Calendar provider", () => {
 		expect(fetchGoogleResponseWithRetry).toHaveBeenCalledWith(
 			authContext,
 			expect.objectContaining({ accessToken: "access-token" }),
-			expect.objectContaining({
-				pathname: "/calendar/v3/calendars/created-calendar",
-			}),
+			"https://www.googleapis.com/calendar/v3/calendars/created-calendar",
 			{ method: "DELETE" },
 		);
 	});
@@ -905,9 +898,7 @@ describe("Google Calendar provider", () => {
 			2,
 			authContext,
 			expect.anything(),
-			expect.objectContaining({
-				pathname: "/calendar/v3/calendars/projects",
-			}),
+			"https://www.googleapis.com/calendar/v3/calendars/projects",
 			expect.objectContaining({
 				body: JSON.stringify({ summary: "Roadmap" }),
 				method: "PATCH",
@@ -917,9 +908,7 @@ describe("Google Calendar provider", () => {
 			3,
 			authContext,
 			expect.anything(),
-			expect.objectContaining({
-				pathname: "/calendar/v3/users/me/calendarList/projects",
-			}),
+			"https://www.googleapis.com/calendar/v3/users/me/calendarList/projects?colorRgbFormat=true",
 			expect.objectContaining({ method: "PATCH" }),
 		);
 	});
@@ -942,9 +931,7 @@ describe("Google Calendar provider", () => {
 		expect(fetchGoogleResponseWithRetry).toHaveBeenCalledWith(
 			authContext,
 			expect.anything(),
-			expect.objectContaining({
-				pathname: "/calendar/v3/users/me/calendarList/shared",
-			}),
+			"https://www.googleapis.com/calendar/v3/users/me/calendarList/shared?colorRgbFormat=true",
 			{ method: "DELETE" },
 		);
 	});
@@ -982,17 +969,13 @@ describe("Google Calendar provider", () => {
 		expect(fetchGoogleJsonWithRetry).toHaveBeenLastCalledWith(
 			authContext,
 			expect.anything(),
-			expect.objectContaining({
-				pathname: "/calendar/v3/calendars/projects/events/event-1/move",
-			}),
+			"https://www.googleapis.com/calendar/v3/calendars/projects/events/event-1/move?destination=archive&sendUpdates=all",
 			{ method: "POST" },
 		);
 		expect(fetchGoogleResponseWithRetry).toHaveBeenCalledWith(
 			authContext,
 			expect.anything(),
-			expect.objectContaining({
-				pathname: "/calendar/v3/calendars/projects",
-			}),
+			"https://www.googleapis.com/calendar/v3/calendars/projects",
 			{ method: "DELETE" },
 		);
 	});

@@ -64,13 +64,13 @@ const readAuthErrorFromLocation = () => {
 		return null;
 	}
 
-	const url = new URL(window.location.href);
-	const authErrorParam = url.searchParams.get("authError");
+	const searchParams = new URLSearchParams(window.location.search);
+	const authErrorParam = searchParams.get("authError");
 	if (!authErrorParam) {
 		return null;
 	}
 
-	const authErrorDescription = url.searchParams.get("authErrorDescription");
+	const authErrorDescription = searchParams.get("authErrorDescription");
 	return authErrorDescription
 		? `${authErrorParam}: ${authErrorDescription}`
 		: authErrorParam.replaceAll("_", " ");

@@ -106,6 +106,7 @@ export const getPersistedNoteDocument = async (
 		.withIndex("by_noteId", (query) => query.eq("noteId", noteId))
 		.unique();
 
+/** Index row only (searchable text and filters); never loads the editor JSON. */
 export const requirePersistedNoteDocument = async (
 	ctx: QueryCtx | MutationCtx,
 	noteId: Id<"notes">,
@@ -115,6 +116,53 @@ export const requirePersistedNoteDocument = async (
 		throw new Error("Persisted note document is unavailable.");
 	}
 	return document;
+};
+
+const getPersistedNoteContent = async (
+	ctx: QueryCtx | MutationCtx,
+	noteId: Id<"notes">,
+) =>
+	await ctx.db
+		.query("noteContents")
+		.withIndex("by_noteId", (query) => query.eq("noteId", noteId))
+		.unique();
+
+/** Loads the editor JSON with the index row. Use only where content is read. */
+export const requirePersistedNoteDocumentWithContent = async (
+	ctx: QueryCtx | MutationCtx,
+	noteId: Id<"notes">,
+) => {
+	const [document, contentRow] = await Promise.all([
+		requirePersistedNoteDocument(ctx, noteId),
+		getPersistedNoteContent(ctx, noteId),
+	]);
+	const content = contentRow?.content ?? document.content;
+	if (content === undefined) {
+		throw new Error("Persisted note content is unavailable.");
+	}
+	return { ...document, content };
+};
+
+export type PersistedNoteDocumentWithContent = Awaited<
+	ReturnType<typeof requirePersistedNoteDocumentWithContent>
+>;
+
+/** Upserts the side-table content row; returns whether it changed. */
+export const writePersistedNoteContent = async (
+	ctx: MutationCtx,
+	noteId: Id<"notes">,
+	content: string,
+) => {
+	const existing = await getPersistedNoteContent(ctx, noteId);
+	if (!existing) {
+		await ctx.db.insert("noteContents", { noteId, content });
+		return true;
+	}
+	if (existing.content === content) {
+		return false;
+	}
+	await ctx.db.patch(existing._id, { content });
+	return true;
 };
 
 export const writePersistedNoteDocument = async ({
@@ -131,11 +179,17 @@ export const writePersistedNoteDocument = async ({
 	now: number;
 }) => {
 	const existing = await getPersistedNoteDocument(ctx, note._id);
+	const contentChanged = await writePersistedNoteContent(
+		ctx,
+		note._id,
+		document.content,
+	);
 	if (existing) {
 		if (
+			!contentChanged &&
+			existing.content === undefined &&
 			existing.projectId === note.projectId &&
 			existing.isArchived === note.isArchived &&
-			existing.content === document.content &&
 			existing.searchableText === searchableText &&
 			existing.updatedAt === now
 		) {
@@ -144,7 +198,7 @@ export const writePersistedNoteDocument = async ({
 		await ctx.db.patch(existing._id, {
 			projectId: note.projectId,
 			isArchived: note.isArchived,
-			content: document.content,
+			content: undefined,
 			searchableText,
 			updatedAt: now,
 		});
@@ -157,7 +211,6 @@ export const writePersistedNoteDocument = async ({
 		noteId: note._id,
 		projectId: note.projectId,
 		isArchived: note.isArchived,
-		content: document.content,
 		searchableText,
 		createdAt: note.createdAt,
 		updatedAt: now,
@@ -197,9 +250,15 @@ export const removePersistedNoteDocument = async (
 	ctx: MutationCtx,
 	noteId: Id<"notes">,
 ) => {
-	const document = await getPersistedNoteDocument(ctx, noteId);
+	const [document, contentRow] = await Promise.all([
+		getPersistedNoteDocument(ctx, noteId),
+		getPersistedNoteContent(ctx, noteId),
+	]);
 	if (document) {
 		await ctx.db.delete(document._id);
+	}
+	if (contentRow) {
+		await ctx.db.delete(contentRow._id);
 	}
 };
 

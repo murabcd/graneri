@@ -5,6 +5,7 @@ export const MEETING_APP_EXIT_DEBOUNCE_MS = 2_000;
 export const MEETING_AUTO_STOP_MIN_SYSTEM_TRANSCRIPT_MS = 3 * 60 * 1_000;
 export const MEETING_AUTO_STOP_CALENDAR_END_WINDOW_MS = 5 * 60 * 1_000;
 export const TRANSCRIPT_IDLE_STOP_MS = 15 * 60 * 1_000;
+const WHITESPACE_PATTERN = /\s+/u;
 
 type MeetingExitTransition = "cancel" | "schedule" | null;
 type MeetingAppPhase =
@@ -61,7 +62,7 @@ const selectLastTranscriptWords = (
 		const words =
 			`${getTranscriptSpeakerLabel(utterance.speaker)} ${utterance.text}`
 				.trim()
-				.split(/\s+/u)
+				.split(WHITESPACE_PATTERN)
 				.filter(Boolean);
 		const selectedWords = words.slice(-remainingWords);
 		selectedChunks.unshift(selectedWords.join(" "));

@@ -1016,9 +1016,9 @@ function useNotePageCommentPanel({
 			return;
 		}
 
-		const url = new URL(window.location.href);
-		const threadId = url.searchParams.get("commentThreadId")?.trim();
-		const targetNoteId = url.searchParams.get("noteId")?.trim();
+		const searchParams = new URLSearchParams(window.location.search);
+		const threadId = searchParams.get("commentThreadId")?.trim();
+		const targetNoteId = searchParams.get("noteId")?.trim();
 
 		if (!threadId || targetNoteId !== String(noteId)) {
 			return;

@@ -4,6 +4,8 @@ import type * as RechartsPrimitive from "recharts";
 import type { TooltipValueType } from "recharts";
 import { rechartsPromise } from "./recharts-loader";
 
+const REACT_ID_COLON_PATTERN = /:/g;
+
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const;
 
@@ -56,7 +58,7 @@ function ChartContainer({
 }) {
 	const { ResponsiveContainer } = React.use(rechartsPromise);
 	const uniqueId = React.useId();
-	const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`;
+	const chartId = `chart-${id ?? uniqueId.replace(REACT_ID_COLON_PATTERN, "")}`;
 	const contextValue = React.useMemo(() => ({ config }), [config]);
 
 	return (

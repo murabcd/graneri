@@ -1,3 +1,5 @@
+const TRAILING_SLASH_PATTERN = /\/$/;
+
 export const readJsonBody = async (request) => {
 	const chunks = [];
 
@@ -44,7 +46,7 @@ export const sendJson = (response, statusCode, payload, headers = null) => {
 export const getRequestOrigin = (request) => {
 	const originHeader = request.headers.origin;
 	if (typeof originHeader === "string" && originHeader.length > 0) {
-		return originHeader.replace(/\/$/, "");
+		return originHeader.replace(TRAILING_SLASH_PATTERN, "");
 	}
 
 	const refererHeader = request.headers.referer;
@@ -64,7 +66,7 @@ export const getAllowedLocalAppOrigins = (allowedOrigins) =>
 		allowedOrigins
 			.map((origin) => (typeof origin === "string" ? origin.trim() : ""))
 			.filter(Boolean)
-			.map((origin) => origin.replace(/\/$/, "")),
+			.map((origin) => origin.replace(TRAILING_SLASH_PATTERN, "")),
 	);
 
 export const isAuthorizedLocalAppRequest = (request, allowedOrigins) => {

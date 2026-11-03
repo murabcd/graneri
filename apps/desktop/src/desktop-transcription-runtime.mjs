@@ -4,6 +4,8 @@ import {
 	shouldKeepInterruptedTranscriptTurn,
 } from "@workspace/ai/transcription";
 
+const WHITESPACE_RUN_PATTERN = /\s+/u;
+
 export function createTranscriptRecoveryStatus(overrides = {}) {
 	return {
 		attempt: 0,
@@ -344,7 +346,9 @@ function createSpeakerRuntime(speaker) {
 
 function summarizeTranscriptText(value) {
 	const text = typeof value === "string" ? value.trim() : "";
-	const wordCount = text ? text.split(/\s+/u).filter(Boolean).length : 0;
+	const wordCount = text
+		? text.split(WHITESPACE_RUN_PATTERN).filter(Boolean).length
+		: 0;
 	return {
 		isOversizedTurn: wordCount >= 80,
 		textLength: text.length,

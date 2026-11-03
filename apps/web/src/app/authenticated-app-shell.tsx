@@ -641,15 +641,12 @@ const useAppShellState = ({
 		[navigateProject, setCurrentNoteEditorActions],
 	);
 
-	const editingAutomation = React.useMemo(
-		() =>
-			editingAutomationId
-				? ((automations ?? []).find(
-						(automation) => automation.id === editingAutomationId,
-					) ?? null)
-				: null,
-		[automations, editingAutomationId],
-	);
+	// The list omits full prompts; editing loads the complete automation.
+	const editingAutomation =
+		useQuery(
+			api.automations.get,
+			editingAutomationId ? { automationId: editingAutomationId } : "skip",
+		) ?? null;
 	const automationChatIds = React.useMemo(
 		() => new Set((automations ?? []).map((automation) => automation.chatId)),
 		[automations],
@@ -1167,7 +1164,10 @@ const useAppShellState = ({
 		handleViewChange,
 		handleWorkspaceCreate,
 		inboxOpen,
-		automationDialogOpen,
+		// Edits open once the full automation has loaded.
+		automationDialogOpen:
+			automationDialogOpen &&
+			(editingAutomationId === null || editingAutomation !== null),
 		automations,
 		automationChatTitle,
 		automationProjectSelectionEnabled:

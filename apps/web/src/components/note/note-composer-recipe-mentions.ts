@@ -1,5 +1,8 @@
 import type { JSONContent } from "@tiptap/core";
 import type { RecipePrompt, RecipeSlug } from "@/lib/recipes";
+import { escapeRegExp } from "@/lib/text-search-ranges";
+
+const WHITESPACE_RUN_PATTERN = /\s+/g;
 
 export const getRecipeSlugFromComposerContent = (
 	content: JSONContent,
@@ -17,9 +20,6 @@ export const getRecipeSlugFromComposerContent = (
 
 	return null;
 };
-
-const escapeRegExp = (value: string) =>
-	value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const getComposerContentFromMessage = (
 	value: string,
@@ -80,6 +80,6 @@ export const getMessageTextWithoutRecipeMention = (
 			new RegExp(`(^|\\s)@?${escapeRegExp(recipe.name)}(?=\\s|$)`, "u"),
 			" ",
 		)
-		.replace(/\s+/g, " ")
+		.replace(WHITESPACE_RUN_PATTERN, " ")
 		.trim();
 };

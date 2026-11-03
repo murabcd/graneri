@@ -2,6 +2,11 @@ import { z } from "zod";
 import { buildAiToolSet, defineAiTool } from "./ai-tool-definition.mjs";
 import { toolUiMetadata } from "./tool-ui-metadata.mjs";
 
+const JIRA_ISSUE_KEY_PATTERN = /\b[A-Z][A-Z0-9]+-\d+\b/;
+const QUOTE_CHARACTERS_PATTERN = /["']/g;
+const WHITESPACE_RUN_PATTERN = /\s+/;
+const LEADING_ORDER_BY_PATTERN = /^order by/i;
+
 const buildJiraUrl = (baseUrl, pathname, query) => {
 	const url = new URL(baseUrl);
 	const basePath = url.pathname.endsWith("/")
@@ -143,11 +148,11 @@ const jiraRequest = async (connection, method, pathname, options = {}) => {
 
 const buildJiraSearchJql = (query) => {
 	const normalizedQuery = query.trim();
-	const issueKeyMatch = normalizedQuery.match(/\b[A-Z][A-Z0-9]+-\d+\b/);
+	const issueKeyMatch = normalizedQuery.match(JIRA_ISSUE_KEY_PATTERN);
 	const issueKeyClause = issueKeyMatch ? `key = "${issueKeyMatch[0]}"` : null;
 	const terms = normalizedQuery
-		.replaceAll(/["']/g, " ")
-		.split(/\s+/)
+		.replaceAll(QUOTE_CHARACTERS_PATTERN, " ")
+		.split(WHITESPACE_RUN_PATTERN)
 		.map((term) => term.trim())
 		.filter(Boolean)
 		.slice(0, 8);
@@ -163,7 +168,10 @@ const buildJiraSearchJql = (query) => {
 	}
 
 	if (issueKeyClause || textClause) {
-		return `${issueKeyClause ?? textClause}`.replace(/^order by/i, "ORDER BY");
+		return `${issueKeyClause ?? textClause}`.replace(
+			LEADING_ORDER_BY_PATTERN,
+			"ORDER BY",
+		);
 	}
 
 	throw new Error("Jira search query is empty.");

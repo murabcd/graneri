@@ -1,3 +1,6 @@
+const CONVEX_ERROR_MESSAGE_DATA_PATTERN =
+	/(?:Uncaught\s+)?ConvexError:\s*(\{.*?\})(?:\s+at|$)/su;
+
 const parseConvexErrorData = (value) => {
 	if (!value) {
 		return null;
@@ -30,9 +33,7 @@ export const getConvexErrorData = (error) => {
 	}
 
 	const message = typeof error.message === "string" ? error.message : "";
-	const match = message.match(
-		/(?:Uncaught\s+)?ConvexError:\s*(\{.*?\})(?:\s+at|$)/su,
-	);
+	const match = message.match(CONVEX_ERROR_MESSAGE_DATA_PATTERN);
 	return match ? parseConvexErrorData(match[1]) : null;
 };
 

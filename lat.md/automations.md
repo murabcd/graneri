@@ -118,7 +118,12 @@ stored result without replacing the definition summary.
 `getResult` queries. History uses the automation/scheduled-time index and cursor
 pagination, including runs archived from the inbox. Only the expanded row loads
 full result text. Open chat is offered only while that run's owned, active
-chat still exists. [[convex/automationAccess.ts]] owns the shared definition
+chat still exists. Full result texts live in `automationRunResults` and the
+last delivered observation in `automationObservedResults`, both behind
+[[convex/automationResultStore.ts]], so run lists, notification sweeps, and
+schedulers read only small rows. `automations.list` and the assistant's
+`list_automations` tool return a `promptPreview`; the edit dialog and
+`get_automation` load the full prompt. [[convex/automationAccess.ts]] owns the shared definition
 ownership check. List rows retain
 [[apps/web/src/components/automations/automation-actions-menu.tsx]] for run,
 pause/resume, and delete actions; the summary drawer has no action menu.

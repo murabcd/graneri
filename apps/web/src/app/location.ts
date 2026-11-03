@@ -13,6 +13,8 @@ import type {
 import type { SettingsPage } from "@/components/settings/settings-types";
 import { isSameCalendarDay } from "@/lib/calendar-day";
 
+const TRAILING_SLASHES_PATTERN = /\/+$/;
+
 const SETTINGS_PAGE_BY_SLUG = {
 	profile: "Profile",
 	appearance: "Appearance",
@@ -114,7 +116,7 @@ const getScheduledAutoStartNoteCaptureAt = (url: URL): string | null => {
 };
 
 const normalizePathname = (pathname: string) => {
-	const normalizedPath = pathname.replace(/\/+$/, "");
+	const normalizedPath = pathname.replace(TRAILING_SLASHES_PATTERN, "");
 	return normalizedPath === "" ? "/" : normalizedPath;
 };
 
@@ -348,7 +350,7 @@ const createChatSearch = (chatId: string | null) => {
 export const getSettingsPageFromPath = (
 	pathname: string,
 ): SettingsPage | null => {
-	const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+	const normalizedPath = pathname.replace(TRAILING_SLASHES_PATTERN, "") || "/";
 
 	if (normalizedPath === "/settings") {
 		return "Profile";
@@ -464,14 +466,14 @@ export const getInitialNonSettingsLocation = () => {
 		return "/home";
 	}
 
-	const url = new URL(window.location.href);
-	const settingsPage = getSettingsPageFromPath(url.pathname);
+	const { hash, pathname, search } = window.location;
+	const settingsPage = getSettingsPageFromPath(pathname);
 
-	if (settingsPage || url.hash === "#settings") {
+	if (settingsPage || hash === "#settings") {
 		return "/home";
 	}
 
-	return `${url.pathname}${url.search}${url.hash}`;
+	return `${pathname}${search}${hash}`;
 };
 
 export const getSharedNoteShareId = (pathname: string) => {

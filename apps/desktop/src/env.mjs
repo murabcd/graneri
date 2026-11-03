@@ -2,15 +2,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const REPO_ROOT_PATH = fileURLToPath(new URL("../../..", import.meta.url));
+const LINE_BREAK_PATTERN = /\r?\n/;
+
 export const getEnvFileName = () =>
 	process.env.GRANERI_ENV_MODE?.trim() === "production" ? ".env" : ".env.local";
 
 export const getEnvPaths = (options = {}) => {
 	const envFileName = getEnvFileName();
 	const includeWorkingDirectory = options.includeWorkingDirectory !== false;
-	const envPaths = [
-		resolve(fileURLToPath(new URL("../../..", import.meta.url)), envFileName),
-	];
+	const envPaths = [resolve(REPO_ROOT_PATH, envFileName)];
 
 	if (includeWorkingDirectory) {
 		envPaths.unshift(
@@ -60,7 +61,7 @@ export const loadRootEnv = (options = {}) => {
 
 		const rawEnv = readFileSync(envPath, "utf8");
 
-		for (const line of rawEnv.split(/\r?\n/)) {
+		for (const line of rawEnv.split(LINE_BREAK_PATTERN)) {
 			const entry = parseEnvLine(line);
 			if (!entry) {
 				continue;

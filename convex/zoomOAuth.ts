@@ -3,6 +3,8 @@ import { internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
 import { oauthCallbackHtmlResponse } from "./oauthCallbackHtml";
 
+export const ZOOM_OAUTH_TOKEN_URL = "https://zoom.us/oauth/token";
+
 const jsonResponse = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
 		status,
@@ -30,10 +32,11 @@ const exchangeZoomOAuthCode = async ({
 	code: string;
 	redirectUri: string;
 }) => {
-	const tokenUrl = new URL("https://zoom.us/oauth/token");
-	tokenUrl.searchParams.set("grant_type", "authorization_code");
-	tokenUrl.searchParams.set("code", code);
-	tokenUrl.searchParams.set("redirect_uri", redirectUri);
+	const tokenUrl = `${ZOOM_OAUTH_TOKEN_URL}?${new URLSearchParams({
+		grant_type: "authorization_code",
+		code,
+		redirect_uri: redirectUri,
+	})}`;
 
 	const response = await fetch(tokenUrl, {
 		method: "POST",

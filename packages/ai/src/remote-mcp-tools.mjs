@@ -7,6 +7,9 @@ import {
 } from "./ai-tool-authority.mjs";
 import { mcpToolOutputForModel } from "./mcp-tool-output.mjs";
 
+const INVALID_TOOL_NAME_CHARACTER_PATTERN = /[^a-zA-Z0-9_-]+/g;
+const EDGE_UNDERSCORE_PATTERN = /^_+|_+$/g;
+
 const REMOTE_MCP_DISCOVERY_TIMEOUT_MS = 5_000;
 const REMOTE_MCP_DISCOVERY_CACHE_TTL_MS = 5 * 60 * 1000;
 const REMOTE_MCP_DISCOVERY_CACHE_LIMIT = 100;
@@ -92,8 +95,8 @@ const withRemoteMcpClient = async (connection, callback, abortSignal) => {
 const normalizeToolName = (provider, toolName) =>
 	`${provider}_${toolName
 		.trim()
-		.replace(/[^a-zA-Z0-9_-]+/g, "_")
-		.replace(/^_+|_+$/g, "")}`;
+		.replace(INVALID_TOOL_NAME_CHARACTER_PATTERN, "_")
+		.replace(EDGE_UNDERSCORE_PATTERN, "")}`;
 
 const makeUniqueToolName = (provider, toolName, tools) => {
 	const normalizedName = normalizeToolName(provider, toolName);

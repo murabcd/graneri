@@ -1,5 +1,6 @@
 import {
 	createCalendarAttendee,
+	MAILTO_PREFIX_PATTERN,
 	normalizeCalendarAttendees,
 } from "./calendarAttendees";
 import {
@@ -16,7 +17,12 @@ import type {
 	YandexUpcomingCalendarEvent,
 } from "./yandexCalendarTypes";
 
+const ICS_FOLDED_LINE_PATTERN = /\n[ \t]/gu;
+
 const URL_PATTERN = /https?:\/\/[^\s<>"]+/giu;
+export const ICS_DATE_VALUE_PATTERN = /^\d{8}$/u;
+const ICS_DATE_TIME_PARTS_PATTERN =
+	/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2}))?(Z)?$/u;
 const ICS_WEEKDAY_INDEX_BY_CODE: Record<string, number> = {
 	FR: 5,
 	MO: 1,
@@ -31,7 +37,7 @@ export const unfoldIcsLines = (value: string) =>
 	value
 		.replaceAll("\r\n", "\n")
 		.replaceAll("\r", "\n")
-		.replaceAll(/\n[ \t]/gu, "");
+		.replaceAll(ICS_FOLDED_LINE_PATTERN, "");
 
 const decodeIcsText = (value: string) =>
 	value
@@ -166,9 +172,7 @@ type IcsDateParts = {
 };
 
 const parseIcsDateParts = (value: string): IcsDateParts | null => {
-	const match = value.match(
-		/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2}))?(Z)?$/u,
-	);
+	const match = value.match(ICS_DATE_TIME_PARTS_PATTERN);
 
 	if (!match) {
 		return null;
@@ -253,7 +257,8 @@ export const parseIcsDateValue = (
 	parameters: Record<string, string>,
 	isEnd: boolean,
 ) => {
-	const isAllDay = parameters.VALUE === "DATE" || /^\d{8}$/u.test(value);
+	const isAllDay =
+		parameters.VALUE === "DATE" || ICS_DATE_VALUE_PATTERN.test(value);
 	const parts = parseIcsDateParts(value);
 
 	if (!parts) {
@@ -389,7 +394,7 @@ const normalizeEvent = ({
 					isOrganizer: false,
 					isSelf:
 						decodeIcsText(attendee.value)
-							.replace(/^mailto:/iu, "")
+							.replace(MAILTO_PREFIX_PATTERN, "")
 							.trim()
 							.toLowerCase() === selfEmail,
 					responseStatus: attendee.parameters.PARTSTAT,
@@ -402,7 +407,7 @@ const normalizeEvent = ({
 						isOrganizer: true,
 						isSelf:
 							decodeIcsText(organizer.value)
-								.replace(/^mailto:/iu, "")
+								.replace(MAILTO_PREFIX_PATTERN, "")
 								.trim()
 								.toLowerCase() === selfEmail,
 						responseStatus: "accepted",
@@ -447,7 +452,7 @@ const normalizeEvent = ({
 		id: `yandex:${properties.UID?.value ?? href}:${startAt.toISOString()}`,
 		isAllDay:
 			startProperty.parameters.VALUE === "DATE" ||
-			/^\d{8}$/u.test(startProperty.value),
+			ICS_DATE_VALUE_PATTERN.test(startProperty.value),
 		isMeeting: Boolean(
 			meetingUrl ||
 				attendees.some(
@@ -478,7 +483,7 @@ const getRecurringOccurrenceStart = ({
 }) => {
 	if (
 		startProperty.parameters.VALUE === "DATE" ||
-		/^\d{8}$/u.test(startProperty.value)
+		ICS_DATE_VALUE_PATTERN.test(startProperty.value)
 	) {
 		return new Date(
 			Date.UTC(candidateDate.year, candidateDate.month - 1, candidateDate.day),

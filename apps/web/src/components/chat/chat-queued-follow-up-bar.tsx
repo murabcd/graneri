@@ -33,6 +33,8 @@ import { CornerDownRight, Ellipsis, Pencil, Trash2 } from "lucide-react";
 import * as React from "react";
 import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 
+const QUEUED_FOLLOW_UP_PREFIX_PATTERN = /^queued\s+follow-up:\s*/i;
+
 export type QueuedFollowUpBarItem = {
 	actionLabel: "Retry" | "Steer" | null;
 	helpText?: string;
@@ -64,7 +66,7 @@ const getSortableIndex = (ids: Array<string>, targetId: UniqueIdentifier) =>
 	ids.indexOf(String(targetId));
 
 const getQueuedFollowUpDisplayText = (text: string) =>
-	text.replace(/^queued\s+follow-up:\s*/i, "");
+	text.replace(QUEUED_FOLLOW_UP_PREFIX_PATTERN, "");
 
 export function ChatQueuedFollowUpBar({
 	onReorder,

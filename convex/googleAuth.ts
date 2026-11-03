@@ -33,11 +33,13 @@ export type GoogleAccessTokenResult = {
 	scopes: string[];
 };
 
+const GOOGLE_SCOPE_SEPARATOR_PATTERN = /[,\s]+/;
+
 const { requireIdentity } = createResourceAccess("Google integrations");
 
 export const parseGoogleScopeList = (scope: string | null | undefined) =>
 	scope
-		?.split(/[,\s]+/)
+		?.split(GOOGLE_SCOPE_SEPARATOR_PATTERN)
 		.map((value) => value.trim())
 		.filter(Boolean) ?? [];
 
@@ -132,7 +134,7 @@ export const refreshGoogleAccessToken = async (
 
 const fetchGoogleResponse = async (
 	accessToken: string,
-	url: URL,
+	url: string,
 	init?: RequestInit,
 ): Promise<Response> => {
 	const response = await fetch(url, {
@@ -157,7 +159,7 @@ const fetchGoogleResponse = async (
 
 export const fetchGoogleJson = async <T>(
 	accessToken: string,
-	url: URL,
+	url: string,
 	init?: RequestInit,
 ): Promise<T> => {
 	const response = await fetchGoogleResponse(accessToken, url, init);
@@ -167,7 +169,7 @@ export const fetchGoogleJson = async <T>(
 export const fetchGoogleResponseWithRetry = async (
 	authContext: GoogleAuthContext,
 	initialTokens: GoogleAccessTokenResult,
-	url: URL,
+	url: string,
 	init?: RequestInit,
 ) => {
 	try {
@@ -193,7 +195,7 @@ export const fetchGoogleResponseWithRetry = async (
 export const fetchGoogleJsonWithRetry = async <T>(
 	authContext: GoogleAuthContext,
 	initialTokens: GoogleAccessTokenResult,
-	url: URL,
+	url: string,
 	init?: RequestInit,
 ) => {
 	const response = await fetchGoogleResponseWithRetry(

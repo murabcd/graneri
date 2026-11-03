@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 const files = [
 	"src/main.mjs",
@@ -51,7 +51,7 @@ const files = [
 	"scripts/run-tests.mjs",
 ];
 
-const cwd = fileURLToPath(new URL("..", import.meta.url));
+const cwd = resolve(import.meta.dirname, "..");
 
 for (const file of files) {
 	const result = spawnSync(process.execPath, ["--check", file], {

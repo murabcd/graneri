@@ -7,6 +7,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation } from "./_generated/server";
 import { appendAssistantRunEvent } from "./assistantRunEvents";
 import { getOwnedActiveChatById } from "./assistantRunLifecycle";
+import { getActiveStreamRowForRun } from "./assistantRunStreamState";
 import {
 	type chatToolContentValidator,
 	readChatToolContent,
@@ -37,15 +38,6 @@ const chatToolCallValidator = v.object({
 	createdAt: v.number(),
 	updatedAt: v.number(),
 });
-
-const getActiveStreamByRunId = async (
-	ctx: QueryCtx | MutationCtx,
-	runId: Id<"assistantRuns">,
-) =>
-	await ctx.db
-		.query("chatActiveStreams")
-		.withIndex("by_runId", (q) => q.eq("runId", runId))
-		.unique();
 
 const getToolCallByRunIdAndToolCallId = async (
 	ctx: QueryCtx | MutationCtx,
@@ -244,7 +236,7 @@ const requireOwnedActiveStream = async (
 		});
 	}
 
-	const stream = await getActiveStreamByRunId(ctx, args.runId);
+	const stream = await getActiveStreamRowForRun(ctx, args.runId);
 
 	if (
 		!stream ||

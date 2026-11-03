@@ -4,6 +4,12 @@ import { transitionAssistantRun } from "./assistantRunStateMachine";
 import { scheduleAutomationDelivery } from "./automationDeliveryScheduling";
 import { hasAutomationCapacity } from "./automationLimits";
 import {
+	readAutomationObservedResult,
+	readAutomationRunResultText,
+	writeAutomationObservedResult,
+	writeAutomationRunResultText,
+} from "./automationResultStore";
+import {
 	cancelAutomationSchedule,
 	getNextAutomationRunAt,
 	scheduleAutomationRun,
@@ -114,7 +120,6 @@ export const reserveAutomationRun = async (
 		assistantMessageId: undefined,
 		assistantRunId: undefined,
 		deliveryWorkflowId: undefined,
-		resultText: undefined,
 		resultSummary: undefined,
 		deliveryStatus: undefined,
 		isUnread: false,
@@ -220,12 +225,14 @@ export const syncAutomationRunFromAssistant = async (
 					Boolean(automation.stopCondition) ||
 					(automation.deliveryPolicy === "meaningful_change" &&
 						automationRun.reason === "scheduled" &&
-						Boolean(automation.lastObservedResult));
+						Boolean(await readAutomationObservedResult(ctx, automation)));
 				if (needsClassification) {
-					await ctx.db.patch(automationRun._id, {
+					await writeAutomationRunResultText(
+						ctx,
+						automationRun._id,
 						resultText,
-						updatedAt: Date.now(),
-					});
+					);
+					await ctx.db.patch(automationRun._id, { updatedAt: Date.now() });
 					const refreshedRun = await ctx.db.get(automationRun._id);
 					if (!refreshedRun) {
 						return { status: "ignored" as const };
@@ -265,7 +272,11 @@ export const getAutomationDeliveryContext = async (
 	automationRunId: Id<"automationRuns">,
 ) => {
 	const run = await ctx.db.get(automationRunId);
-	if (run?.status !== "running" || !run.resultText) {
+	if (run?.status !== "running") {
+		return null;
+	}
+	const resultText = await readAutomationRunResultText(ctx, run);
+	if (!resultText) {
 		return null;
 	}
 	const automation = await ctx.db.get(run.automationId);
@@ -277,8 +288,8 @@ export const getAutomationDeliveryContext = async (
 		ownerTokenIdentifier: automation.ownerTokenIdentifier,
 		title: automation.title,
 		prompt: automation.prompt,
-		previousResult: automation.lastObservedResult ?? null,
-		resultText: run.resultText,
+		previousResult: await readAutomationObservedResult(ctx, automation),
+		resultText,
 		stopCondition: automation.stopCondition ?? null,
 	};
 };
@@ -295,10 +306,13 @@ export const applyAutomationDeliveryDecision = async (
 	const run = await ctx.db.get(args.automationRunId);
 	if (
 		run?.status !== "running" ||
-		!run.resultText ||
 		!run.userMessageId ||
 		!run.assistantMessageId
 	) {
+		return { status: "ignored" as const };
+	}
+	const resultText = await readAutomationRunResultText(ctx, run);
+	if (!resultText) {
 		return { status: "ignored" as const };
 	}
 	const automation = await ctx.db.get(run.automationId);
@@ -318,7 +332,7 @@ export const applyAutomationDeliveryDecision = async (
 			type: "complete",
 			userMessageId: run.userMessageId,
 			assistantMessageId: run.assistantMessageId,
-			resultText: run.resultText,
+			resultText,
 			resultSummary: truncateError(args.summary),
 			deliveryStatus: shouldDeliver
 				? "delivered"
@@ -441,12 +455,14 @@ export const transitionAutomationRun = async (
 			break;
 		case "complete": {
 			const deliveryStatus = transition.deliveryStatus ?? "delivered";
+			if (transition.resultText) {
+				await writeAutomationRunResultText(ctx, run._id, transition.resultText);
+			}
 			await ctx.db.patch(run._id, {
 				status: "completed",
 				completedAt: now,
 				userMessageId: transition.userMessageId,
 				assistantMessageId: transition.assistantMessageId,
-				resultText: transition.resultText,
 				resultSummary: transition.resultSummary,
 				deliveryStatus,
 				isUnread: deliveryStatus === "delivered",
@@ -482,12 +498,15 @@ export const transitionAutomationRun = async (
 			isCompleted,
 			nextRunAt,
 			scheduledFunctionId,
-			...(transition.type === "complete" &&
-				transition.resultText && {
-					lastObservedResult: transition.resultText,
-				}),
 			updatedAt: now,
 		});
+		if (transition.type === "complete" && transition.resultText) {
+			await writeAutomationObservedResult(
+				ctx,
+				automation._id,
+				transition.resultText,
+			);
+		}
 	}
 
 	return { status: "transitioned" as const };

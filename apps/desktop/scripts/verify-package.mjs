@@ -1,5 +1,4 @@
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
 	getExpectedConvexDeployment,
 	getForbiddenConvexDeployments,
@@ -9,7 +8,7 @@ import { desktopPackageContract } from "./desktop-package-contract.mjs";
 import { verifyPackagedResources } from "./package-verification.mjs";
 import { verifyPackagedRuntimeExecutables } from "./packaged-runtime-verification.mjs";
 
-const packageRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const packageRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(packageRoot, "../..");
 const packagedAppAsarPath = resolve(
 	packageRoot,

@@ -5,10 +5,13 @@ import { basename, join } from "node:path";
 import { finished } from "node:stream/promises";
 import archiver from "archiver";
 
+const TIMESTAMP_SEPARATOR_PATTERN = /[:.]/gu;
+
 const PERFORMANCE_TRACE_DURATION_MS = 10_000;
 const PROCESS_STOP_TIMEOUT_MS = 5_000;
 
-const createTimestamp = () => new Date().toISOString().replace(/[:.]/gu, "-");
+const createTimestamp = () =>
+	new Date().toISOString().replace(TIMESTAMP_SEPARATOR_PATTERN, "-");
 
 const createTraceArchive = async ({
 	archivePath,

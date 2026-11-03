@@ -28,13 +28,13 @@ import {
 	Trash2,
 } from "lucide-react";
 import * as React from "react";
+import { getAvatarLabel } from "@/lib/avatar";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 import { NoteCommentsDeleteDialog } from "./note-comments-delete-dialog";
 import {
 	type CommentViewer,
 	formatCommentTimestamp,
 	formatDiscussionTitle,
-	getAvatarLabel,
 	resolveAuthorIdentity,
 	type ThreadSummary,
 } from "./note-comments-utils";

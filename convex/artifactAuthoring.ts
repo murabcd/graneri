@@ -9,6 +9,10 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { action, internalMutation, internalQuery } from "./_generated/server";
+import {
+	type ArtifactJobOutputSpec,
+	artifactJobOutputSpecValidator,
+} from "./artifactJobModel";
 import { getOwnedActiveChatById } from "./assistantRunLifecycle";
 import { createResourceAccess } from "./domain";
 import { deleteFileStorageIfUnreferenced } from "./fileStorageReferences";
@@ -17,17 +21,6 @@ const ARTIFACT_JOB_RETENTION_MS = 24 * 60 * 60 * 1000;
 const ARTIFACT_JOB_PROCESSING_LEASE_MS = 10 * 60 * 1000;
 const ARTIFACT_WORKER_TIMEOUT_MS = 290_000;
 const { requireTokenIdentifier } = createResourceAccess("artifact authoring");
-
-const outputSpecValidator = v.object({
-	filename: v.string(),
-	format: v.union(
-		v.literal("docx"),
-		v.literal("pdf"),
-		v.literal("pptx"),
-		v.literal("xlsx"),
-	),
-	mediaType: v.string(),
-});
 
 const sourceSpecValidator = v.object({
 	filename: v.string(),
@@ -69,20 +62,13 @@ const preparedJobValidator = v.union(
 		uploads: v.array(
 			v.object({
 				filename: v.string(),
-				format: outputSpecValidator.fields.format,
+				format: artifactJobOutputSpecValidator.fields.format,
 				mediaType: v.string(),
 				uploadUrl: v.string(),
 			}),
 		),
 	}),
 );
-
-type OutputFormat = "docx" | "pdf" | "pptx" | "xlsx";
-type OutputSpec = {
-	filename: string;
-	format: OutputFormat;
-	mediaType: string;
-};
 
 class ArtifactWorkerHttpError extends Error {}
 
@@ -115,7 +101,9 @@ const requireServiceUrl = (name: "ARTIFACT_WORKER_URL" | "CONVEX_SITE_URL") => {
 	return url;
 };
 
-const buildOutputSpecs = (input: ArtifactAuthoringInput): OutputSpec[] => {
+const buildOutputSpecs = (
+	input: ArtifactAuthoringInput,
+): ArtifactJobOutputSpec[] => {
 	switch (input.kind) {
 		case "document_create":
 		case "document_edit":
@@ -151,6 +139,25 @@ const buildOutputSpecs = (input: ArtifactAuthoringInput): OutputSpec[] => {
 				},
 			];
 	}
+};
+
+/**
+ * Expected outputs are stored on the job so worker callbacks and status polls
+ * never load or parse the (potentially large) authoring operation.
+ */
+const getJobOutputSpecs = (job: Doc<"artifactJobs">) => {
+	if (job.outputs) {
+		return job.outputs;
+	}
+	if (job.operationJson === undefined) {
+		throw new ConvexError({
+			code: "ARTIFACT_JOB_INVALID",
+			message: "Artifact job has no expected outputs.",
+		});
+	}
+	return buildOutputSpecs(
+		artifactAuthoringInputSchema.parse(JSON.parse(job.operationJson)),
+	);
 };
 
 const buildSourceSpecs = (input: ArtifactAuthoringInput) =>
@@ -219,8 +226,7 @@ const prepareJobForChat = async (
 		runId?: Id<"assistantRuns">;
 		idempotencyKey: string;
 		requestHash: string;
-		operationJson: string;
-		outputs: OutputSpec[];
+		outputs: ArtifactJobOutputSpec[];
 		sources: Array<{ filename: string; mediaType: string; storageId: string }>;
 	},
 ) => {
@@ -301,7 +307,7 @@ const prepareJobForChat = async (
 		runId: args.runId,
 		idempotencyKey: args.idempotencyKey,
 		requestHash: args.requestHash,
-		operationJson: args.operationJson,
+		outputs: args.outputs,
 		callbackToken,
 		status: "processing",
 		createdAt: now,
@@ -331,8 +337,7 @@ export const prepareForOwner = internalMutation({
 		runId: v.optional(v.id("assistantRuns")),
 		idempotencyKey: v.string(),
 		requestHash: v.string(),
-		operationJson: v.string(),
-		outputs: v.array(outputSpecValidator),
+		outputs: v.array(artifactJobOutputSpecValidator),
 		sources: v.array(sourceSpecValidator),
 	},
 	returns: preparedJobValidator,
@@ -399,10 +404,7 @@ export const complete = internalMutation({
 			});
 		}
 
-		const input = artifactAuthoringInputSchema.parse(
-			JSON.parse(job.operationJson),
-		);
-		const expectedOutputs = buildOutputSpecs(input);
+		const expectedOutputs = getJobOutputSpecs(job);
 		if (expectedOutputs.length !== args.outputs.length) {
 			throw new ConvexError({
 				code: "INVALID_ARTIFACT_OUTPUT",
@@ -487,10 +489,7 @@ export const fail = internalMutation({
 			return null;
 		}
 
-		const input = artifactAuthoringInputSchema.parse(
-			JSON.parse(job.operationJson),
-		);
-		const expectedOutputs = buildOutputSpecs(input);
+		const expectedOutputs = getJobOutputSpecs(job);
 		for (const output of args.outputs) {
 			const expected = expectedOutputs.find(
 				(candidate) => candidate.filename === output.filename,
@@ -735,7 +734,6 @@ export const executeArtifactAuthoring = async (
 		input: ArtifactAuthoringInput;
 	},
 ): Promise<ArtifactToolOutput> => {
-	const operationJson = JSON.stringify(args.input);
 	const prepared = await ctx.runMutation(
 		internal.artifactAuthoring.prepareForOwner,
 		{
@@ -744,8 +742,7 @@ export const executeArtifactAuthoring = async (
 			chatId: args.chatId,
 			runId: args.runId,
 			idempotencyKey: args.idempotencyKey,
-			requestHash: await hashRequest(operationJson),
-			operationJson,
+			requestHash: await hashRequest(JSON.stringify(args.input)),
 			outputs: buildOutputSpecs(args.input),
 			sources: buildSourceSpecs(args.input),
 		},

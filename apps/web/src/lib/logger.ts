@@ -1,5 +1,13 @@
 import pino from "pino";
 
+const FAILURE_MESSAGE_PATTERN = /^Failed(\s+to)?\s+/i;
+const BRACKETED_MESSAGE_PREFIX_PATTERN = /^\[[^\]]+\]\s*/;
+const FAILED_TO_PREFIX_PATTERN = /^Failed\s+to\s+/i;
+const FAILED_PREFIX_PATTERN = /^Failed\s+/i;
+const TRAILING_PERIOD_PATTERN = /\.$/;
+const NON_ALPHANUMERIC_RUN_PATTERN = /[^a-zA-Z0-9]+/g;
+const EDGE_UNDERSCORES_PATTERN = /^_+|_+$/g;
+
 export type LogLevel = "error" | "info";
 
 export type LogEvent = {
@@ -36,14 +44,14 @@ const logger = pino({
 });
 
 const toEventName = (message: string, fallback: string) => {
-	const isFailure = /^Failed(\s+to)?\s+/i.test(message);
+	const isFailure = FAILURE_MESSAGE_PATTERN.test(message);
 	const base = message
-		.replace(/^\[[^\]]+\]\s*/, "")
-		.replace(/^Failed\s+to\s+/i, "")
-		.replace(/^Failed\s+/i, "")
-		.replace(/\.$/, "")
-		.replace(/[^a-zA-Z0-9]+/g, "_")
-		.replace(/^_+|_+$/g, "")
+		.replace(BRACKETED_MESSAGE_PREFIX_PATTERN, "")
+		.replace(FAILED_TO_PREFIX_PATTERN, "")
+		.replace(FAILED_PREFIX_PATTERN, "")
+		.replace(TRAILING_PERIOD_PATTERN, "")
+		.replace(NON_ALPHANUMERIC_RUN_PATTERN, "_")
+		.replace(EDGE_UNDERSCORES_PATTERN, "")
 		.toLowerCase();
 
 	if (!base) {

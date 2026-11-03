@@ -39,6 +39,8 @@ import {
 	createServerWideEventEmitter,
 } from "./server-logger.js";
 
+const CHAT_STREAM_PATH_PATTERN = /^\/api\/chat\/([^/]+)\/stream$/;
+
 const activeChatStreamControllers = new Map<
 	string,
 	HostedActiveStreamSession<Id<"assistantRuns">, Id<"assistantQueuedMessages">>
@@ -483,7 +485,7 @@ export const handleChatReconnectRequest = async (
 	response: ServerResponse,
 ) => {
 	const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
-	const match = /^\/api\/chat\/([^/]+)\/stream$/.exec(requestUrl.pathname);
+	const match = CHAT_STREAM_PATH_PATTERN.exec(requestUrl.pathname);
 	const id = match?.[1] ? decodeURIComponent(match[1]) : null;
 	const workspaceId = requestUrl.searchParams.get(
 		"workspaceId",

@@ -7,6 +7,8 @@ import type {
 	JsonWebKeySet,
 } from "@/lib/graneri-auth-client";
 
+const BEARER_AUTHORIZATION_PATTERN = /^bearer\s+(.+)$/iu;
+
 type DesktopSessionData = AuthSession | null;
 
 type SessionState = {
@@ -174,7 +176,7 @@ const getHeaderValue = (headers: HeadersInit | undefined, name: string) => {
 
 const getBearerToken = (headers?: HeadersInit) => {
 	const authorization = getHeaderValue(headers, "authorization")?.trim();
-	const match = authorization?.match(/^bearer\s+(.+)$/iu);
+	const match = authorization?.match(BEARER_AUTHORIZATION_PATTERN);
 
 	return match?.[1]?.trim() || null;
 };

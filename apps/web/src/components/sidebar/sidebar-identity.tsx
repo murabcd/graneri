@@ -5,6 +5,8 @@ import {
 } from "@workspace/ui/components/avatar";
 import { getAvatarSrc } from "@/lib/avatar";
 
+const WHITESPACE_PATTERN = /\s+/;
+
 export function SidebarIdentity({
 	avatar,
 	name,
@@ -13,7 +15,7 @@ export function SidebarIdentity({
 	name: string;
 }) {
 	const initials = name
-		.split(/\s+/)
+		.split(WHITESPACE_PATTERN)
 		.map((part) => part[0])
 		.join("")
 		.slice(0, 2)

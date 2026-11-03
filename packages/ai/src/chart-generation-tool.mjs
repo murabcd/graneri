@@ -5,6 +5,12 @@ import { toolUiMetadata } from "./tool-ui-metadata.mjs";
 
 export const CHART_GENERATION_TOOL_NAME = "generate_chart";
 
+const CHART_TYPE_SUFFIX_PATTERN = /[\s_-]+chart$/u;
+const INVALID_CHART_KEY_CHARACTERS_PATTERN = /[^A-Za-z0-9_-]+/gu;
+const NON_LETTER_LEADING_CHARACTER_PATTERN = /^([^A-Za-z])/u;
+const CHART_THEME_COLOR_PATTERN = /^var\(--chart-[1-5]\)$/u;
+const HEX_COLOR_PATTERN = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/iu;
+
 const chartDataValueSchema = z.union([z.string(), z.number()]);
 const chartKeySchema = z
 	.string()
@@ -83,7 +89,7 @@ const normalizeChartType = (value) => {
 	const normalized = value
 		?.trim()
 		.toLowerCase()
-		.replace(/[\s_-]+chart$/u, "");
+		.replace(CHART_TYPE_SUFFIX_PATTERN, "");
 	return normalized === "column"
 		? "bar"
 		: normalized === "donut" || normalized === "doughnut"
@@ -94,8 +100,8 @@ const normalizeChartType = (value) => {
 const normalizeChartKey = (value) => {
 	const normalized = value
 		.trim()
-		.replace(/[^A-Za-z0-9_-]+/gu, "_")
-		.replace(/^([^A-Za-z])/u, "field_$1")
+		.replace(INVALID_CHART_KEY_CHARACTERS_PATTERN, "_")
+		.replace(NON_LETTER_LEADING_CHARACTER_PATTERN, "field_$1")
 		.slice(0, 64);
 	return normalized || "value";
 };
@@ -201,8 +207,7 @@ export const parseChartSpecInput = (value) => chartSpecSchema.parse(value);
 
 const isSafeChartColor = (color) =>
 	typeof color === "string" &&
-	(/^var\(--chart-[1-5]\)$/u.test(color) ||
-		/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/iu.test(color));
+	(CHART_THEME_COLOR_PATTERN.test(color) || HEX_COLOR_PATTERN.test(color));
 
 const normalizeChartConfig = (spec) =>
 	Object.fromEntries(

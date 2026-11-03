@@ -5,6 +5,13 @@ import { createRotatingLogFileStream } from "./desktop-log-file.mjs";
 
 const DESKTOP_LOG_MAX_BYTES = 5 * 1024 * 1024;
 const DESKTOP_LOG_RETAINED_FILES = 3;
+const FAILURE_MESSAGE_PATTERN = /^Failed(\s+to)?\s+/i;
+const BRACKETED_MESSAGE_PREFIX_PATTERN = /^\[[^\]]+\]\s*/;
+const FAILED_TO_PREFIX_PATTERN = /^Failed\s+to\s+/i;
+const FAILED_PREFIX_PATTERN = /^Failed\s+/i;
+const TRAILING_PERIOD_PATTERN = /\.$/;
+const NON_ALPHANUMERIC_RUN_PATTERN = /[^a-zA-Z0-9]+/g;
+const EDGE_UNDERSCORES_PATTERN = /^_+|_+$/g;
 
 const createDesktopLoggerBase = ({ version } = {}) => ({
 	commit_hash: process.env.VERCEL_GIT_COMMIT_SHA ?? "local",
@@ -20,14 +27,14 @@ const normalizeMessage = ({ fallback, message }) => {
 		return fallback;
 	}
 
-	const isFailure = /^Failed(\s+to)?\s+/i.test(message);
+	const isFailure = FAILURE_MESSAGE_PATTERN.test(message);
 	const base = message
-		.replace(/^\[[^\]]+\]\s*/, "")
-		.replace(/^Failed\s+to\s+/i, "")
-		.replace(/^Failed\s+/i, "")
-		.replace(/\.$/, "")
-		.replace(/[^a-zA-Z0-9]+/g, "_")
-		.replace(/^_+|_+$/g, "")
+		.replace(BRACKETED_MESSAGE_PREFIX_PATTERN, "")
+		.replace(FAILED_TO_PREFIX_PATTERN, "")
+		.replace(FAILED_PREFIX_PATTERN, "")
+		.replace(TRAILING_PERIOD_PATTERN, "")
+		.replace(NON_ALPHANUMERIC_RUN_PATTERN, "_")
+		.replace(EDGE_UNDERSCORES_PATTERN, "")
 		.toLowerCase();
 
 	if (!base) {

@@ -21,6 +21,8 @@ import { createNoteSlashCommand } from "./note-slash-command";
 import { NOTE_TABLE_RESIZE_HANDLE_WIDTH, NoteTableView } from "./note-table";
 import { NoteTableCell, NoteTableHeader } from "./note-table-cell";
 
+const CARRIAGE_RETURN_PATTERN = /\r/g;
+
 export const EMPTY_DOCUMENT: JSONContent = {
 	type: "doc",
 	content: [{ type: "paragraph" }],
@@ -32,6 +34,20 @@ const PLACEHOLDER_TEXT = "Press / for commands";
 const BULLET_SYMBOL_PATTERN = /^(\s*)[•◦▪‣·]\s+/u;
 const MARKDOWN_LIST_PATTERN = /^\s*(?:[-+*]|\d+\.)\s+/;
 const MARKDOWN_HEADING_PATTERN = /^\s{0,3}#{1,6}\s+/;
+const TRAILING_SENTENCE_PUNCTUATION_PATTERN = /[.!?;:]$/;
+const WHITESPACE_PATTERN = /\s+/;
+const MARKDOWN_SYNTAX_PATTERNS = [
+	/^\s{0,3}#{1,6}\s+/m,
+	/^\s{0,3}>\s+/m,
+	/^\s{0,3}[-+*]\s+/m,
+	/^\s{0,3}\d+\.\s+/m,
+	/^\s{0,3}```/m,
+	/^\s{0,3}(?:---|\*\*\*|___)\s*$/m,
+	/\[[^\]]+\]\([^)]+\)/,
+	/(^|[^\w])\*\*[^*\n]+\*\*/,
+	/(^|[^\w])\*[^*\n]+\*/,
+	/`[^`\n]+`/,
+];
 
 const markdownManagerBySchema = new WeakMap<Schema, MarkdownManager>();
 let defaultNoteSchema: Schema | null = null;
@@ -115,11 +131,11 @@ const shouldPromoteParagraphToHeading = (
 		return false;
 	}
 
-	if (/[.!?;:]$/.test(text)) {
+	if (TRAILING_SENTENCE_PUNCTUATION_PATTERN.test(text)) {
 		return false;
 	}
 
-	return text.split(/\s+/).length <= 10;
+	return text.split(WHITESPACE_PATTERN).length <= 10;
 };
 
 const normalizeTopLevelNoteContentNodes = (
@@ -169,7 +185,7 @@ const stripUnownedImages = (node: JSONContent): JSONContent => ({
 });
 
 export const normalizePastedPlainText = (text: string) => {
-	const lines = text.replace(/\r/g, "").split("\n");
+	const lines = text.replace(CARRIAGE_RETURN_PATTERN, "").split("\n");
 	const normalizedLines = lines.map((line) =>
 		line.replace(BULLET_SYMBOL_PATTERN, "$1- "),
 	);
@@ -198,7 +214,10 @@ export const normalizePastedPlainText = (text: string) => {
 				return line;
 			}
 
-			if (/[.!?;:]$/.test(trimmed) || trimmed.split(/\s+/).length > 10) {
+			if (
+				TRAILING_SENTENCE_PUNCTUATION_PATTERN.test(trimmed) ||
+				trimmed.split(WHITESPACE_PATTERN).length > 10
+			) {
 				return line;
 			}
 
@@ -382,18 +401,7 @@ export const serializeDocumentToMarkdown = (
 		.trim();
 
 export const looksLikeMarkdown = (value: string) =>
-	[
-		/^\s{0,3}#{1,6}\s+/m,
-		/^\s{0,3}>\s+/m,
-		/^\s{0,3}[-+*]\s+/m,
-		/^\s{0,3}\d+\.\s+/m,
-		/^\s{0,3}```/m,
-		/^\s{0,3}(?:---|\*\*\*|___)\s*$/m,
-		/\[[^\]]+\]\([^)]+\)/,
-		/(^|[^\w])\*\*[^*\n]+\*\*/,
-		/(^|[^\w])\*[^*\n]+\*/,
-		/`[^`\n]+`/,
-	].some((pattern) => pattern.test(value));
+	MARKDOWN_SYNTAX_PATTERNS.some((pattern) => pattern.test(value));
 
 export const handleMarkdownPaste = (
 	view: EditorView,

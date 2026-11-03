@@ -34,6 +34,8 @@ export const PROJECT_PRESET_ICONS = [
 export type ProjectPresetIcon = (typeof PROJECT_PRESET_ICONS)[number];
 
 export const PROJECT_EMOJI_PREFIX = "emoji:";
+const EMOJI_CODEPOINT_PATTERN =
+	/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 
 export function isProjectPresetIcon(icon: string): icon is ProjectPresetIcon {
 	return PROJECT_PRESET_ICONS.some((preset) => preset === icon);
@@ -53,5 +55,5 @@ export function isValidProjectIcon(icon: string): boolean {
 		granularity: "grapheme",
 	}).segment(emoji);
 	if (Array.from(segments).length !== 1) return false;
-	return /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(emoji);
+	return EMOJI_CODEPOINT_PATTERN.test(emoji);
 }

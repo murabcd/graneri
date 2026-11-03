@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+const LINE_BREAK_PATTERN = /\r?\n/u;
+
 export const parseEnvLine = (line) => {
 	const trimmed = line.trim();
 
@@ -35,7 +37,7 @@ export const loadSelectedEnvFile = ({ repoRoot, envFileName }) => {
 
 	const rawEnv = readFileSync(envFilePath, "utf8");
 
-	for (const line of rawEnv.split(/\r?\n/u)) {
+	for (const line of rawEnv.split(LINE_BREAK_PATTERN)) {
 		const entry = parseEnvLine(line);
 		if (!entry || process.env[entry.key]) {
 			continue;
@@ -55,7 +57,7 @@ export const loadEnvFiles = ({ repoRoot, envFileNames }) => {
 		}
 
 		const rawEnv = readFileSync(envFilePath, "utf8");
-		for (const line of rawEnv.split(/\r?\n/u)) {
+		for (const line of rawEnv.split(LINE_BREAK_PATTERN)) {
 			const entry = parseEnvLine(line);
 			if (!entry) {
 				continue;

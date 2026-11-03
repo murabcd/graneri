@@ -27,6 +27,7 @@ import {
 } from "./model-file-input.mjs";
 
 const MAX_DIRECTORY_ENTRIES = 200;
+const TRAILING_CARRIAGE_RETURN_PATTERN = /\r$/u;
 const MAX_SEARCH_MATCHES = 40;
 const MAX_SEARCH_FILE_BYTES = 20_000_000;
 const MAX_SEARCH_PAGE_BYTES = 20_000_000;
@@ -444,7 +445,9 @@ export const createLocalWorkspaceSession = (roots) => {
 				while (start < text.length && lineMatches.length < 5) {
 					const newline = text.indexOf("\n", start);
 					const end = newline < 0 ? text.length : newline;
-					const value = text.slice(start, end).replace(/\r$/u, "");
+					const value = text
+						.slice(start, end)
+						.replace(TRAILING_CARRIAGE_RETURN_PATTERN, "");
 					if (value.toLowerCase().includes(needle))
 						lineMatches.push({ line, text: value.slice(0, 500) });
 					start = end + 1;

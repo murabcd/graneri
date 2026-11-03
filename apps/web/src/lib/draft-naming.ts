@@ -1,12 +1,16 @@
+const APOSTROPHE_PATTERN = /['’]/g;
+const NON_SLUG_CHARACTER_RUN_PATTERN = /[^a-z0-9]+/g;
+const EDGE_DASH_PATTERN = /^-+|-+$/g;
+
 const normalizeName = (value: string) => value.trim().toLowerCase();
 
 const slugify = (value: string) =>
 	value
 		.toLowerCase()
 		.trim()
-		.replace(/['’]/g, "")
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-+|-+$/g, "");
+		.replace(APOSTROPHE_PATTERN, "")
+		.replace(NON_SLUG_CHARACTER_RUN_PATTERN, "-")
+		.replace(EDGE_DASH_PATTERN, "");
 
 export const createUniqueDraftName = (
 	baseName: string,

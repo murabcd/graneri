@@ -21,6 +21,7 @@ import {
 import { requireOwnedAutomation } from "./automationAccess";
 import { requireAutomationCapacity } from "./automationLimits";
 import { requireValidAutomationProject } from "./automationProjectState";
+import { deleteAutomationObservedResult } from "./automationResultStore";
 import {
 	removeAllAutomationsForOwner,
 	removeOrphanedAutomationRuns,
@@ -44,7 +45,13 @@ import {
 	automationDestinationValidator,
 	automationScheduleValidator,
 } from "./automationValidators";
-import { createResourceAccess, requireOwnedWorkspace } from "./domain";
+import {
+	clampWhitespace,
+	createResourceAccess,
+	getAuthorName,
+	requireOwnedWorkspace,
+	truncate,
+} from "./domain";
 
 const automationAppSourceValidator = v.object({
 	id: v.string(),
@@ -54,7 +61,7 @@ const automationAppSourceValidator = v.object({
 
 type AutomationAppSource = Infer<typeof automationAppSourceValidator>;
 
-const automationListItemValidator = v.object({
+const automationValidator = v.object({
 	id: v.id("automations"),
 	projectId: v.union(v.id("projects"), v.null()),
 	title: v.string(),
@@ -93,6 +100,14 @@ const automationListItemValidator = v.object({
 	lastRunAt: v.union(v.number(), v.null()),
 	nextRunAt: v.union(v.number(), v.null()),
 });
+
+const MAX_AUTOMATION_PROMPT_PREVIEW_LENGTH = 280;
+
+// Sidebar and chat lists stay subscribed; the full prompt (up to 64K) is
+// fetched with `get` only when editing.
+const automationSummaryValidator = automationValidator
+	.omit("prompt")
+	.extend({ promptPreview: v.string() });
 
 const automationRunNowValidator = v.union(
 	v.object({
@@ -277,16 +292,6 @@ const requireOwnedAutomationTarget = async (
 	};
 };
 
-const getAuthorName = (identity: Awaited<ReturnType<typeof requireIdentity>>) =>
-	identity.name?.trim() || identity.email?.trim() || "Unknown user";
-
-const clampWhitespace = (value: string) => value.replace(/\s+/g, " ").trim();
-
-const truncate = (value: string, maxLength: number) =>
-	value.length > maxLength
-		? `${value.slice(0, maxLength - 1).trimEnd()}…`
-		: value;
-
 const normalizeTitle = (title: string) => {
 	const normalized = clampWhitespace(title);
 
@@ -392,7 +397,7 @@ const normalizeSchedule = (schedule: AutomationSchedule) => {
 	}
 };
 
-const toListItem = (automation: Doc<"automations">) => ({
+const toAutomation = (automation: Doc<"automations">) => ({
 	id: automation._id,
 	projectId: automation.projectId,
 	title: automation.title,
@@ -432,6 +437,17 @@ const toListItem = (automation: Doc<"automations">) => ({
 	nextRunAt: automation.nextRunAt ?? null,
 });
 
+const toAutomationSummary = (automation: Doc<"automations">) => {
+	const { prompt, ...summary } = toAutomation(automation);
+	return {
+		...summary,
+		promptPreview: truncate(
+			clampWhitespace(prompt),
+			MAX_AUTOMATION_PROMPT_PREVIEW_LENGTH,
+		),
+	};
+};
+
 const listAutomationsForOwner = async (
 	ctx: QueryCtx,
 	ownerTokenIdentifier: string,
@@ -439,7 +455,7 @@ const listAutomationsForOwner = async (
 ) => {
 	await requireOwnedWorkspace(ctx, ownerTokenIdentifier, workspaceId);
 
-	const automations = await ctx.db
+	return await ctx.db
 		.query("automations")
 		.withIndex("by_ownerTokenIdentifier_and_workspaceId_and_createdAt", (q) =>
 			q
@@ -448,8 +464,6 @@ const listAutomationsForOwner = async (
 		)
 		.order("desc")
 		.take(MAX_RETURNED_AUTOMATIONS);
-
-	return automations.map(toListItem);
 };
 
 const getAutomationForOwner = async (
@@ -460,7 +474,7 @@ const getAutomationForOwner = async (
 	const automation = await ctx.db.get(automationId);
 
 	return automation?.ownerTokenIdentifier === ownerTokenIdentifier
-		? toListItem(automation)
+		? toAutomation(automation)
 		: null;
 };
 
@@ -562,7 +576,6 @@ const createAutomationForOwner = async (
 		destination: args.destination,
 		deliveryPolicy: args.deliveryPolicy,
 		stopCondition: normalizeStopCondition(args.stopCondition),
-		lastObservedResult: undefined,
 		chatId,
 		isPaused: false,
 		isCompleted: false,
@@ -587,7 +600,7 @@ const createAutomationForOwner = async (
 			message: "Failed to save automation.",
 		});
 	}
-	return toListItem(automation);
+	return toAutomation(automation);
 };
 
 const createAutomationFromChatForOwner = async (
@@ -707,7 +720,7 @@ const updateAutomationForOwner = async (
 		});
 	}
 
-	return toListItem(updatedAutomation);
+	return toAutomation(updatedAutomation);
 };
 
 const updateAutomationFromAssistantForOwner = async (
@@ -783,7 +796,7 @@ const toggleAutomationForOwner = async (
 		});
 	}
 
-	return toListItem(updatedAutomation);
+	return toAutomation(updatedAutomation);
 };
 
 const runAutomationNowForOwner = async (
@@ -835,6 +848,7 @@ const removeAutomationForOwner = async (
 			runId: automation.activeRunId,
 		});
 	}
+	await deleteAutomationObservedResult(ctx, automation._id);
 	await ctx.db.delete(automation._id);
 	await ctx.scheduler.runAfter(0, internal.automations.removeOrphanedRuns, {
 		automationId: automation._id,
@@ -845,14 +859,15 @@ export const list = query({
 	args: {
 		workspaceId: v.id("workspaces"),
 	},
-	returns: v.array(automationListItemValidator),
+	returns: v.array(automationSummaryValidator),
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
-		return await listAutomationsForOwner(
+		const automations = await listAutomationsForOwner(
 			ctx,
 			identity.tokenIdentifier,
 			args.workspaceId,
 		);
+		return automations.map(toAutomationSummary);
 	},
 });
 
@@ -860,7 +875,7 @@ export const get = query({
 	args: {
 		automationId: v.id("automations"),
 	},
-	returns: v.union(automationListItemValidator, v.null()),
+	returns: v.union(automationValidator, v.null()),
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		return await getAutomationForOwner(
@@ -914,7 +929,7 @@ export const getRunningRunForChat = query({
 
 export const create = mutation({
 	args: automationCreateArgs,
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		return await createAutomationForOwner(ctx, {
@@ -927,7 +942,7 @@ export const create = mutation({
 
 export const createFromChat = mutation({
 	args: automationCreateFromChatValidator.fields,
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		return await createAutomationFromChatForOwner(ctx, {
@@ -940,7 +955,7 @@ export const createFromChat = mutation({
 
 export const update = mutation({
 	args: automationUpdateArgs,
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		return await updateAutomationForOwner(ctx, {
@@ -952,7 +967,7 @@ export const update = mutation({
 
 export const updateFromAssistant = mutation({
 	args: automationAssistantUpdateArgs,
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		return await updateAutomationFromAssistantForOwner(ctx, {
@@ -964,7 +979,7 @@ export const updateFromAssistant = mutation({
 
 export const togglePaused = mutation({
 	args: automationIdArgs,
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
 		return await toggleAutomationForOwner(
@@ -1008,13 +1023,15 @@ export const listForOwner = internalQuery({
 		ownerTokenIdentifier: v.string(),
 		workspaceId: v.id("workspaces"),
 	},
-	returns: v.array(automationListItemValidator),
+	returns: v.array(automationSummaryValidator),
 	handler: async (ctx, args) =>
-		await listAutomationsForOwner(
-			ctx,
-			args.ownerTokenIdentifier,
-			args.workspaceId,
-		),
+		(
+			await listAutomationsForOwner(
+				ctx,
+				args.ownerTokenIdentifier,
+				args.workspaceId,
+			)
+		).map(toAutomationSummary),
 });
 
 export const getForOwner = internalQuery({
@@ -1022,7 +1039,7 @@ export const getForOwner = internalQuery({
 		ownerTokenIdentifier: v.string(),
 		...automationIdArgs,
 	},
-	returns: v.union(automationListItemValidator, v.null()),
+	returns: v.union(automationValidator, v.null()),
 	handler: async (ctx, args) =>
 		await getAutomationForOwner(
 			ctx,
@@ -1037,7 +1054,7 @@ export const createFromChatForOwner = internalMutation({
 		authorName: v.string(),
 		...automationCreateFromChatValidator.fields,
 	},
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) =>
 		await createAutomationFromChatForOwner(ctx, args),
 });
@@ -1047,7 +1064,7 @@ export const updateFromAssistantForOwner = internalMutation({
 		ownerTokenIdentifier: v.string(),
 		...automationAssistantUpdateArgs,
 	},
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) =>
 		await updateAutomationFromAssistantForOwner(ctx, args),
 });
@@ -1057,7 +1074,7 @@ export const togglePausedForOwner = internalMutation({
 		ownerTokenIdentifier: v.string(),
 		...automationIdArgs,
 	},
-	returns: automationListItemValidator,
+	returns: automationValidator,
 	handler: async (ctx, args) =>
 		await toggleAutomationForOwner(
 			ctx,

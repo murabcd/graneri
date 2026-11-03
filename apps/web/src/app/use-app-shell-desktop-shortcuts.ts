@@ -4,6 +4,8 @@ import type { SettingsPage } from "@/components/settings/settings-types";
 import type { WorkspaceRecord } from "@/lib/workspaces";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
+const WORKSPACE_SHORTCUT_KEY_PATTERN = /^[1-9]$/;
+
 const useDesktopSettingsShortcut = (
 	handleSettingsOpenChange: (open: boolean, page?: SettingsPage) => void,
 ) => {
@@ -43,7 +45,7 @@ const useDesktopWorkspaceShortcut = ({
 				!(event.metaKey || event.ctrlKey) ||
 				event.altKey ||
 				event.shiftKey ||
-				!/^[1-9]$/.test(event.key)
+				!WORKSPACE_SHORTCUT_KEY_PATTERN.test(event.key)
 			)
 				return;
 			const workspace = workspaces[Number(event.key) - 1];

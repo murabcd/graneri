@@ -5,14 +5,15 @@ export const createDesktopDictationTranscription =
 			getConvexToken(),
 			getLocalApiOrigin(),
 		]);
+		const localApiUrl = new URL(localApiOrigin);
 		const response = await fetchImpl(
-			new URL("/api/dictation-transcription", localApiOrigin),
+			new URL("/api/dictation-transcription", localApiUrl),
 			{
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${convexToken}`,
 					"Content-Type": "audio/wav",
-					Origin: new URL(localApiOrigin).origin,
+					Origin: localApiUrl.origin,
 				},
 				body: audio,
 			},

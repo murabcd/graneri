@@ -1,5 +1,7 @@
 import { getDesktopBridge } from "@workspace/platform/desktop";
 
+const HEADING_TAG_NAME_PATTERN = /^H[1-6]$/;
+
 export type NoteVisibility = "private" | "public";
 
 export async function writeTextToClipboard(value: string) {
@@ -90,7 +92,7 @@ function sanitizeClipboardHtml(html: string) {
 
 	for (const element of parsedDocument.body.querySelectorAll("*")) {
 		if (
-			/^H[1-6]$/.test(element.tagName) &&
+			HEADING_TAG_NAME_PATTERN.test(element.tagName) &&
 			element.hasAttribute("data-toc-id")
 		) {
 			element.removeAttribute("id");

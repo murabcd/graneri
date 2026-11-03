@@ -13,6 +13,12 @@ const convexDeploymentUrlPattern =
 const convexConfigurationContextPattern =
 	/(?:VITE_)?CONVEX(?:_SITE)?_URL|GRANERI_HOSTED_CONVEX|convex(?:Site)?Url|hostedRuntimeConfig|preconnect/iu;
 
+const RUNTIME_SCRIPT_FILE_PATTERN = /\.(cjs|js|mjs)$/u;
+const PACKAGED_TEXT_FILE_PATTERN = /\.(html|js|mjs|cjs|json)$/u;
+const CONVEX_SERVER_SOURCE_IMPORT_PATTERN = /convex\/[^"']+\.ts/u;
+const RUNTIME_IMPORT_SPECIFIER_PATTERN =
+	/(?:import\s+(?:[^"'()]+?\s+from\s+)?|export\s+[^"']*?from\s+|import\s*\()(["'])([^"']+)\1/gu;
+
 const forbiddenLifecycleFallbacks = [
 	{
 		label: "concurrent assistant-run request flag",
@@ -174,26 +180,24 @@ const scanRuntimeImports = (packagedResources) => {
 				desktopPackageContract.runtimeImportDirectory,
 			) &&
 			!isStagedRuntimePackagePath(file.relativePath) &&
-			/\.(cjs|js|mjs)$/u.test(file.relativePath),
+			RUNTIME_SCRIPT_FILE_PATTERN.test(file.relativePath),
 	);
 	const builtins = new Set([
 		...builtinModules,
 		...builtinModules.map((moduleName) => `node:${moduleName}`),
 		"electron",
 	]);
-	const importPattern =
-		/(?:import\s+(?:[^"'()]+?\s+from\s+)?|export\s+[^"']*?from\s+|import\s*\()(["'])([^"']+)\1/gu;
 	const missing = new Map();
 	const convexServerImports = [];
 
 	for (const filePath of runtimeFiles) {
 		const source = filePath.readText();
 
-		if (/convex\/[^"']+\.ts/u.test(source)) {
+		if (CONVEX_SERVER_SOURCE_IMPORT_PATTERN.test(source)) {
 			convexServerImports.push(filePath.relativePath);
 		}
 
-		for (const match of source.matchAll(importPattern)) {
+		for (const match of source.matchAll(RUNTIME_IMPORT_SPECIFIER_PATTERN)) {
 			const specifier = match[2];
 
 			if (
@@ -243,7 +247,7 @@ export const verifyPackagedResources = ({
 		.filter(
 			(file) =>
 				!isStagedRuntimePackagePath(file.relativePath) &&
-				/\.(html|js|mjs|cjs|json)$/u.test(file.relativePath),
+				PACKAGED_TEXT_FILE_PATTERN.test(file.relativePath),
 		)
 		.map((file) => file.readText())
 		.join("\n");

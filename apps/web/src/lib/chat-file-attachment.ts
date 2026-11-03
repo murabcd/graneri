@@ -15,6 +15,7 @@ const graneriFileStorageMetadataSchema = z.object({
 });
 
 const FILE_SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+const TRAILING_ZERO_DECIMAL_PATTERN = /\.0$/;
 
 export const getChatFileSizeBytes = (file: FileUIPart): number | null => {
 	const result = graneriFileSizeMetadataSchema.safeParse(
@@ -47,5 +48,5 @@ export const formatFileSize = (sizeBytes: number): string => {
 	const value = sizeBytes / 1024 ** unitIndex;
 	const formattedValue = value >= 10 ? value.toFixed(0) : value.toFixed(1);
 
-	return `${formattedValue.replace(/\.0$/, "")} ${FILE_SIZE_UNITS[unitIndex]}`;
+	return `${formattedValue.replace(TRAILING_ZERO_DECIMAL_PATTERN, "")} ${FILE_SIZE_UNITS[unitIndex]}`;
 };

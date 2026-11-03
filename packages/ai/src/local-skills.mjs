@@ -6,10 +6,10 @@ import {
 } from "./local-skill-contract.mjs";
 
 const skillDirectory = ".agents/skills";
+const SKILL_FRONTMATTER_PATTERN =
+	/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
 const parseMetadata = (content) => {
-	const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(
-		content,
-	);
+	const frontmatter = SKILL_FRONTMATTER_PATTERN.exec(content);
 	if (!frontmatter)
 		throw new Error("SKILL.md needs YAML frontmatter within its first 8 KB.");
 	const document = parseDocument(frontmatter[1]);

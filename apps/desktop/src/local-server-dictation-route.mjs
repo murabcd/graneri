@@ -5,13 +5,15 @@ import {
 import { getBearerTokenFromAuthorizationHeader } from "@workspace/ai/hosted-chat-http";
 import { readBinaryBody, sendJson } from "./local-server-http.mjs";
 
+const TRAILING_SLASH_PATTERN = /\/$/u;
+
 const getConvexSiteUrl = () => {
 	const value = process.env.CONVEX_SITE_URL?.trim();
 	if (!value) {
 		throw new Error("CONVEX_SITE_URL is not configured.");
 	}
 
-	return value.replace(/\/$/u, "");
+	return value.replace(TRAILING_SLASH_PATTERN, "");
 };
 
 export const createDictationTranscriptionRequestHandler =

@@ -5,6 +5,10 @@ const MAX_RRULE_LENGTH = 512;
 const MIN_AUTOMATION_INTERVAL_MS = 60 * 60 * 1_000;
 const RECURRENCE_INTERVAL_SAMPLE_SIZE = 128;
 const LOCAL_DATE_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/;
+const RRULE_PREFIX_PATTERN = /^RRULE:/i;
+const LINE_BREAK_CHARACTER_PATTERN = /[\r\n]/;
+const RRULE_UNTIL_PATTERN = /(?:^|;)UNTIL=(\d{8}T\d{6}Z?)(?:;|$)/;
+const RRULE_INTERVAL_PATTERN = /(?:^|;)INTERVAL=/i;
 const WEEKDAY_CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
 const normalizeTimezone = (timezone) => {
@@ -38,12 +42,15 @@ const normalizeLocalDateTime = (value) => {
 const normalizeRrule = (value) => {
 	const normalized = value
 		.trim()
-		.replace(/^RRULE:/i, "")
+		.replace(RRULE_PREFIX_PATTERN, "")
 		.toUpperCase();
 	if (!normalized || normalized.length > MAX_RRULE_LENGTH) {
 		throw new Error("Automation recurrence rule is invalid.");
 	}
-	if (/[\r\n]/.test(normalized) || normalized.includes("DTSTART")) {
+	if (
+		LINE_BREAK_CHARACTER_PATTERN.test(normalized) ||
+		normalized.includes("DTSTART")
+	) {
 		throw new Error("Automation recurrence must contain one RRULE only.");
 	}
 
@@ -87,7 +94,7 @@ const fromFloatingDate = (date) =>
 	);
 
 const getFloatingUntil = (rrule, timezone) => {
-	const match = /(?:^|;)UNTIL=(\d{8}T\d{6}Z?)(?:;|$)/.exec(rrule);
+	const match = RRULE_UNTIL_PATTERN.exec(rrule);
 	if (!match?.[1]) {
 		return undefined;
 	}
@@ -377,7 +384,7 @@ export const getAutomationScheduleKind = (schedule) => {
 	}
 
 	const options = RRule.parseString(schedule.rrule);
-	if (/(?:^|;)INTERVAL=/i.test(schedule.rrule)) {
+	if (RRULE_INTERVAL_PATTERN.test(schedule.rrule)) {
 		return "custom";
 	}
 	if (options.freq === RRule.HOURLY) {

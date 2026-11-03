@@ -9,6 +9,8 @@ import { ChevronLeft } from "lucide-react";
 import * as React from "react";
 import "./accessibility-guide-screen.css";
 
+const ACCENT_COLOR_HEX_PATTERN = /^[0-9a-f]{8}$/i;
+
 function createDragPreview(icon: HTMLImageElement, label: HTMLSpanElement) {
 	if (!icon.complete || icon.naturalWidth === 0) return "";
 	const canvas = document.createElement("canvas");
@@ -66,7 +68,7 @@ function useGuideWindowAppearance(
 		});
 		void getDesktopAccessibilityGuideAccentColor()
 			.then((color) => {
-				if (!cancelled && /^[0-9a-f]{8}$/i.test(color)) {
+				if (!cancelled && ACCENT_COLOR_HEX_PATTERN.test(color)) {
 					setAccentColor(`#${color}`);
 				}
 			})

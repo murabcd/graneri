@@ -1,5 +1,7 @@
+import { MAILTO_PREFIX_PATTERN } from "./calendarAttendees";
 import type { UpdateCalendarEventInput } from "./calendarTypes";
 import {
+	ICS_DATE_VALUE_PATTERN,
 	parseIcsDateValue,
 	parseIcsEvents,
 	unfoldIcsLines,
@@ -13,8 +15,12 @@ import {
 } from "./yandexCalendarIcsWriter";
 import type { ParsedIcsEvent } from "./yandexCalendarTypes";
 
+const ICS_PROPERTY_NAME_TERMINATOR_PATTERN = /[:;]/u;
+
 const getIcsLinePropertyName = (line: string) =>
-	line.slice(0, line.search(/[:;]/u)).toUpperCase();
+	line
+		.slice(0, line.search(ICS_PROPERTY_NAME_TERMINATOR_PATTERN))
+		.toUpperCase();
 
 const getIcsEventBlockRanges = (lines: string[]) => {
 	const ranges: Array<{ end: number; start: number }> = [];
@@ -175,10 +181,7 @@ const getIcsPropertyValue = (line: string) => {
 };
 
 export const normalizeYandexAttendeeEmail = (value: string) =>
-	value
-		.replace(/^mailto:/iu, "")
-		.trim()
-		.toLowerCase();
+	value.replace(MAILTO_PREFIX_PATTERN, "").trim().toLowerCase();
 
 const getUpdatedYandexAttendeeLines = ({
 	baseEventLines,
@@ -414,7 +417,7 @@ const buildYandexGuestOverrideLines = ({
 	const occurrenceEnd = new Date(occurrenceStart.getTime() + durationMs);
 	const isAllDay =
 		startProperty.parameters.VALUE === "DATE" ||
-		/^\d{8}$/u.test(startProperty.value);
+		ICS_DATE_VALUE_PATTERN.test(startProperty.value);
 	const timeLines = isAllDay
 		? [
 				`DTSTART;VALUE=DATE:${formatIcsDate(occurrenceStart.toISOString().slice(0, 10))}`,

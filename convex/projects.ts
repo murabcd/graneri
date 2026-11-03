@@ -3,7 +3,11 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
-import { createResourceAccess, requireOwnedWorkspace } from "./domain";
+import {
+	clampWhitespace,
+	createResourceAccess,
+	requireOwnedWorkspace,
+} from "./domain";
 import { setNoteArchived } from "./noteRecords";
 import {
 	DEFAULT_PROJECT_COLOR,
@@ -93,11 +97,8 @@ const MAX_PROJECT_NAME_LENGTH = 48;
 const MAX_PROJECT_DESCRIPTION_LENGTH = 255;
 const { requireIdentity } = createResourceAccess("projects");
 
-const normalizeProjectName = (value: string) =>
-	value.replace(/\s+/g, " ").trim();
-
 const toNormalizedProjectKey = (value: string) =>
-	normalizeProjectName(value).toLowerCase();
+	clampWhitespace(value).toLowerCase();
 
 const withProjectDefaults = (project: Doc<"projects">) => ({
 	...project,
@@ -247,7 +248,7 @@ const updateProjectIdentityRecord = async (
 	project: Doc<"projects">,
 	identity: Pick<Doc<"projects">, "color" | "icon" | "name">,
 ) => {
-	const name = normalizeProjectName(identity.name);
+	const name = clampWhitespace(identity.name);
 	validateProjectName(name);
 	if (!isValidProjectIcon(identity.icon)) {
 		throw new ConvexError({
@@ -386,7 +387,7 @@ export const create = mutation({
 		const ownerTokenIdentifier = identity.tokenIdentifier;
 		await requireOwnedWorkspace(ctx, ownerTokenIdentifier, args.workspaceId);
 
-		const name = normalizeProjectName(args.name);
+		const name = clampWhitespace(args.name);
 		validateProjectName(name);
 
 		const normalizedName = toNormalizedProjectKey(name);

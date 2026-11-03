@@ -1,5 +1,15 @@
+const WHITESPACE_RUNS_PATTERN = /\s+/g;
+const WHITESPACE_RUN_PATTERN = /\s+/;
+const NON_ALPHANUMERIC_OR_SPACE_PATTERN = /[^a-z0-9\s]/g;
+const TRAILING_PUNCTUATION_PATTERN = /[!?.,:;]+$/g;
+const LEADING_TITLE_DECORATION_PATTERN = /^[#*`"'\s]+/;
+const TITLE_LABEL_PREFIX_PATTERN = /^(title|chat title)\s*:\s*/i;
+const TRAILING_QUOTES_PATTERN = /["'`]+$/g;
+
 const clampWhitespace = (value) =>
-	typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+	typeof value === "string"
+		? value.replace(WHITESPACE_RUNS_PATTERN, " ").trim()
+		: "";
 
 const truncate = (value, maxLength) =>
 	value.length > maxLength
@@ -17,7 +27,7 @@ const uppercaseFirstCharacter = (value) => {
 const normalizeComparisonText = (value) =>
 	clampWhitespace(value)
 		.toLowerCase()
-		.replace(/[^a-z0-9\s]/g, "");
+		.replace(NON_ALPHANUMERIC_OR_SPACE_PATTERN, "");
 
 const GREETING_WORDS = new Set([
 	"afternoon",
@@ -69,7 +79,7 @@ const isGreetingOnly = (value) => {
 		return false;
 	}
 
-	const words = normalized.split(/\s+/).filter(Boolean);
+	const words = normalized.split(WHITESPACE_RUN_PATTERN).filter(Boolean);
 
 	return words.length > 0 && words.length <= 8
 		? words.every((word) => GREETING_WORDS.has(word))
@@ -105,7 +115,7 @@ export const deriveFallbackChatTitle = ({
 		return "Quick check-in";
 	}
 
-	let candidate = normalizedUserText.replace(/[!?.,:;]+$/g, "");
+	let candidate = normalizedUserText.replace(TRAILING_PUNCTUATION_PATTERN, "");
 
 	for (const pattern of LEADING_FILLER_PATTERNS) {
 		candidate = candidate.replace(pattern, "");
@@ -118,7 +128,10 @@ export const deriveFallbackChatTitle = ({
 	}
 
 	return uppercaseFirstCharacter(
-		truncate(candidate.split(/\s+/).slice(0, 4).join(" "), maxLength),
+		truncate(
+			candidate.split(WHITESPACE_RUN_PATTERN).slice(0, 4).join(" "),
+			maxLength,
+		),
 	);
 };
 
@@ -130,9 +143,9 @@ export const finalizeGeneratedChatTitle = ({
 	const firstLine = String(generatedTitle).split("\n")[0] ?? "";
 	const sanitizedTitle = clampWhitespace(
 		firstLine
-			.replace(/^[#*`"'\s]+/, "")
-			.replace(/^(title|chat title)\s*:\s*/i, "")
-			.replace(/["'`]+$/g, ""),
+			.replace(LEADING_TITLE_DECORATION_PATTERN, "")
+			.replace(TITLE_LABEL_PREFIX_PATTERN, "")
+			.replace(TRAILING_QUOTES_PATTERN, ""),
 	);
 
 	if (!sanitizedTitle) {
@@ -143,7 +156,7 @@ export const finalizeGeneratedChatTitle = ({
 	const normalizedTitle = normalizeComparisonText(truncatedTitle);
 	const normalizedUserText = normalizeComparisonText(userText);
 	const userWordCount = clampWhitespace(userText)
-		.split(/\s+/)
+		.split(WHITESPACE_RUN_PATTERN)
 		.filter(Boolean).length;
 
 	if (PLACEHOLDER_TITLES.has(normalizedTitle)) {
