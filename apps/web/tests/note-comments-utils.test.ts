@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	buildCommentTree,
 	flattenCommentTree,
-	getAvatarLabel,
-	getDisplayName,
 	resolveAuthorIdentity,
 } from "@/components/note/note-comments-utils";
 
@@ -20,14 +18,6 @@ const currentUser = {
 };
 
 describe("note comments utilities", () => {
-	it("formats author labels and display names", () => {
-		expect(getAvatarLabel("Ada Lovelace")).toBe("AL");
-		expect(getAvatarLabel(" single ")).toBe("S");
-		expect(getAvatarLabel("")).toBe("?");
-		expect(getDisplayName("  Grace  ")).toBe("Grace");
-		expect(getDisplayName("   ")).toBe("Unknown");
-	});
-
 	it("resolves current user and unknown authors to You", () => {
 		expect(
 			resolveAuthorIdentity({

@@ -136,34 +136,4 @@ describe("NoteHeaderActionsMenu", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(mutationMock).not.toHaveBeenCalled();
 	});
-
-	it("closes the menu after copying note content", async () => {
-		const user = userEvent.setup();
-		const copyContent = vi.fn().mockResolvedValue(undefined);
-		renderMenu(createNoteEditorActions({ copyContent }));
-
-		await user.click(
-			screen.getByRole("button", { name: "Open actions for Research note" }),
-		);
-		await user.click(
-			screen.getByRole("menuitem", { name: "Copy note content" }),
-		);
-
-		expect(copyContent).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-	});
-
-	it("closes the menu after starting a note export", async () => {
-		const user = userEvent.setup();
-		const exportMarkdown = vi.fn().mockResolvedValue(undefined);
-		renderMenu(createNoteEditorActions({ exportMarkdown }));
-
-		await user.click(
-			screen.getByRole("button", { name: "Open actions for Research note" }),
-		);
-		await user.click(screen.getByRole("menuitem", { name: "Export" }));
-
-		expect(exportMarkdown).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-	});
 });

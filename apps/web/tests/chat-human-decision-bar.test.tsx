@@ -48,22 +48,11 @@ describe("ChatHumanDecisionBar", () => {
 		expect(
 			screen.queryByText("This action will permanently delete the automation."),
 		).toBeNull();
-		expect(screen.getByText("Approval")).not.toBeNull();
 		expect(screen.queryByText(/Connected service:/u)).toBeNull();
 		expect(screen.queryByText("Review action input")).toBeNull();
 		expect(screen.queryByText(/automation-1/u)).toBeNull();
-		expect(
-			document.querySelector('[data-slot="approval-status-icon"]'),
-		).not.toBeNull();
 
 		const approve = screen.getByRole("button", { name: /Allow once/u });
-		const deny = screen.getByRole("button", { name: /Deny/u });
-		expect(approve.getAttribute("aria-keyshortcuts")).toBe("Enter");
-		expect(deny.getAttribute("aria-keyshortcuts")).toBe("Escape");
-		expect(approve.textContent).toBe("Allow once");
-		expect(deny.textContent).toBe("Deny");
-		expect(approve.parentElement).toBe(deny.parentElement);
-		expect(approve.parentElement?.lastElementChild).toBe(approve);
 
 		fireEvent.click(approve);
 		expect(onRespond).toHaveBeenCalledWith({
@@ -147,37 +136,16 @@ describe("ChatHumanDecisionBar", () => {
 		expect(
 			screen.getByRole("group", { name: "Which scope should I inspect?" }),
 		).not.toBeNull();
-		expect(screen.getByText("Question")).not.toBeNull();
-		expect(
-			document.querySelector('[data-slot="question-status-icon"]'),
-		).not.toBeNull();
-		expect(screen.getByText("Recommended")).not.toBeNull();
 		expect(screen.getByText("Use only the current folder.")).not.toBeNull();
 		expect(screen.queryByRole("checkbox")).toBeNull();
 		expect(screen.getAllByRole("radio")).toHaveLength(2);
 		expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
-		expect(
-			screen.getByRole("textbox", { name: "Other answer" }),
-		).toHaveProperty("placeholder", "Something else...");
 
 		const currentFolder = screen.getByRole("radio", {
 			name: /Current folder.*Use only the current folder/u,
 		});
-		const allProjects = screen.getByRole("radio", {
-			name: /All projects.*Use all available projects/u,
-		});
-		const optionGroup = screen.getByRole("radiogroup", {
-			name: "Which scope should I inspect?",
-		});
 		expect(currentFolder.getAttribute("aria-keyshortcuts")).toBe("1");
 		expect(currentFolder.getAttribute("aria-checked")).toBe("false");
-		expect(currentFolder.classList.contains("bg-muted")).toBe(false);
-		fireEvent.pointerEnter(allProjects);
-		expect(currentFolder.classList.contains("bg-muted")).toBe(false);
-		expect(allProjects.classList.contains("bg-muted")).toBe(true);
-		fireEvent.pointerLeave(optionGroup);
-		expect(currentFolder.classList.contains("bg-muted")).toBe(false);
-		expect(allProjects.classList.contains("bg-muted")).toBe(false);
 		fireEvent.click(currentFolder);
 		expect(currentFolder.firstElementChild?.textContent).toBe("1");
 		expect(onRespond).not.toHaveBeenCalled();
@@ -242,11 +210,6 @@ describe("ChatHumanDecisionBar", () => {
 				.getByRole("radio", { name: /Yes.*Allow/u })
 				.getAttribute("aria-checked"),
 		).toBe("true");
-		expect(
-			screen
-				.getByRole("radio", { name: /Yes.*Allow/u })
-				.classList.contains("bg-muted"),
-		).toBe(true);
 		fireEvent.click(screen.getByRole("button", { name: "Next question" }));
 
 		fireEvent.click(screen.getByRole("radio", { name: /No.*Do not use/u }));

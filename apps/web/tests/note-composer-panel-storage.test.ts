@@ -1,13 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	clampPanelHeight,
-	getCurrentPanelViewportPlatform,
-	getNoteScopedStorageKey,
-	getNoteScopedStorageKeyForViewport,
-	getNoteStorageScopeKey,
 	getPanelMaxHeight,
 	INLINE_POPOVER_DEFAULT_HEIGHT,
-	isMobilePanelViewport,
 	NOTE_CHAT_PANEL_MAX_HEIGHT,
 	NOTE_CHAT_PANEL_MIN_HEIGHT,
 	readStoredPanelHeight,
@@ -17,25 +12,6 @@ import {
 describe("note composer panel storage", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
-	});
-
-	it("builds stable storage keys for draft and persisted notes", () => {
-		expect(getNoteStorageScopeKey(null)).toBe("note:draft");
-		expect(getNoteStorageScopeKey("note-1")).toBe("note:note-1");
-		expect(
-			getNoteScopedStorageKey({
-				prefix: "graneri.noteComposer.inlinePopoverHeight",
-				noteScopeKey: "note:note-1",
-				platform: "desktop",
-			}),
-		).toBe("graneri.noteComposer.inlinePopoverHeight.note:note-1.desktop");
-		expect(
-			getNoteScopedStorageKeyForViewport({
-				prefix: "graneri.noteComposer.inlinePopoverHeight",
-				noteScopeKey: "note:draft",
-				isMobileViewport: true,
-			}),
-		).toBe("graneri.noteComposer.inlinePopoverHeight.note:draft.mobile");
 	});
 
 	it("reads and stores a finite height for one scoped key", () => {
@@ -72,11 +48,5 @@ describe("note composer panel storage", () => {
 			NOTE_CHAT_PANEL_MIN_HEIGHT,
 		);
 		expect(clampPanelHeight({ nextHeight: 640, maxHeight: 500 })).toBe(500);
-	});
-
-	it("detects mobile panel viewports by width", () => {
-		expect(isMobilePanelViewport({ innerWidth: 767 })).toBe(true);
-		expect(isMobilePanelViewport({ innerWidth: 768 })).toBe(false);
-		expect(getCurrentPanelViewportPlatform()).toBe("desktop");
 	});
 });

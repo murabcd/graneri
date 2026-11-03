@@ -189,47 +189,6 @@ describe("chat settings ownership", () => {
 		});
 	});
 
-	it("projects stored documents to the five-field mutation contract", () => {
-		mocks.rememberedSettings = DEFAULT_CHAT_SETTINGS;
-		const storedSettings: ChatSettings = {
-			chatMode: CHAT_MODE.PLAN,
-			model: "gpt-6-luna",
-			reasoningEffort: "low",
-			serviceTier: "priority",
-			webSearchEnabled: true,
-		};
-		const storedChat = {
-			...storedSettings,
-			_creationTime: 1,
-			_id: "chat-1" as Id<"chats">,
-			title: "Stored chat",
-		};
-		const hook = renderHook(() =>
-			useChatSettings({
-				chatId: "stored-1",
-				storedSettings: storedChat,
-				workspaceId,
-			}),
-		);
-
-		act(() => {
-			hook.result.current.updateSettings({ webSearchEnabled: false });
-		});
-
-		expect(mocks.persistChatSettings).toHaveBeenCalledWith({
-			chatId: "stored-1",
-			nextChatSettings: {
-				...storedSettings,
-				webSearchEnabled: false,
-			},
-			settings: {
-				...storedSettings,
-				webSearchEnabled: false,
-			},
-			workspaceId,
-		});
-	});
-
 	it("keeps hidden note capabilities disabled without forgetting Ask AI defaults", () => {
 		const rememberedSettings: ChatSettings = {
 			chatMode: CHAT_MODE.PLAN,

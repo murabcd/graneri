@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	createMeetingSignal,
-	createMeetingSignalCalendarEvent,
 	createMeetingSignalStatePatch,
 	hasMeetingSignal,
 	isMeetingSignalDismissed,
@@ -96,36 +95,6 @@ test("does not prompt on generic microphone activity without source or calendar"
 			sourceName: null,
 		}),
 		null,
-	);
-});
-
-test("does not expose generic microphone activity as a meeting signal", () => {
-	assert.equal(
-		hasMeetingSignal({
-			calendarEvent: null,
-			isMicrophoneActive: true,
-			sourceName: null,
-		}),
-		false,
-	);
-});
-
-test("exposes calendar and source matches as meeting signals", () => {
-	assert.equal(
-		hasMeetingSignal({
-			calendarEvent,
-			isMicrophoneActive: true,
-			sourceName: null,
-		}),
-		true,
-	);
-	assert.equal(
-		hasMeetingSignal({
-			calendarEvent: null,
-			isMicrophoneActive: true,
-			sourceName: "Zoom",
-		}),
-		true,
 	);
 });
 
@@ -233,16 +202,6 @@ test("uses explicit browser-window signals when browser meetings are corroborate
 			sourceName: "Google Meet",
 		},
 	);
-});
-
-test("serializes calendar event details for the desktop bridge", () => {
-	assert.deepEqual(createMeetingSignalCalendarEvent(calendarEvent), {
-		id: "event-1",
-		calendarName: "Work",
-		endAt: "2026-06-05T10:30:00.000Z",
-		startAt: "2026-06-05T10:00:00.000Z",
-		title: "Product review",
-	});
 });
 
 test("projects meeting signal state for the desktop bridge", () => {

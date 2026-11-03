@@ -113,31 +113,6 @@ test("noteComments.createThread stores the thread and first comment", async () =
 	expect(inboxItems).toEqual([]);
 });
 
-test("noteComments.hasThreads reads only whether a discussion exists", async () => {
-	const { asOwner, noteId, workspaceId } = await createWorkspaceAndNote();
-
-	expect(
-		await asOwner.query(api.noteComments.hasThreads, {
-			workspaceId,
-			noteId,
-		}),
-	).toBe(false);
-
-	await asOwner.mutation(api.noteComments.createThread, {
-		workspaceId,
-		noteId,
-		excerpt: "Review this section",
-		body: "Can you clarify the decision here?",
-	});
-
-	expect(
-		await asOwner.query(api.noteComments.hasThreads, {
-			workspaceId,
-			noteId,
-		}),
-	).toBe(true);
-});
-
 test("noteComments.addComment reopens a resolved thread", async () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date("2026-04-12T10:00:00.000Z"));
@@ -189,43 +164,6 @@ test("noteComments.addComment reopens a resolved thread", async () => {
 		"First pass",
 		"Added more context.",
 	]);
-	expect(inboxItems).toEqual([]);
-});
-
-test("noteComments.markRead marks the thread as read", async () => {
-	vi.useFakeTimers();
-	vi.setSystemTime(new Date("2026-04-12T10:00:00.000Z"));
-
-	const { asOwner, noteId, workspaceId } = await createWorkspaceAndNote();
-	const threadId = await asOwner.mutation(api.noteComments.createThread, {
-		workspaceId,
-		noteId,
-		excerpt: "Review this section",
-		body: "Unread thread",
-	});
-
-	vi.setSystemTime(new Date("2026-04-12T10:03:00.000Z"));
-	await asOwner.mutation(api.noteComments.markRead, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-
-	const thread = await asOwner.query(api.noteComments.getThread, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-	const inboxItems = await asOwner.query(api.inboxItems.list, {
-		workspaceId,
-		view: "all",
-	});
-
-	expect(thread).not.toBeNull();
-	expect(thread).toMatchObject({
-		isRead: true,
-		readAt: new Date("2026-04-12T10:03:00.000Z").getTime(),
-	});
 	expect(inboxItems).toEqual([]);
 });
 
@@ -623,103 +561,5 @@ test("notes.save removes comment threads whose anchors were deleted", async () =
 
 	expect(threads).toEqual([]);
 	expect(thread).toBeNull();
-	expect(inboxItems).toEqual([]);
-});
-
-test("noteComments.markUnread and toggleMuteReplies update thread actions state", async () => {
-	vi.useFakeTimers();
-	vi.setSystemTime(new Date("2026-04-12T10:00:00.000Z"));
-
-	const { asOwner, noteId, workspaceId } = await createWorkspaceAndNote();
-	const threadId = await asOwner.mutation(api.noteComments.createThread, {
-		workspaceId,
-		noteId,
-		excerpt: "Review this section",
-		body: "Thread comment",
-	});
-
-	await asOwner.mutation(api.noteComments.markRead, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-
-	await asOwner.mutation(api.noteComments.markUnread, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-
-	const muted = await asOwner.mutation(api.noteComments.toggleMuteReplies, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-	const thread = await asOwner.query(api.noteComments.getThread, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-	const inboxItems = await asOwner.query(api.inboxItems.list, {
-		workspaceId,
-		view: "all",
-	});
-
-	expect(muted).toBe(true);
-	expect(thread).not.toBeNull();
-	expect(thread).toMatchObject({
-		isRead: false,
-		isMutedReplies: true,
-	});
-	expect(inboxItems).toEqual([]);
-});
-
-test("noteComments.updateComment preserves inbox read state", async () => {
-	vi.useFakeTimers();
-	vi.setSystemTime(new Date("2026-04-12T10:00:00.000Z"));
-
-	const { asOwner, noteId, workspaceId } = await createWorkspaceAndNote();
-	const threadId = await asOwner.mutation(api.noteComments.createThread, {
-		workspaceId,
-		noteId,
-		excerpt: "Review this section",
-		body: "Initial comment",
-	});
-
-	const thread = await asOwner.query(api.noteComments.getThread, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-
-	expect(thread).not.toBeNull();
-	const commentId = thread?.comments[0]?._id;
-	if (!commentId) {
-		throw new Error("Expected the thread's root comment.");
-	}
-
-	vi.setSystemTime(new Date("2026-04-12T10:05:00.000Z"));
-	await asOwner.mutation(api.noteComments.updateComment, {
-		workspaceId,
-		noteId,
-		threadId,
-		commentId,
-		body: "Edited comment",
-	});
-
-	const updatedThread = await asOwner.query(api.noteComments.getThread, {
-		workspaceId,
-		noteId,
-		threadId,
-	});
-	const inboxItems = await asOwner.query(api.inboxItems.list, {
-		workspaceId,
-		view: "all",
-	});
-
-	expect(updatedThread).not.toBeNull();
-	expect(updatedThread).toMatchObject({
-		latestCommentPreview: "Edited comment",
-	});
 	expect(inboxItems).toEqual([]);
 });

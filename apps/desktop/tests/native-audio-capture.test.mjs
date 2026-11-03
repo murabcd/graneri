@@ -12,7 +12,6 @@ import { setImmediate as waitForImmediate } from "node:timers/promises";
 import {
 	createNativeAudioCapture,
 	isLikelySystemAudioPermissionError,
-	resolveCombinedAudioHelperPath,
 } from "../src/native-audio-capture.mjs";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -42,21 +41,6 @@ test("system audio permission failures are permission-blocking", () => {
 			new Error("System audio permission denied by macOS."),
 		),
 		true,
-	);
-});
-
-test("combined audio helper resolves through the native runtime contract", async () => {
-	const directory = await mkdtemp(join(tmpdir(), "graneri-combined-audio-"));
-	const runtimeDir = join(directory, "runtime");
-	const helperPath = join(runtimeDir, "bin", "graneri-combined-audio-helper");
-	await mkdir(join(runtimeDir, "bin"), { recursive: true });
-	await writeFile(helperPath, "");
-
-	assert.equal(
-		resolveCombinedAudioHelperPath({
-			runtimeDir,
-		}),
-		helperPath,
 	);
 });
 

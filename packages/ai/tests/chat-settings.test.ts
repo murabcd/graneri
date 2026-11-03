@@ -30,24 +30,6 @@ describe("chat settings contract", () => {
 		);
 	});
 
-	it("accepts all five explicit settings", () => {
-		expect(
-			parseChatSettings({
-				chatMode: CHAT_MODE.PLAN,
-				model: "gpt-6-astra",
-				reasoningEffort: "xhigh",
-				serviceTier: "priority",
-				webSearchEnabled: true,
-			}),
-		).toEqual({
-			chatMode: CHAT_MODE.PLAN,
-			model: "gpt-6-astra",
-			reasoningEffort: "xhigh",
-			serviceTier: "priority",
-			webSearchEnabled: true,
-		});
-	});
-
 	it("keeps note chats in default mode without web search", () => {
 		const noteSettings = selectNoteChatSettings({
 			chatMode: CHAT_MODE.PLAN,

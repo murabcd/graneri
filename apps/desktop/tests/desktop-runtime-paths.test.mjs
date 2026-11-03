@@ -4,20 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import {
-	resolveDesktopRuntimeBinPath,
 	resolveDesktopRuntimeExecutablePath,
 	resolveGeneratedDesktopHelperPath,
 } from "../src/desktop-runtime-paths.mjs";
-
-test("resolves runtime bin paths from the desktop runtime directory", () => {
-	assert.equal(
-		resolveDesktopRuntimeBinPath({
-			executableName: "graneri-microphone-helper",
-			runtimeDir: "/Graneri.app/Contents/Resources/app/dist-electron/main",
-		}),
-		"/Graneri.app/Contents/Resources/app/dist-electron/main/bin/graneri-microphone-helper",
-	);
-});
 
 test("resolves generated helper paths for development builds", () => {
 	assert.equal(

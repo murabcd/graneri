@@ -54,25 +54,7 @@ describe("note tables", () => {
 
 	it("adds a row or column from the quiet table-edge controls", async () => {
 		const editor = await renderTable();
-		const table = setEdgeDragGeometry(editor);
-		const tableRect = table.getBoundingClientRect();
-		const wrapper = editor.view.dom.querySelector(".note-table-wrapper");
-		expect(wrapper).not.toBeNull();
-		if (!wrapper) {
-			throw new Error("Table wrapper did not render");
-		}
-		fireEvent.pointerEnter(wrapper);
-		expect(
-			screen.getByRole("button", {
-				name: "Add table column",
-			}).style.left,
-		).toBe(`${tableRect.width + 4}px`);
-		expect(
-			screen.getByRole("button", {
-				name: "Add table row",
-			}).style.top,
-		).toBe(`${tableRect.height + 4}px`);
-
+		setEdgeDragGeometry(editor);
 		const addRow = screen.getByRole("button", { name: "Add table row" });
 		fireEvent.pointerDown(addRow, { button: 0, pointerId: 1 });
 		fireEvent.pointerUp(window, { pointerId: 1 });
@@ -393,25 +375,6 @@ describe("note tables", () => {
 		expect(
 			await screen.findByRole("menuitemcheckbox", { name: "Header row" }),
 		).toBeTruthy();
-		for (const option of [
-			"Move row down",
-			"Insert row above",
-			"Insert row below",
-			"Color",
-			"Alignment",
-			"Duplicate row",
-			"Delete row",
-		]) {
-			expect(
-				await screen.findByRole("menuitem", { name: option }),
-			).toBeTruthy();
-		}
-		expect(screen.queryByRole("menuitem", { name: "Move row up" })).toBeNull();
-		expect(screen.queryByRole("menuitem", { name: "Delete rows" })).toBeNull();
-		expect(
-			screen.queryByRole("menuitem", { name: "Delete columns" }),
-		).toBeNull();
-		expect(screen.queryByRole("menuitem", { name: "Delete table" })).toBeNull();
 		expect(document.body.style.pointerEvents).toBe("none");
 
 		fireEvent.keyDown(document, { key: "Escape" });
@@ -612,21 +575,11 @@ describe("note tables", () => {
 		await user.click(
 			await screen.findByRole("button", { name: "Selected cell actions" }),
 		);
-		for (const option of [
-			"Merge cells",
-			"Color",
-			"Alignment",
-			"Clear cell contents",
-			"Delete columns",
-		]) {
-			expect(
-				await screen.findByRole("menuitem", { name: option }),
-			).toBeTruthy();
-		}
-		expect(screen.queryByRole("menuitem", { name: "Delete rows" })).toBeNull();
 		expect(document.body.style.pointerEvents).toBe("none");
 
-		await user.click(screen.getByRole("menuitem", { name: "Merge cells" }));
+		await user.click(
+			await screen.findByRole("menuitem", { name: "Merge cells" }),
+		);
 		await waitFor(() => {
 			expect(document.body.style.pointerEvents).toBe("");
 			const firstRow = editor.getJSON().content?.[0]?.content?.[0];

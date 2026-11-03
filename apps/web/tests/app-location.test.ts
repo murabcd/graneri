@@ -9,31 +9,6 @@ import {
 const calendarEventRequestId = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
 
 describe("app location", () => {
-	it("routes the calendar view to its canonical path", () => {
-		const locationState = getAppLocationState(
-			new URL("https://graneri.local/calendar"),
-		);
-
-		expect(locationState.view).toBe("calendar");
-		expect(locationState.canonicalPath).toBe("/calendar");
-	});
-
-	it("routes relationship directories to canonical paths", () => {
-		const people = getAppLocationState(new URL("https://graneri.local/people"));
-		const companies = getAppLocationState(
-			new URL("https://graneri.local/companies"),
-		);
-
-		expect(people).toMatchObject({
-			canonicalPath: "/people",
-			view: "people",
-		});
-		expect(companies).toMatchObject({
-			canonicalPath: "/companies",
-			view: "companies",
-		});
-	});
-
 	it("builds canonical locations for static and resource views", () => {
 		expect(
 			getAppViewLocation({

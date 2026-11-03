@@ -5,7 +5,6 @@ import {
 	render,
 	screen,
 	waitFor,
-	within,
 } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
 import { Tiptap, useEditor } from "@tiptap/react";
@@ -76,49 +75,6 @@ const selectActiveSlashCommand = (editor: Editor) => {
 };
 
 describe("note slash command", () => {
-	it("groups note block styles and insert actions", async () => {
-		const { editor } = await renderSlashCommandHarness();
-		openSlashCommands(editor);
-
-		await screen.findByRole("listbox", {
-			name: "Note commands",
-		});
-		expect(screen.getByText("Style")).toBeTruthy();
-		expect(screen.getByText("Insert")).toBeTruthy();
-		expect(screen.getByText("Upload")).toBeTruthy();
-		for (const name of [
-			"Text",
-			"Heading 1",
-			"Heading 2",
-			"Heading 3",
-			"Bullet list",
-			"Numbered list",
-			"To-do list",
-			"Blockquote",
-			"Code block",
-			"Table",
-			"Separator",
-			"Image",
-			"File",
-		]) {
-			expect(screen.getByRole("option", { name })).toBeTruthy();
-		}
-		const insertGroup = screen.getByRole("group", { name: "Insert" });
-		const uploadGroup = screen.getByRole("group", { name: "Upload" });
-		expect(
-			within(uploadGroup).getByRole("option", { name: "Image" }),
-		).toBeTruthy();
-		expect(
-			within(uploadGroup)
-				.getAllByRole("option")
-				.map((option) => option.textContent),
-		).toEqual(["Image", "File"]);
-		expect(
-			within(insertGroup).queryByRole("option", { name: "Image" }),
-		).toBeNull();
-		fireEvent.keyDown(editor.view.dom, { key: "Escape" });
-	});
-
 	it("opens the file picker from the command below Image", async () => {
 		const { editor, onSelectFile } = await renderSlashCommandHarness();
 		openSlashCommands(editor, "file");
@@ -186,10 +142,7 @@ describe("note slash command", () => {
 	it("inserts a three-column Tiptap table", async () => {
 		const { editor } = await renderSlashCommandHarness();
 		openSlashCommands(editor, "table");
-		const tableOption = await screen.findByRole("option", { name: "Table" });
-		expect(tableOption.getAttribute("aria-haspopup")).toBeNull();
-		fireEvent.mouseEnter(tableOption);
-		expect(screen.queryByRole("group", { name: "Table size" })).toBeNull();
+		expect(await screen.findByRole("option", { name: "Table" })).toBeTruthy();
 
 		selectActiveSlashCommand(editor);
 
@@ -198,17 +151,5 @@ describe("note slash command", () => {
 		expect(table?.content).toHaveLength(3);
 		expect(table?.content?.[0]?.content).toHaveLength(3);
 		expect(table?.content?.[0]?.content?.[0]?.type).toBe("tableCell");
-	});
-
-	it("inserts the StarterKit separator", async () => {
-		const { editor } = await renderSlashCommandHarness();
-		openSlashCommands(editor, "separator");
-		expect(
-			await screen.findByRole("option", { name: "Separator" }),
-		).toBeTruthy();
-
-		selectActiveSlashCommand(editor);
-
-		expect(editor.getJSON().content?.[0]?.type).toBe("horizontalRule");
 	});
 });

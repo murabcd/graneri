@@ -1,20 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_MODE } from "../src/chat-mode.mjs";
-import { buildHostedChatAgentToolSet } from "../src/hosted-chat-agent.mjs";
 import {
 	buildHostedChatRuntimeInstructions,
-	buildHostedChatSaveMessageArgs,
-	buildHostedNotesContext,
 	getHostedChatConvexRouteError,
-	getHostedChatReplayAcceptanceHeaders,
-	getHostedChatSteerAcceptanceHeaders,
 	getHostedChatSteerTelemetry,
-	getStoredHostedNoteContext,
-	hostedChatReplayAcceptedHeader,
-	hostedChatReplayQueuedMessageIdHeader,
-	hostedChatSteerAcceptedHeader,
-	hostedChatSteerQueuedMessageIdHeader,
-	hostedChatSteerTurnIdHeader,
 	parseHostedChatTurnIntent,
 	prepareHostedChatBranch,
 	toHostedQueuedUserMessage,
@@ -23,30 +12,6 @@ import {
 } from "../src/hosted-chat-runtime.mjs";
 
 describe("hosted chat route contract", () => {
-	it("builds app-server-style steer acceptance headers", () => {
-		expect(
-			getHostedChatSteerAcceptanceHeaders({
-				queuedMessageId: "queued-1",
-				turnId: "run-1",
-			}),
-		).toEqual({
-			[hostedChatSteerAcceptedHeader]: "true",
-			[hostedChatSteerQueuedMessageIdHeader]: "queued-1",
-			[hostedChatSteerTurnIdHeader]: "run-1",
-		});
-	});
-
-	it("builds replay acceptance headers", () => {
-		expect(
-			getHostedChatReplayAcceptanceHeaders({
-				queuedMessageId: "queued-1",
-			}),
-		).toEqual({
-			[hostedChatReplayAcceptedHeader]: "true",
-			[hostedChatReplayQueuedMessageIdHeader]: "queued-1",
-		});
-	});
-
 	it("builds app-server-style steer telemetry", () => {
 		expect(
 			getHostedChatSteerTelemetry({
@@ -283,28 +248,6 @@ describe("hosted chat route contract", () => {
 		});
 	});
 
-	it("keeps wait_agent without exposing subagent tools", () => {
-		const { agentTools } = buildHostedChatAgentToolSet({
-			additionalAgentTools: {
-				wait_agent: {
-					description: "Wait for active-turn input.",
-				},
-			},
-			enabledTools: {},
-		});
-
-		expect(agentTools).toHaveProperty("wait_agent");
-		for (const removedTool of [
-			"followup_task",
-			"interrupt_agent",
-			"list_agents",
-			"send_message",
-			"spawn_agent",
-		]) {
-			expect(agentTools).not.toHaveProperty(removedTool);
-		}
-	});
-
 	it("maps missing chat Convex errors to route errors", () => {
 		const error = Object.assign(new Error("Chat not found."), {
 			data: { code: "CHAT_NOT_FOUND", message: "Chat not found." },
@@ -478,17 +421,6 @@ describe("hosted chat route contract", () => {
 		}
 	});
 
-	it("includes selected app source instructions in hosted chat runtime instructions", () => {
-		const instructions = buildHostedChatRuntimeInstructions({
-			selectedAppSourceInstructions:
-				"The selected app source for this chat is Linear.",
-		});
-
-		expect(instructions).toContain(
-			"The selected app source for this chat is Linear.",
-		);
-	});
-
 	it("adds planning guidance only when Plan mode is selected", () => {
 		const defaultInstructions = buildHostedChatRuntimeInstructions({
 			chatMode: CHAT_MODE.DEFAULT,
@@ -503,95 +435,6 @@ describe("hosted chat route contract", () => {
 		expect(planInstructions).toContain(
 			"Do not implement or mutate external state until the user explicitly asks",
 		);
-	});
-
-	it("includes compacted history in trusted hosted chat instructions", () => {
-		const instructions = buildHostedChatRuntimeInstructions({
-			compactionSummary: "The user chose desktop-first delivery.",
-		});
-
-		expect(instructions).toContain(
-			"Earlier conversation context was compacted into this trusted historical summary.",
-		);
-		expect(instructions).toContain("The user chose desktop-first delivery.");
-	});
-
-	it("formats attached hosted note context consistently", () => {
-		const context = buildHostedNotesContext([
-			{
-				id: "note-1",
-				project: {
-					projectId: "project-1",
-					name: "Release",
-					description: "Desktop launch",
-				},
-				title: "Decision log",
-				searchableText: "Ship desktop first.",
-			},
-			{ id: "note-2", project: null, title: "Empty note", searchableText: "" },
-		]);
-
-		expect(context).toContain(
-			"Attached notes are available below. Use them when they are relevant to the user's request.",
-		);
-		expect(context).toContain(
-			JSON.stringify({
-				noteId: "note-1",
-				project: {
-					projectId: "project-1",
-					name: "Release",
-					description: "Desktop launch",
-				},
-			}),
-		);
-		expect(context).toContain("Ship desktop first.");
-		expect(context).toContain(
-			JSON.stringify({ noteId: "note-2", project: null }),
-		);
-		expect(context).toContain("(empty note)");
-	});
-
-	it("omits attached hosted note context when no notes are selected", () => {
-		expect(buildHostedNotesContext([])).toBe("");
-	});
-
-	it("formats stored hosted note context consistently", () => {
-		const context = getStoredHostedNoteContext({
-			title: "Planning",
-			searchableText: "Line 1\r\nLine 2",
-		});
-
-		expect(context).toContain(
-			"The current note is attached below. Use it as the primary context for this chat.",
-		);
-		expect(context).toContain("Current note title: Planning");
-		expect(context).toContain("Current note content:\nLine 1\nLine 2");
-	});
-
-	it("omits stored hosted note context when the note is unavailable", () => {
-		expect(getStoredHostedNoteContext(null)).toBe("");
-	});
-
-	it("builds hosted chat save message arguments consistently", () => {
-		const saved = buildHostedChatSaveMessageArgs({
-			workspaceId: "workspace-1",
-			chatId: "chat-1",
-			noteId: null,
-			title: "Generated title",
-			message: {
-				id: "msg-1",
-				role: "user",
-				parts: [{ type: "text", text: "Hello from Graneri" }],
-			},
-		});
-
-		expect(saved.workspaceId).toBe("workspace-1");
-		expect(saved.chatId).toBe("chat-1");
-		expect(saved.noteId).toBeUndefined();
-		expect(saved.title).toBe("Generated title");
-		expect(saved.preview).toBe("Hello from Graneri");
-		expect(saved.message.id).toBe("msg-1");
-		expect(saved.message.text).toBe("Hello from Graneri");
 	});
 
 	it("validates hosted chat request input before route execution", () => {

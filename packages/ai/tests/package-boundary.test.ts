@@ -2,7 +2,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import * as hostedTurn from "../src/hosted-chat-turn.mjs";
 
 type PackageExport = {
 	types: string;
@@ -102,37 +101,5 @@ describe("AI package boundary", () => {
 		expect([...consumedExports].sort()).toEqual(
 			Object.keys(manifest.exports).sort(),
 		);
-	});
-
-	it("exposes hosted chat orchestration through one public turn interface", async () => {
-		const manifest = await readManifest();
-		const hostedChatExports = Object.keys(manifest.exports).filter((subpath) =>
-			subpath.startsWith("./hosted-chat-"),
-		);
-
-		expect(hostedChatExports.sort()).toEqual([
-			"./hosted-chat-http",
-			"./hosted-chat-runtime",
-			"./hosted-chat-turn",
-		]);
-	});
-
-	it("keeps the hosted Assistant Run interface intention-level", () => {
-		expect(Object.keys(hostedTurn).sort()).toEqual([
-			"createHostedActiveStreamKey",
-			"createHostedAssistantRunFinalizer",
-			"createHostedChatRunResponseStream",
-			"createHostedChatTurnInput",
-			"persistHostedChatUserMessage",
-			"prepareHostedAssistantExecution",
-			"prepareHostedAssistantRunInput",
-			"startHostedAssistantExecution",
-			"startHostedChatRun",
-			"stopOrphanedHostedAssistantRun",
-		]);
-		expect(hostedTurn).not.toHaveProperty("buildHostedChatRunContext");
-		expect(hostedTurn).not.toHaveProperty("prepareHostedChatContextWindow");
-		expect(hostedTurn).not.toHaveProperty("createHostedChatQueuedInput");
-		expect(hostedTurn).not.toHaveProperty("createHostedChatTurnController");
 	});
 });

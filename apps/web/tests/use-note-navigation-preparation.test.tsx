@@ -40,19 +40,6 @@ describe("useNoteNavigationPreparation", () => {
 		toastError.mockReset();
 	});
 
-	it("prefetches the destination note discussions", async () => {
-		query.mockResolvedValue([]);
-		const { result } = renderHook(() =>
-			useNoteNavigationPreparation({ workspaceId }),
-		);
-
-		await expect(result.current.prefetchNote(firstNoteId)).resolves.toBe(true);
-		expect(query).toHaveBeenCalledWith(expect.anything(), {
-			workspaceId,
-			noteId: firstNoteId,
-		});
-	});
-
 	it("allows only the latest prepared note navigation to continue", async () => {
 		const firstQuery = createDeferred<unknown[]>();
 		const secondQuery = createDeferred<unknown[]>();

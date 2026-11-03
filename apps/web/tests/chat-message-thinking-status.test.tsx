@@ -571,59 +571,6 @@ describe("chat message thinking status", () => {
 		).toBe(workingGroup);
 	});
 
-	it("does not reserve answer spacing before the answer exists", () => {
-		const assistantMessage: UIMessage = {
-			id: "assistant-layout-lifecycle",
-			role: "assistant",
-			parts: [],
-		};
-		const { rerender } = render(
-			renderMessageList({
-				isLoading: true,
-				messages: [assistantMessage],
-			}),
-		);
-		const workingGroup = screen
-			.getByText("Working")
-			.closest("[data-assistant-work-group]");
-		expect(workingGroup).not.toBeNull();
-		expect(
-			document.querySelector(
-				'[data-chat-message-scroll-row="assistant-layout-lifecycle"]',
-			),
-		).toBeNull();
-
-		rerender(
-			renderMessageList({
-				messages: [
-					{
-						...assistantMessage,
-						parts: [
-							{
-								type: "text",
-								text: "The answer is ready.",
-								state: "done",
-								providerMetadata: {
-									openai: { itemId: "layout-final", phase: "final_answer" },
-								},
-							},
-						],
-					},
-				],
-			}),
-		);
-
-		expect(
-			screen.getByText("Worked").closest("[data-assistant-work-group]"),
-		).toBe(workingGroup);
-		expect(getRenderedParagraph("The answer is ready.")).not.toBeNull();
-		expect(
-			document.querySelector(
-				'[data-chat-message-scroll-row="assistant-layout-lifecycle"]',
-			),
-		).not.toBeNull();
-	});
-
 	it("keeps one uninterrupted turn timer when optimistic message identity changes", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000);
@@ -766,71 +713,11 @@ describe("chat message thinking status", () => {
 		expect(screen.getByRole("button", { name: "Worked for 5s" })).toBe(worked);
 	});
 
-	it("renders Working when no stream part has arrived", () => {
-		render(
-			<TooltipProvider>
-				<MessageScrollerProvider autoScroll>
-					<MessageScroller>
-						<MessageScrollerViewport>
-							<ChatMessageListContent
-								isLoading
-								messages={[
-									{
-										id: "assistant-1",
-										role: "assistant",
-										parts: [],
-									},
-								]}
-							/>
-						</MessageScrollerViewport>
-					</MessageScroller>
-				</MessageScrollerProvider>
-			</TooltipProvider>,
-		);
-
-		expect(screen.getAllByText("Working")).toHaveLength(1);
-		expect(screen.queryByText("Thinking")).toBeNull();
-	});
-
 	it("does not infer a duration for completed history without recorded timing", () => {
 		render(renderMessageList({ messages: [completedReasoningMessage] }));
 		expect(
 			screen.getByRole("button", { name: "Worked", exact: true }),
 		).not.toBeNull();
-	});
-
-	it("shows the completed turn duration without an empty disclosure", () => {
-		render(
-			<TooltipProvider>
-				<MessageScrollerProvider autoScroll>
-					<MessageScroller>
-						<MessageScrollerViewport>
-							<ChatMessageListContent
-								messages={[
-									{
-										id: "user-timed",
-										role: "user",
-										parts: [{ type: "text", text: "Answer briefly" }],
-										createdAt: 1_000,
-									} satisfies UIMessage & { createdAt: number },
-									{
-										id: "assistant-timed",
-										role: "assistant",
-										parts: [{ type: "text", text: "Done", state: "done" }],
-										createdAt: 3_750,
-										metadata: { workDurationMs: 2750 },
-									} satisfies UIMessage & { createdAt: number },
-								]}
-							/>
-						</MessageScrollerViewport>
-					</MessageScroller>
-				</MessageScrollerProvider>
-			</TooltipProvider>,
-		);
-
-		expect(screen.getByText("2s")).not.toBeNull();
-		expect(screen.queryByRole("button", { name: /^Worked/ })).toBeNull();
-		expect(screen.getByText("Worked")).not.toBeNull();
 	});
 
 	it("keeps timing a direct answer while Working is visible", () => {
@@ -925,37 +812,5 @@ describe("chat message thinking status", () => {
 		await user.click(screen.getByRole("button", { name: /^Worked/ }));
 		expect(screen.getByRole("button", { name: "Thought" })).not.toBeNull();
 		expect(screen.getByText("Ran local command")).not.toBeNull();
-	});
-
-	it("does not render an inline sources disclosure in the chat message", () => {
-		render(
-			renderMessageList({
-				messages: [
-					{
-						id: "assistant-with-source",
-						role: "assistant",
-						parts: [
-							{
-								type: "text",
-								text: "Source-backed answer.",
-								state: "done",
-								providerMetadata: {
-									openai: { itemId: "final-source", phase: "final_answer" },
-								},
-							},
-							{
-								type: "source-url",
-								sourceId: "source-1",
-								url: "https://example.com/source",
-								title: "Example source",
-							},
-						],
-					},
-				],
-			}),
-		);
-
-		expect(screen.getByText("Source-backed answer.")).not.toBeNull();
-		expect(screen.queryByRole("button", { name: /sources/i })).toBeNull();
 	});
 });

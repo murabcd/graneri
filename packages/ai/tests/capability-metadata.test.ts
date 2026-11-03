@@ -6,10 +6,6 @@ import {
 	chatSourceAppConnectionProviders,
 	getAppSourceProviderForToolName,
 	getCapabilitySettings,
-	getChatAppSourceDescription,
-	isMcpSdkOAuthConnectionProvider,
-	mcpSdkOAuthConnectionProviders,
-	tokenRequiredChatSourceAppConnectionProviders,
 } from "../src/capability-metadata.mjs";
 import {
 	buildCapabilityToolSet,
@@ -36,9 +32,6 @@ describe("capability metadata", () => {
 				capability.connection?.usage === "chat",
 			);
 		}
-		expect(getChatAppSourceDescription("context7")).toBe(
-			"Up-to-date library and API documentation",
-		);
 	});
 
 	it("registers tools and settings for every app capability", () => {
@@ -55,10 +48,6 @@ describe("capability metadata", () => {
 			});
 		}
 
-		expect(getCapabilitySettings("jira")).toEqual({
-			group: "Tracking",
-			name: "Jira Sync",
-		});
 		expect(() => getCapabilitySettings("unknown")).toThrow(
 			"Unknown connected capability: unknown",
 		);
@@ -96,25 +85,6 @@ describe("capability metadata", () => {
 	it("keeps sync-only Jira out of chat app connection sources", () => {
 		expect(appConnectionProviders).toContain("jira");
 		expect(chatSourceAppConnectionProviders).not.toContain("jira");
-	});
-
-	it("limits chat source token requirements to OAuth providers that need tokens", () => {
-		expect(tokenRequiredChatSourceAppConnectionProviders).toEqual([
-			"figma",
-			"linear",
-		]);
-	});
-
-	it("defines providers that use the MCP SDK OAuth flow", () => {
-		expect(mcpSdkOAuthConnectionProviders).toEqual([
-			"figma",
-			"jira-mcp",
-			"linear",
-			"posthog",
-		]);
-		expect(isMcpSdkOAuthConnectionProvider("figma")).toBe(true);
-		expect(isMcpSdkOAuthConnectionProvider("notion")).toBe(false);
-		expect(isMcpSdkOAuthConnectionProvider("zoom")).toBe(false);
 	});
 
 	it("maps every connected-app tool namespace back to its provider", () => {

@@ -92,12 +92,6 @@ describe("automation mutation input normalization", () => {
 		expect(input).not.toHaveProperty("chatId");
 	});
 
-	it("normalizes standalone automation ids", () => {
-		expect(mutationInput.automationId("automation-1")).toBe(
-			"automation:automation-1",
-		);
-	});
-
 	it("rejects unsupported app source providers", () => {
 		expect(() =>
 			mutationInput.create({

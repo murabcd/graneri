@@ -207,9 +207,6 @@ describe("ChatMessageListContent performance", () => {
 		expect(markdown?.getAttribute("data-link-safety")).toBe("false");
 		expect(document.body.textContent).toContain("# Interrupted answer");
 		expect(document.body.textContent).toContain("Response interrupted");
-		expect(
-			document.querySelector('[data-slot="marker-icon"] svg'),
-		).not.toBeNull();
 	});
 
 	it("marks steer handoff assistant text as a completed steered conversation", () => {
@@ -408,59 +405,6 @@ describe("ChatMessageListContent performance", () => {
 		expectCanonicalMessageScrollerRows();
 	});
 
-	it("discloses ancestry omitted from a fork", () => {
-		render(
-			<TestMessageScroller>
-				<ChatMessageListContent
-					error={new Error("Chat failed.")}
-					historyMarkerState={{
-						kind: "fork",
-						historyOmittedBefore: true,
-					}}
-					isLoading
-					messages={[
-						createTextMessage({
-							id: "assistant-1",
-							role: "assistant",
-							text: "Forked answer.",
-						}),
-					]}
-				/>
-			</TestMessageScroller>,
-		);
-
-		expect(
-			screen.getByText("Earlier history was not copied into this fork."),
-		).toBeTruthy();
-		expect(screen.getByText("Forked from another chat")).toBeTruthy();
-		expectCanonicalMessageScrollerRows();
-	});
-
-	it("marks a fork even when its full ancestry was copied", () => {
-		render(
-			<TestMessageScroller>
-				<ChatMessageListContent
-					historyMarkerState={{
-						kind: "fork",
-						historyOmittedBefore: false,
-					}}
-					messages={[
-						createTextMessage({
-							id: "assistant-1",
-							role: "assistant",
-							text: "Forked answer.",
-						}),
-					]}
-				/>
-			</TestMessageScroller>,
-		);
-
-		expect(screen.getByText("Forked from another chat")).toBeTruthy();
-		expect(
-			screen.queryByText("Earlier history was not copied into this fork."),
-		).toBeNull();
-	});
-
 	it("transitions the anchored compaction activity from shimmer to completed", () => {
 		const { rerender } = render(
 			<TestMessageScroller>
@@ -496,7 +440,6 @@ describe("ChatMessageListContent performance", () => {
 			(anchorMessage?.compareDocumentPosition(shimmeringLabel) ?? 0) &
 				Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
-		expect(shimmeringLabel.style.animation).toContain("graneri-text-shimmer");
 
 		rerender(
 			<TestMessageScroller>

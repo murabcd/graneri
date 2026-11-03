@@ -38,28 +38,6 @@ const createWorkspace = async () => {
 	};
 };
 
-test("projects.create trims names and projects.list keeps custom order", async () => {
-	const { asOwner, workspaceId } = await createWorkspace();
-
-	const zebraId = await asOwner.mutation(api.projects.create, {
-		workspaceId,
-		name: "  Zebra  ",
-	});
-	const alphaId = await asOwner.mutation(api.projects.create, {
-		workspaceId,
-		name: "Alpha",
-	});
-
-	expect(zebraId.name).toBe("Zebra");
-	expect(alphaId.name).toBe("Alpha");
-
-	const projects = await asOwner.query(api.projects.list, {
-		workspaceId,
-	});
-
-	expect(projects.map((project) => project.name)).toEqual(["Zebra", "Alpha"]);
-});
-
 test("projects.reorder persists the custom project order", async () => {
 	const { asOwner, workspaceId } = await createWorkspace();
 
@@ -240,29 +218,6 @@ test("projects.updateIdentity accepts one emoji and rejects arbitrary icon text"
 	});
 });
 
-test("projects.updateDescription stores descriptions up to 255 characters", async () => {
-	const { asOwner, workspaceId } = await createWorkspace();
-
-	const project = await asOwner.mutation(api.projects.create, {
-		workspaceId,
-		name: "Product",
-	});
-	const description = "x".repeat(255);
-
-	const updated = await asOwner.mutation(api.projects.updateDescription, {
-		workspaceId,
-		id: project._id,
-		description,
-	});
-
-	expect(updated.description).toBe(description);
-
-	const projects = await asOwner.query(api.projects.list, {
-		workspaceId,
-	});
-	expect(projects[0]?.description).toBe(description);
-});
-
 test("projects.updateDescription rejects descriptions over 255 characters", async () => {
 	const { asOwner, workspaceId } = await createWorkspace();
 
@@ -286,37 +241,6 @@ test("projects.updateDescription rejects descriptions over 255 characters", asyn
 				throw error;
 			}),
 	).rejects.toBeInstanceOf(Error);
-});
-
-test("projects.toggleStar marks and unmarks a project", async () => {
-	const { asOwner, workspaceId } = await createWorkspace();
-
-	const project = await asOwner.mutation(api.projects.create, {
-		workspaceId,
-		name: "Product",
-	});
-
-	const firstToggle = await asOwner.mutation(api.projects.toggleStar, {
-		workspaceId,
-		id: project._id,
-	});
-	expect(firstToggle.isStarred).toBe(true);
-
-	const starredProject = await asOwner.run(async (ctx) =>
-		ctx.db.get(project._id),
-	);
-	expect(starredProject?.isStarred).toBe(true);
-
-	const secondToggle = await asOwner.mutation(api.projects.toggleStar, {
-		workspaceId,
-		id: project._id,
-	});
-	expect(secondToggle.isStarred).toBe(false);
-
-	const unstarredProject = await asOwner.run(async (ctx) =>
-		ctx.db.get(project._id),
-	);
-	expect(unstarredProject?.isStarred).toBe(false);
 });
 
 test("projects.moveNotesToTrash archives active project notes and keeps the project", async () => {

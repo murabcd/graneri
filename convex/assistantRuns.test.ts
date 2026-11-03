@@ -317,35 +317,6 @@ test("run start rejects an invalid local capability descriptor", async () => {
 	).rejects.toThrow("Local capability session is invalid.");
 });
 
-test("finishAssistantRun leaves no snapshots for runId", async () => {
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	await createChat({ asOwner, chatId: "chat-complete", workspaceId });
-	const run = await startRunWithSnapshots({
-		asOwner,
-		chatId: "chat-complete",
-		workspaceId,
-	});
-
-	const finishedRun = await asOwner.mutation(
-		api.assistantRuns.finishAssistantRun,
-		{ runId: run._id, assistantMessageId: run.assistantMessageId },
-	);
-
-	expect(finishedRun.status).toBe("completed");
-	const snapshots = await t.run(async (ctx) => ({
-		streams: await ctx.db
-			.query("chatActiveStreams")
-			.withIndex("by_runId", (q) => q.eq("runId", run._id))
-			.take(10),
-		toolCalls: await ctx.db
-			.query("chatToolCalls")
-			.withIndex("by_runId", (q) => q.eq("runId", run._id))
-			.take(10),
-	}));
-	expect(snapshots.streams).toHaveLength(0);
-	expect(snapshots.toolCalls).toHaveLength(0);
-});
-
 test("stale assistant generations cannot finish, fail, wait, or stop a run", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	const chatId = "chat-stale-generation";

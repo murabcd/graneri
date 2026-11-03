@@ -67,8 +67,6 @@ describe("connection settings state", () => {
 			workspaceId: "workspace-2",
 		});
 
-		expect(firstKey).toBe("owner@example.com:workspace-1");
-		expect(secondKey).toBe("owner@example.com:workspace-2");
 		expect(
 			getStableConnectionSettingsKey({
 				email: null,

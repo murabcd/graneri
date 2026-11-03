@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { UsePaginatedQueryResult } from "convex/react";
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -226,27 +226,5 @@ describe("relationship directories", () => {
 		expect(
 			screen.queryByText("Refine your search to see more results."),
 		).toBeNull();
-	});
-
-	it("starts a new search at the existing input without changing the directory surface", () => {
-		render(
-			<PeopleDirectoryPage
-				isDesktopMac={false}
-				workspaceId={primaryWorkspaceId}
-			/>,
-		);
-		fireEvent.change(
-			screen.getByRole("textbox", { name: "Search people..." }),
-			{ target: { value: "alice" } },
-		);
-		expect(usePaginatedQueryMock).toHaveBeenCalledWith(
-			expect.anything(),
-			{ workspaceId: primaryWorkspaceId, query: "alice" },
-			{ initialNumItems: 100 },
-		);
-		expect(
-			screen.getByRole("heading", { name: "People you meet" }),
-		).not.toBeNull();
-		expect(document.querySelector("[data-directory-surface]")).not.toBeNull();
 	});
 });

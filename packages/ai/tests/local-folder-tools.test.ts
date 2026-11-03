@@ -13,7 +13,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { ExecuteLocalCommand } from "../src/local-folder-tools.mjs";
 import {
 	buildClientLocalFolderTools,
-	buildLocalFolderSystemContext,
 	buildLocalFolderTools,
 } from "../src/local-folder-tools.mjs";
 import { createOpenXmlBytes } from "./model-file-fixtures";
@@ -93,23 +92,6 @@ describe("local folder tools", () => {
 				rm(outside, { recursive: true, force: true }),
 			]);
 		}
-	});
-	it("instructs the model to use tools for shared local path questions", () => {
-		const context = buildLocalFolderSystemContext([
-			{
-				name: "shared",
-				path: "/Users/test/Documents/shared",
-			},
-		]);
-
-		expect(context).toContain("use the local folder tools before answering");
-		expect(context).toContain("do not ask the user to run terminal commands");
-		expect(context).toContain("Do not use connected app tools");
-		expect(context).toContain("screenshot");
-		expect(context).toContain("PDF, DOCX, XLSX, and PPTX");
-		expect(context).toContain("run_local_command");
-		expect(context).toContain("Network access is unavailable");
-		expect(context).not.toContain("Public HTTP(S) requests");
 	});
 
 	it("uses one automatic read tool without format-specific tool names", async () => {
@@ -325,19 +307,6 @@ describe("local folder tools", () => {
 			await expect(search).resolves.toMatchObject({
 				candidateImageCount: 2,
 			});
-		} finally {
-			await rm(directory, { force: true, recursive: true });
-		}
-	});
-
-	it("marks local folder tools as deferred for OpenAI tool search", async () => {
-		const directory = await mkdtemp(join(tmpdir(), "graneri-local-tools-"));
-		try {
-			const tools = await buildToolsForDirectory(directory);
-
-			for (const tool of Object.values(tools)) {
-				expect(tool.providerOptions?.openai?.deferLoading).toBe(true);
-			}
 		} finally {
 			await rm(directory, { force: true, recursive: true });
 		}

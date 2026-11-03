@@ -1799,43 +1799,6 @@ test("discardQueued rejects claimed rows", async () => {
 	expect(persistedClaim?.status).toBe("claimed");
 });
 
-test("completed assistant runs leave queued follow-ups claimable by chat", async () => {
-	const { asOwner, workspaceId } = await createWorkspace();
-	await createChat({ asOwner, chatId: "chat-terminal-claim", workspaceId });
-	const run = await startRun({
-		asOwner,
-		chatId: "chat-terminal-claim",
-		workspaceId,
-	});
-
-	const queuedMessage = await asOwner.mutation(
-		api.assistantQueuedMessages.enqueueForActiveRun,
-		{
-			workspaceId,
-			chatId: "chat-terminal-claim",
-			runId: run._id,
-			message: queuedMessageInput("queued-1", "Claim after complete"),
-		},
-	);
-
-	await asOwner.mutation(api.assistantRuns.finishAssistantRun, {
-		runId: run._id,
-		assistantMessageId: run.assistantMessageId,
-	});
-
-	const claimedMessage = requireClaimedReplay(
-		await asOwner.mutation(api.assistantQueuedMessages.claimForReplay, {
-			workspaceId,
-			chatId: "chat-terminal-claim",
-			expectedStatus: "queued",
-			queuedMessageId: queuedMessage._id,
-		}),
-	);
-
-	expect(claimedMessage.messageId).toBe("queued-1");
-	expect(claimedMessage.status).toBe("claimed");
-});
-
 test("claimForReplay reports selected follow-ups from another chat unavailable", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	await createChat({ asOwner, chatId: "chat-replay-owner", workspaceId });

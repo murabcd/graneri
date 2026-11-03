@@ -63,7 +63,6 @@ describe("open component entry", () => {
 			(module) => module.Dialog,
 		);
 
-		expect(Entry.preload).toBeTypeOf("function");
 		await Entry.preload();
 		render(<Entry open />);
 

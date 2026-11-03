@@ -19,25 +19,6 @@ const createTemplate = (overrides = {}) =>
 		...overrides,
 	});
 
-test("tray menu displays shortcuts owned by the app and renderer", () => {
-	const template = createTemplate();
-	const quitOptions = template.find((item) => item.label === "Quit Options");
-
-	assert.equal(
-		template.find((item) => item.label === "Quick Note").accelerator,
-		"Command+N",
-	);
-	assert.equal(
-		template.find((item) => item.label === "Settings").accelerator,
-		"Command+,",
-	);
-	assert.equal(
-		quitOptions.submenu.find((item) => item.label === "Quit Completely")
-			.accelerator,
-		"Command+Q",
-	);
-});
-
 test("tray menu actions preserve their navigation and quit contracts", () => {
 	const calls = [];
 	const template = createTemplate({

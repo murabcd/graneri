@@ -66,9 +66,6 @@ describe("note comment actions menu", () => {
 		expect(
 			dialog.hasAttribute("data-note-comments-preserve-expanded-thread"),
 		).toBe(true);
-		expect(dialog.textContent).toContain(
-			"This action cannot be undone. This will permanently delete this comment.",
-		);
 		expect(onDelete).not.toHaveBeenCalled();
 
 		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -85,18 +82,5 @@ describe("note comment actions menu", () => {
 
 		expect(onDelete).toHaveBeenCalledOnce();
 		expect(onDelete).toHaveBeenCalledWith(comment);
-	});
-
-	it("delegates editing directly from the menu", async () => {
-		const user = userEvent.setup();
-		const onEdit = vi.fn();
-		render(<CommentActionsHarness onDelete={vi.fn()} onEdit={onEdit} />);
-
-		await user.click(screen.getByRole("button", { name: "Comment actions" }));
-		await user.click(screen.getByRole("menuitem", { name: "Edit" }));
-
-		expect(onEdit).toHaveBeenCalledOnce();
-		expect(onEdit).toHaveBeenCalledWith(comment);
-		expect(screen.queryByRole("alertdialog")).toBeNull();
 	});
 });

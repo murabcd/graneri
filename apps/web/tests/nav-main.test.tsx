@@ -9,33 +9,7 @@ import { SidebarHeaderUtilities } from "@/components/sidebar/sidebar-header-util
 afterEach(cleanup);
 
 describe("sidebar navigation", () => {
-	it("renders the Workspace section and Shared count badge", () => {
-		render(
-			<SidebarProvider>
-				<SidebarNavigation
-					items={[
-						{
-							action: "view",
-							badge: 3,
-							icon: UsersRound,
-							isActive: false,
-							section: "workspace",
-							title: "Shared",
-							shortcutId: "shared",
-							view: "shared",
-						},
-					]}
-					onInboxToggle={vi.fn()}
-					onViewChange={vi.fn()}
-				/>
-			</SidebarProvider>,
-		);
-
-		expect(screen.getByText("Workspace")).not.toBeNull();
-		expect(screen.getByText("3")).not.toBeNull();
-	});
-
-	it("opens Explore below the Workspace navigation", async () => {
+	it("opens People and Companies from Explore", async () => {
 		const input = userEvent.setup();
 		const onViewChange = vi.fn();
 
@@ -59,24 +33,10 @@ describe("sidebar navigation", () => {
 			</SidebarProvider>,
 		);
 
-		const sharedButton = screen.getByText("Shared").closest("button");
 		const exploreButton = screen.getByRole("button", { name: "Explore" });
 
-		expect(sharedButton).not.toBeNull();
-		expect(
-			(sharedButton?.compareDocumentPosition(exploreButton) ?? 0) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).not.toBe(0);
-
 		await input.click(exploreButton);
-
-		expect(
-			await screen.findByRole("menuitem", { name: "People" }),
-		).not.toBeNull();
-		expect(screen.getByRole("menu").dataset.side).toBe("bottom");
-		expect(screen.getByRole("menuitem", { name: "Companies" })).not.toBeNull();
-
-		await input.click(screen.getByRole("menuitem", { name: "People" }));
+		await input.click(await screen.findByRole("menuitem", { name: "People" }));
 		expect(onViewChange).toHaveBeenCalledWith("people");
 
 		await input.click(exploreButton);

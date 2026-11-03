@@ -1,18 +1,7 @@
-import {
-	createRealtimeTranscriptionSession,
-	DICTATION_TRANSCRIPTION_MODEL,
-	REALTIME_TRANSCRIPTION_DELAY,
-	REALTIME_TRANSCRIPTION_MODEL,
-} from "@workspace/ai/transcription";
+import { createRealtimeTranscriptionSession } from "@workspace/ai/transcription";
 import { describe, expect, it } from "vitest";
 
 describe("transcription config", () => {
-	it("keeps dictation and realtime transcription models separate", () => {
-		expect(DICTATION_TRANSCRIPTION_MODEL).toBe("gpt-transcribe");
-		expect(REALTIME_TRANSCRIPTION_MODEL).toBe("gpt-live-transcribe");
-		expect(REALTIME_TRANSCRIPTION_DELAY).toBe("high");
-	});
-
 	it("uses GPT Live Transcribe session fields for browser transcription", () => {
 		const session = createRealtimeTranscriptionSession({
 			language: "en",

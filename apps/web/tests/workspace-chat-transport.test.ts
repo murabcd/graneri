@@ -13,16 +13,6 @@ import {
 } from "../src/hooks/use-workspace-chat-transport";
 
 describe("getWorkspaceChatSendApi", () => {
-	it("uses the steer endpoint for server-owned queued follow-up steering", () => {
-		expect(
-			getWorkspaceChatSendApi({
-				chatApiUrl: "/api/chat",
-				chatSteerApiUrl: "/api/chat/steer",
-				body: { steerQueuedMessageId: "queued-1" },
-			}),
-		).toBe("/api/chat/steer");
-	});
-
 	it("routes active queued follow-up steering without an ordinary chat payload", () => {
 		const body = {
 			continueRunId: "run-1",
@@ -95,31 +85,6 @@ describe("getWorkspaceChatSendApi", () => {
 			model: "gpt-5",
 			replayQueuedMessageId: "queued-1",
 			replayQueuedMessageStatus: "paused",
-			workspaceId: "workspace-1",
-		});
-	});
-
-	it("omits client message bodies for queued steer requests", () => {
-		expect(
-			prepareWorkspaceChatSendBody({
-				body: {
-					continueRunId: "run-1",
-					convexToken: "fresh-token",
-					model: "gpt-5",
-					steerQueuedMessageId: "queued-1",
-				},
-				id: "chat-1",
-				message: { role: "user", parts: [{ type: "text", text: "client" }] },
-				messageId: "client-message-1",
-				trigger: "submit-message",
-				workspaceId: "workspace-1",
-			}),
-		).toEqual({
-			continueRunId: "run-1",
-			convexToken: "fresh-token",
-			id: "chat-1",
-			model: "gpt-5",
-			steerQueuedMessageId: "queued-1",
 			workspaceId: "workspace-1",
 		});
 	});

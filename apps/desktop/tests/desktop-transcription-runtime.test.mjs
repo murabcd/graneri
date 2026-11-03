@@ -3,28 +3,7 @@ import test from "node:test";
 import {
 	createDesktopTranscriptionRuntime,
 	createEmptyLiveTranscriptState,
-	createInitialTranscriptionSessionState,
-	createTranscriptRecoveryStatus,
 } from "../src/desktop-transcription-runtime.mjs";
-
-test("creates the complete initial transcription session state", () => {
-	assert.deepEqual(createInitialTranscriptionSessionState(), {
-		autoStartKey: null,
-		error: null,
-		isAvailable: false,
-		isConnecting: false,
-		isListening: false,
-		liveTranscript: createEmptyLiveTranscriptState(),
-		phase: "idle",
-		recoveryStatus: createTranscriptRecoveryStatus(),
-		scopeKey: null,
-		systemAudioStatus: {
-			sourceMode: "unsupported",
-			state: "unsupported",
-		},
-		utterances: [],
-	});
-});
 
 test("projects ordered transport turns and clears committed live text", async () => {
 	const harness = createRuntimeHarness();

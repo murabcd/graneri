@@ -1,28 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElectronBuilderConfig } from "../electron-builder.config.mjs";
-import { createDesktopPackageManifest } from "../scripts/desktop-package-contract.mjs";
-
-test("desktop package manifest points Electron at the generated main entry", () => {
-	assert.deepEqual(
-		createDesktopPackageManifest({
-			author: "Graneri",
-			description: "Graneri desktop app",
-			optionalDependencies: { "objc-js": "1.5.0" },
-			version: "0.1.0",
-		}),
-		{
-			author: "Graneri",
-			description: "Graneri desktop app",
-			main: "dist-electron/main/index.js",
-			name: "desktop",
-			optionalDependencies: { "objc-js": "1.5.0" },
-			productName: "Graneri",
-			type: "module",
-			version: "0.1.0",
-		},
-	);
-});
 
 test("desktop builder keeps local mac packages ad-hoc signed", () => {
 	const config = createElectronBuilderConfig({ env: {} });

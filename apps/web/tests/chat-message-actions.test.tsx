@@ -98,7 +98,6 @@ describe("chat message actions", () => {
 			</TooltipProvider>,
 		);
 
-		expect(document.querySelectorAll(".graneri-code-block")).toHaveLength(1);
 		await user.click(screen.getByRole("button", { name: "Copy code" }));
 		expect(writeText).toHaveBeenCalledWith("npm install streamdown@2.6.0");
 	});

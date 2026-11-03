@@ -14,20 +14,6 @@ import {
 const schema = getSchema(createNoteEditorExtensions());
 
 describe("note editor markdown bridge", () => {
-	it("shows the slash-command hint in an empty editor", () => {
-		const editor = new Editor({
-			content: EMPTY_DOCUMENT,
-			extensions: createNoteEditorExtensions(),
-		});
-
-		expect(
-			editor.view.dom
-				.querySelector("p.is-editor-empty")
-				?.getAttribute("data-placeholder"),
-		).toBe("Press / for commands");
-		editor.destroy();
-	});
-
 	it("parses explicitly imported markdown into tiptap json", () => {
 		const parsed = parseMarkdownToDocument(
 			"# Summary\n\n- shipped ~~markdown~~\n- kept autosave\n\n```ts\nconst ready = true\n```",

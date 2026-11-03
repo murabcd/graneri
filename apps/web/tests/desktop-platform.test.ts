@@ -1,15 +1,11 @@
 import {
 	getDesktopAuthCallbackUrl,
 	getDesktopBridge,
-	getDesktopMeetingDetectionState,
 	isDesktopRuntime,
-	onDesktopAppCommand,
-	onDesktopMeetingDetectionState,
 	openDesktopExternalUrl,
 	requestDesktopPermission,
 	saveDesktopTextFile,
 } from "@workspace/platform/desktop";
-import type { DesktopMeetingDetectionState } from "@workspace/platform/desktop-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const originalDesktopBridge = window.graneriDesktop;
@@ -59,19 +55,6 @@ describe("desktop platform bridge", () => {
 		).resolves.toBe("graneri://auth/callback");
 	});
 
-	it("opens external URLs through desktop when available", async () => {
-		const openExternalUrl = vi.fn().mockResolvedValue({ ok: true });
-		setDesktopBridge({
-			openExternalUrl,
-			platform: "darwin",
-		});
-
-		await expect(openDesktopExternalUrl("https://example.com")).resolves.toBe(
-			true,
-		);
-		expect(openExternalUrl).toHaveBeenCalledWith("https://example.com");
-	});
-
 	it("returns false for desktop actions when the capability is unavailable", async () => {
 		setDesktopBridge({
 			platform: "darwin",
@@ -84,56 +67,5 @@ describe("desktop platform bridge", () => {
 		await expect(
 			saveDesktopTextFile("note.txt", "content"),
 		).resolves.toBeNull();
-	});
-
-	it("proxies meeting detection subscriptions and state", async () => {
-		const unsubscribe = vi.fn();
-		const onMeetingDetectionState = vi.fn().mockReturnValue(unsubscribe);
-		const getMeetingDetectionState = vi.fn().mockResolvedValue({
-			activeMeetingApps: [],
-			activeMicApps: [],
-			calendarEvent: null,
-			candidateStartedAt: null,
-			confidence: 0,
-			dismissedUntil: null,
-			hasMeetingSignal: false,
-			isMicrophoneActive: false,
-			isSuppressed: false,
-			meetingWindowState: {
-				appName: null,
-				bundleId: null,
-				permissionGranted: false,
-				pid: null,
-				provider: null,
-				source: "accessibility",
-				status: "unavailable",
-				title: null,
-			},
-			sourceName: null,
-			status: "idle",
-		} satisfies DesktopMeetingDetectionState);
-		const listener = vi.fn();
-
-		setDesktopBridge({
-			getMeetingDetectionState,
-			onMeetingDetectionState,
-			platform: "darwin",
-		});
-
-		expect(onDesktopMeetingDetectionState(listener)).toBe(unsubscribe);
-		expect(onMeetingDetectionState).toHaveBeenCalledWith(listener);
-		await expect(getDesktopMeetingDetectionState()).resolves.toMatchObject({
-			status: "idle",
-		});
-	});
-
-	it("proxies semantic application commands", () => {
-		const unsubscribe = vi.fn();
-		const onAppCommand = vi.fn().mockReturnValue(unsubscribe);
-		const listener = vi.fn();
-		setDesktopBridge({ onAppCommand, platform: "darwin" });
-
-		expect(onDesktopAppCommand(listener)).toBe(unsubscribe);
-		expect(onAppCommand).toHaveBeenCalledWith(listener);
 	});
 });

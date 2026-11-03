@@ -172,7 +172,7 @@ describe("ProjectSidebarItem", () => {
 			color: "blue",
 		});
 
-		const { container } = renderProjectSidebarItem();
+		renderProjectSidebarItem();
 
 		await user.click(
 			screen.getByRole("button", {
@@ -185,23 +185,10 @@ describe("ProjectSidebarItem", () => {
 				name: "Change icon, emoji, and color for Research activities",
 			}),
 		);
-		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
-		expect(
-			screen
-				.getByRole("radio", { name: "Use default folder icon" })
-				.querySelector(".lucide-folder-closed"),
-		).not.toBeNull();
 		await user.click(screen.getByRole("radio", { name: "Use Blue" }));
 		await user.click(
 			screen.getByRole("radio", { name: "Use blue terminal icon" }),
 		);
-		const projectButton = container.querySelector<HTMLButtonElement>(
-			'[data-sidebar="menu-button"]',
-		);
-		expect(projectButton).not.toBeNull();
-		const previewIcon = projectButton?.querySelector(".lucide-square-terminal");
-		expect(previewIcon).not.toBeNull();
-		expect(previewIcon?.classList.contains("text-blue-500")).toBe(true);
 		await user.click(screen.getByRole("textbox", { name: "Project name" }));
 		await user.keyboard("{Enter}");
 

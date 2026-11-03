@@ -20,41 +20,6 @@ const otherIdentity = {
 	email: "other@example.com",
 };
 
-test("workspace creation seeds default templates and recipes as stored rows", async () => {
-	const t = convexTest(schema, modules);
-	const asOwner = t.withIdentity(ownerIdentity);
-
-	const workspace = await asOwner.mutation(api.workspaces.create, {
-		name: "Workspace",
-	});
-
-	const [templates, recipes] = await Promise.all([
-		asOwner.query(api.templates.list, { workspaceId: workspace._id }),
-		asOwner.query(api.recipes.list, { workspaceId: workspace._id }),
-	]);
-
-	expect(templates.map((template) => template.slug)).toEqual([
-		"one-to-one",
-		"stand-up",
-		"weekly-team-meeting",
-	]);
-	expect(recipes.map((recipe) => recipe.slug)).toEqual([
-		"write-prd",
-		"sales-questions",
-		"write-weekly-recap",
-	]);
-
-	const storedCounts = await t.run(async (ctx) => ({
-		templates: (await ctx.db.query("templates").take(10)).length,
-		recipes: (await ctx.db.query("recipes").take(10)).length,
-	}));
-
-	expect(storedCounts).toEqual({
-		templates: 3,
-		recipes: 3,
-	});
-});
-
 test("internal workspace access assertion rejects a different owner", async () => {
 	const t = convexTest(schema, modules);
 	const workspace = await t

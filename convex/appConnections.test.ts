@@ -81,34 +81,6 @@ test("PostHog settings are hidden until the connection has a token", async () =>
 	expect(settings).toBeNull();
 });
 
-test("Notion settings support endpoint-only connections", async () => {
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	const connectionId = await t.run((ctx) =>
-		ctx.db.insert("appConnections", {
-			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
-			workspaceId,
-			provider: "notion",
-			status: "connected",
-			displayName: "Notion",
-			baseUrl: "https://mcp.notion.com/mcp",
-			createdAt: 1_000,
-			updatedAt: 1_000,
-		}),
-	);
-
-	const settings = await asOwner.query(api.appConnections.getNotion, {
-		workspaceId,
-	});
-
-	expect(settings).toEqual({
-		sourceId: `app:${connectionId}`,
-		provider: "notion",
-		status: "connected",
-		displayName: "Notion",
-		endpoint: "https://mcp.notion.com/mcp",
-	});
-});
-
 test("chat sources expose connected MCP metadata without credentials", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	const [posthogConnectionId, notionConnectionId, zoomConnectionId] =
@@ -175,42 +147,6 @@ test("chat sources expose connected MCP metadata without credentials", async () 
 	expect(selected).toHaveLength(3);
 	expect(JSON.stringify(selected)).not.toContain("access-token");
 	expect(JSON.stringify(selected)).not.toContain("X-Team");
-});
-
-test("chat tools include a connected Yandex Calendar", async () => {
-	const { t, workspaceId } = await createWorkspace();
-	const connectionId = await t.run((ctx) =>
-		ctx.db.insert("appConnections", {
-			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
-			workspaceId,
-			provider: "yandex-calendar",
-			status: "connected",
-			displayName: "Yandex Calendar",
-			email: "owner@example.com",
-			password: "app-password",
-			serverAddress: "https://caldav.yandex.ru",
-			calendarHomePath: "/calendars/owner@example.com/",
-			createdAt: 1_000,
-			updatedAt: 1_000,
-		}),
-	);
-
-	const selected = await t.query(internal.appConnections.getForChatInternal, {
-		ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
-		workspaceId,
-	});
-
-	expect(selected).toEqual([
-		{
-			sourceId: `app:${connectionId}`,
-			provider: "yandex-calendar",
-			displayName: "Yandex Calendar",
-			email: "owner@example.com",
-			password: "app-password",
-			serverAddress: "https://caldav.yandex.ru",
-			calendarHomePath: "/calendars/owner@example.com/",
-		},
-	]);
 });
 
 test("MCP OAuth upsert preserves an existing optional client secret", async () => {

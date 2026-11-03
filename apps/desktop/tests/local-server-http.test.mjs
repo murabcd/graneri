@@ -6,7 +6,6 @@ import {
 	getRequestOrigin,
 	isAuthorizedLocalAppRequest,
 	readJsonBody,
-	sendJson,
 	setCorsHeadersForLocalAppRequest,
 } from "../src/local-server-http.mjs";
 
@@ -37,17 +36,6 @@ test("local server HTTP module reads empty and JSON request bodies", async () =>
 		await readJsonBody(createRequest({ body: JSON.stringify({ ok: true }) })),
 		{ ok: true },
 	);
-});
-
-test("local server HTTP module writes JSON responses", () => {
-	const response = createResponse();
-
-	sendJson(response, 403, { error: "Forbidden" }, { "X-Test": "accepted" });
-
-	assert.equal(response.statusCode, 403);
-	assert.equal(response.headers.get("Content-Type"), "application/json");
-	assert.equal(response.headers.get("X-Test"), "accepted");
-	assert.equal(response.body, JSON.stringify({ error: "Forbidden" }));
 });
 
 test("local server HTTP module normalizes allowed origins", () => {

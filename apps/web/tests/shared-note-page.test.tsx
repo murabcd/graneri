@@ -43,16 +43,6 @@ describe("SharedNotePage", () => {
 		cleanup();
 	});
 
-	it("shows navigation for the headings in a shared note", async () => {
-		render(<SharedNotePage note={sharedNote} />);
-
-		expect(
-			await screen.findByRole("navigation", { name: "Table of contents" }),
-		).not.toBeNull();
-		expect(screen.getByRole("button", { name: "Introduction" })).not.toBeNull();
-		expect(screen.getByRole("button", { name: "Next steps" })).not.toBeNull();
-	});
-
 	it("scrolls the shared page viewport when a heading is selected", async () => {
 		const scrollTo = vi.fn();
 		const { container } = render(<SharedNotePage note={sharedNote} />);

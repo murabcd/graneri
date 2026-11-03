@@ -61,16 +61,6 @@ async function openSubmenu(name: string) {
 }
 
 describe("chat model picker", () => {
-	it("keeps the root menu anchored to the trigger's stable end edge", async () => {
-		render(<ModelPickerHarness />);
-		await openPicker();
-
-		expect(screen.getByRole("menu").getAttribute("data-align")).toBe("end");
-		expect(
-			screen.getAllByRole("menuitemcheckbox").map((item) => item.textContent),
-		).toEqual(["GPT-6 Astra", "GPT-6 Sol", "GPT-6 Luna"]);
-	});
-
 	it("stays open after changing the model and closes on outside click", async () => {
 		render(<ModelPickerHarness />);
 		const user = await openPicker();

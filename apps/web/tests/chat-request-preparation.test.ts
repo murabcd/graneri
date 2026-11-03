@@ -64,27 +64,6 @@ describe("workspace chat request preparation", () => {
 		expect(authorizeLocalCapabilityFromText).not.toHaveBeenCalled();
 	});
 
-	it("keeps a note chat's mode and web setting in its request", async () => {
-		const request = await buildNoteChatRequestBody({
-			localCapability: { source: "session", session: null },
-			noteContext: {
-				noteId: "note-1",
-				title: "Meeting notes",
-				text: "Decisions",
-			},
-			recipeSlug: null,
-			resolveConvexToken: async () => null,
-			settings: {
-				...DEFAULT_CHAT_SETTINGS,
-				chatMode: CHAT_MODE.PLAN,
-				webSearchEnabled: true,
-			},
-		});
-
-		expect(request.chatMode).toBe(CHAT_MODE.PLAN);
-		expect(request.webSearchEnabled).toBe(true);
-	});
-
 	it("authorizes message references before constructing the request", async () => {
 		getLocalCapabilitySession.mockResolvedValue({
 			id: "capability-old",

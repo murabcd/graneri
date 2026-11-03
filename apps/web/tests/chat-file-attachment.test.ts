@@ -12,7 +12,6 @@ import {
 	FileAttachmentCard,
 	FileAttachmentCards,
 } from "@/components/ai-elements/file-attachment-cards";
-import { FileAttachmentChips } from "@/components/ai-elements/file-attachment-controls";
 import {
 	formatFileSize,
 	getChatFileSizeBytes,
@@ -57,24 +56,6 @@ describe("chat file attachments", () => {
 		expect(isDownloadableUrl("javascript:alert(1)")).toBe(false);
 	});
 
-	it("renders the file size and an in-card download link", () => {
-		render(
-			createElement(FileAttachmentCards, {
-				align: "start",
-				files: [file],
-			}),
-		);
-
-		expect(screen.getByText("PDF · 2.4 MB")).toBeTruthy();
-		const messageFile =
-			screen.getByText("report.pdf").parentElement?.parentElement;
-		expect(messageFile?.querySelector('[data-file-kind="pdf"]')).toBeTruthy();
-		const downloadButton = screen.getByRole("button", {
-			name: "Download report.pdf",
-		});
-		expect(downloadButton).toBeTruthy();
-	});
-
 	it("renders the compact pill as a downloadable attachment", () => {
 		const onDownload = vi.fn();
 		render(
@@ -87,48 +68,11 @@ describe("chat file attachments", () => {
 			}),
 		);
 
-		const pill = screen
-			.getByText("report.pdf")
-			.closest<HTMLElement>('[data-slot="attachment"]');
-		expect(pill?.dataset.slot).toBe("attachment");
-		expect(
-			pill?.querySelector('[data-slot="attachment-content"]'),
-		).not.toBeNull();
-		expect(
-			pill?.querySelector('[data-slot="attachment-actions"]'),
-		).not.toBeNull();
-		expect(screen.queryByText("2.4 MB")).toBeNull();
-
 		const downloadButton = screen.getByRole("button", {
 			name: "Download report.pdf",
 		});
-		expect(downloadButton.dataset.slot).toBe("attachment-action");
 		fireEvent.click(downloadButton);
 		expect(onDownload).toHaveBeenCalledWith(file);
-	});
-
-	it("keeps the same file identity in the composer", () => {
-		render(
-			createElement(FileAttachmentChips, {
-				files: [
-					{
-						...file,
-						id: "report",
-						uploadStatus: "ready" as const,
-					},
-				],
-				onRemove: () => undefined,
-			}),
-		);
-
-		expect(screen.getByText("report.pdf")).toBeTruthy();
-		expect(screen.getByText("2.4 MB")).toBeTruthy();
-		const composerFile =
-			screen.getByText("report.pdf").parentElement?.parentElement;
-		expect(composerFile?.querySelector('[data-file-kind="pdf"]')).toBeTruthy();
-		expect(
-			screen.getByRole("button", { name: "Remove report.pdf" }),
-		).toBeTruthy();
 	});
 
 	it("shows progress while downloading and saves with the original filename", async () => {

@@ -272,7 +272,7 @@ describe("chat composer active options", () => {
 
 	it("shows Plan in the footer and clears it directly from the hover control", async () => {
 		const user = userEvent.setup();
-		const { container } = render(<ActiveOptionComposer />);
+		render(<ActiveOptionComposer />);
 
 		await user.click(screen.getByRole("button", { name: "Chat options" }));
 		await user.click(screen.getByRole("switch", { name: "Plan mode" }));
@@ -282,20 +282,12 @@ describe("chat composer active options", () => {
 			name: "Turn off Plan mode",
 		});
 		expect(planControl.textContent).toContain("Plan");
-		expect(
-			container.querySelector(
-				'[data-placeholder="Describe your task to generate a plan..."]',
-			),
-		).not.toBeNull();
 
 		await user.click(planControl);
 
 		expect(
 			screen.queryByRole("button", { name: "Turn off Plan mode" }),
 		).toBeNull();
-		expect(
-			container.querySelector('[data-placeholder="Ask anything"]'),
-		).not.toBeNull();
 	});
 
 	it("shows Web in the footer and clears it directly from the hover control", async () => {

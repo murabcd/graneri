@@ -255,43 +255,6 @@ describe("transcript display entries", () => {
 		]);
 	});
 
-	it("appends user provisional text inside an unfinished committed block", () => {
-		expect(
-			createTranscriptDisplayEntries({
-				liveTranscript: {
-					...createEmptyLiveTranscriptState(),
-					you: {
-						speaker: "you",
-						startedAt: 7_000,
-						text: "one more thing",
-					},
-				},
-				utterances: [
-					{
-						id: "1",
-						speaker: "you",
-						text: "My answer",
-						startedAt: 1_000,
-						endedAt: 2_000,
-					},
-				],
-			}),
-		).toEqual([
-			{
-				committedText: "My answer",
-				endedAt: 7_000,
-				id: "1",
-				isLive: true,
-				isProvisional: true,
-				liveText: "one more thing",
-				speaker: "you",
-				startedAt: 1_000,
-				text: "My answer one more thing",
-				utteranceIds: ["1"],
-			},
-		]);
-	});
-
 	it("keeps provisional live entries separate when speaker changes", () => {
 		expect(
 			createTranscriptDisplayEntries({

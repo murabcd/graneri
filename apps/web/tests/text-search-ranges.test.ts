@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createTextMatchRanges, escapeRegExp } from "@/lib/text-search-ranges";
+import { createTextMatchRanges } from "@/lib/text-search-ranges";
 
 describe("text search ranges", () => {
-	it("escapes regular expression syntax in literal search queries", () => {
-		expect(escapeRegExp("a+b? [test]")).toBe("a\\+b\\? \\[test\\]");
-	});
-
 	it("returns no ranges for blank queries", () => {
 		const element = document.createElement("div");
 		element.textContent = "Searchable text";

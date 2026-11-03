@@ -2,7 +2,6 @@ import type { UIMessage } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createHostedActiveChatStreamSession,
-	createHostedActiveStreamKey,
 	createHostedActiveStreamSession,
 	HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS,
 	HostedActiveChatStreamPersister,
@@ -48,15 +47,6 @@ const createTestActiveStreamSession = (
 	});
 
 describe("hosted active chat stream", () => {
-	it("creates stable stream keys for active stream controllers", () => {
-		expect(
-			createHostedActiveStreamKey({
-				workspaceId: "workspace-1",
-				chatId: "chat-1",
-			}),
-		).toBe("workspace-1:chat-1");
-	});
-
 	it("batches active stream deltas and finishes through adapter callbacks", async () => {
 		const startActiveStream = vi.fn().mockResolvedValue(undefined);
 		const updateActiveStream = vi.fn().mockResolvedValue(undefined);

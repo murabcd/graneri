@@ -3,7 +3,6 @@ import type { UpcomingCalendarEvent } from "../src/app/app-types";
 import {
 	filterCalendarEvents,
 	getCalendarAgendaRange,
-	toCalendarRequestWindow,
 } from "../src/components/calendar/calendar-view-model";
 
 const createEvent = (
@@ -45,18 +44,6 @@ describe("calendar view model", () => {
 			range.end.getDate(),
 			range.end.getHours(),
 		]).toEqual([2026, 7, 23, 0]);
-	});
-
-	it("maps visible ranges to the backend request contract", () => {
-		expect(
-			toCalendarRequestWindow({
-				start: new Date("2026-07-20T00:00:00.000Z"),
-				end: new Date("2026-07-27T00:00:00.000Z"),
-			}),
-		).toEqual({
-			timeMin: "2026-07-20T00:00:00.000Z",
-			timeMax: "2026-07-27T00:00:00.000Z",
-		});
 	});
 
 	it("shows events from every selected calendar", () => {

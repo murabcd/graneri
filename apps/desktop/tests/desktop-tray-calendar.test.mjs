@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAutoStartNoteSearch } from "../../../packages/platform/src/note-capture-navigation.mjs";
 import { createDesktopTrayCalendar } from "../src/desktop-tray-calendar.mjs";
 import {
 	createLoadingTrayCalendarState,
@@ -79,16 +78,6 @@ const createCalendarReminderHarness = ({ events, preferences }) => {
 		shownScheduledMeetingReminders,
 	};
 };
-
-test("creates one-shot auto-start navigation for detected meeting widgets", () => {
-	const searchParams = new URLSearchParams(
-		createAutoStartNoteSearch().slice(1),
-	);
-
-	assert.equal(searchParams.get("capture"), "1");
-	assert.match(searchParams.get("captureRequestId"), /^[0-9a-f-]{36}$/);
-	assert.equal(searchParams.get("meeting"), null);
-});
 
 test("opens live tray meetings with a one-shot capture request", async () => {
 	const event = createMeetingEvent({

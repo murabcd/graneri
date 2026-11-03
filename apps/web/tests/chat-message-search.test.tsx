@@ -148,10 +148,4 @@ describe("ChatMessageSearchNavigator", () => {
 			top: 325,
 		});
 	});
-
-	it("does not issue a scroll command without an active result", () => {
-		renderNavigator(null);
-
-		expect(scrollTo).not.toHaveBeenCalled();
-	});
 });

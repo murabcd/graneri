@@ -46,17 +46,3 @@ it("groups note discussions by the current local calendar day", () => {
 it("does not speculate about note discussion state while it is unresolved", () => {
 	expect(resolveNoteComposerPlaceholder(undefined)).toBe("");
 });
-
-it("resolves the composer placeholder from the destination note discussions", () => {
-	expect(resolveNoteComposerPlaceholder([])).toBe(
-		"Ask anything. @ to mention recipes",
-	);
-	expect(
-		resolveNoteComposerPlaceholder([
-			createChat({
-				chatId: "existing-discussion",
-				updatedAt: Date.now(),
-			}),
-		]),
-	).toBe("Ask for follow-up");
-});

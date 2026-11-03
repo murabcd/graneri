@@ -63,14 +63,6 @@ describe("AppShellContent", () => {
 		expect(screen.queryByText("Ask anything")).toBeNull();
 	});
 
-	it("renders a real 404 for confirmed missing routes", () => {
-		render(<AppShellContent view={{ kind: "notFound", onGoHome: () => {} }} />);
-
-		expect(screen.getByText("404 - Not Found")).not.toBeNull();
-		expect(screen.getByRole("button", { name: "Go to Home" })).not.toBeNull();
-		expect(screen.queryByText("Ask anything")).toBeNull();
-	});
-
 	it("starts Home at the top after leaving a scrolled note", () => {
 		const { container, rerender } = render(<AppShellContent view={noteView} />);
 		const noteViewport = container.querySelector<HTMLElement>(

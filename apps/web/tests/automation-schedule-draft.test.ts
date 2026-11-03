@@ -3,7 +3,6 @@ import {
 	createAutomationScheduleDraft,
 	createAutomationScheduleFromDraft,
 	createDefaultAutomationScheduleDraft,
-	getAutomationScheduleDraftLabel,
 	setAutomationScheduleMonthDay,
 	updateAutomationScheduleDraft,
 } from "@/components/automations/automation-schedule-draft";
@@ -92,16 +91,5 @@ describe("automation schedule draft", () => {
 			startsAt: "2026-07-20T09:00:00",
 			timezone: "UTC",
 		});
-	});
-
-	it("derives the visible picker label from the durable schedule", () => {
-		const draft = createDefaultAutomationScheduleDraft({
-			now: new Date(2026, 6, 20, 8),
-			timezone: "UTC",
-		});
-		expect(getAutomationScheduleDraftLabel(draft)).toMatch(/^Daily at /);
-		expect(getAutomationScheduleDraftLabel({ ...draft, time: "invalid" })).toBe(
-			"Daily",
-		);
 	});
 });

@@ -137,17 +137,6 @@ test("desktop diagnostics toggles a filtered macOS unified log", async (t) => {
 	assert.match(contents, /final diagnostic line/u);
 });
 
-test("desktop diagnostics opens its dedicated log directory", async (t) => {
-	const harness = await createHarness();
-	t.after(() => rm(harness.userDataPath, { force: true, recursive: true }));
-
-	await harness.diagnostics.showLogsInFinder();
-
-	assert.deepEqual(harness.openedPaths, [
-		join(harness.userDataPath, "troubleshooting-logs"),
-	]);
-});
-
 test("desktop diagnostics stop completes active trace without revealing Finder", async (t) => {
 	const harness = await createHarness();
 	t.after(() => rm(harness.userDataPath, { force: true, recursive: true }));

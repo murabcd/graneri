@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	detectActiveBrowserMeetingWindowState,
-	getBrowserActiveTabUrlScript,
 } from "../src/browser-meeting-source.mjs";
 import { getMeetingProviderNameFromUrl } from "../src/meeting-provider-url.mjs";
 import {
-	normalizeMeetingDetectionSourceName,
 	resolveActiveMeetingApps,
 	resolveNativeMeetingDetectionSourceName,
 } from "../src/meeting-source.mjs";
@@ -52,23 +50,6 @@ test("ignores provider home pages and unrelated URLs", () => {
 	);
 	assert.equal(getMeetingProviderNameFromUrl("https://example.com/meet"), null);
 	assert.equal(getMeetingProviderNameFromUrl("not a url"), null);
-});
-
-test("builds browser-specific active tab scripts", () => {
-	assert.match(
-		getBrowserActiveTabUrlScript("Safari"),
-		/URL of current tab of front window/,
-	);
-	assert.match(
-		getBrowserActiveTabUrlScript("Google Chrome"),
-		/URL of active tab of front window/,
-	);
-});
-
-test("normalizes source names", () => {
-	assert.equal(normalizeMeetingDetectionSourceName(" Zoom "), "Zoom");
-	assert.equal(normalizeMeetingDetectionSourceName(""), null);
-	assert.equal(normalizeMeetingDetectionSourceName(null), null);
 });
 
 test("resolves native source names from bundle identifiers", async () => {

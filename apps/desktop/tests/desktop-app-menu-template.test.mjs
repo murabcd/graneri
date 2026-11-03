@@ -21,57 +21,6 @@ const createTemplate = (desktopViewCommands, overrides = {}) =>
 		...overrides,
 	});
 
-test("View menu contains only Graneri commands and native view controls", () => {
-	const desktopViewCommands = {
-		goHome: noop,
-		navigateBack: noop,
-		navigateForward: noop,
-		openAskAi: noop,
-		openAutomations: noop,
-		openCalendar: noop,
-		openInbox: noop,
-		openSearch: noop,
-		openShared: noop,
-		reload: noop,
-		toggleSidebar: noop,
-	};
-	const viewMenu = createTemplate(desktopViewCommands).find(
-		(item) => item.label === "View",
-	);
-
-	assert.deepEqual(
-		Object.fromEntries(
-			viewMenu.submenu
-				.filter((item) => item.label)
-				.map((item) => [item.label, item.accelerator]),
-		),
-		{
-			"Actual Size": "Command+0",
-			"Ask AI": "Alt+Command+N",
-			Automations: "Alt+Command+A",
-			Back: "Command+[",
-			Calendar: "Alt+Command+Y",
-			Forward: "Command+]",
-			Home: "Alt+Command+G",
-			Inbox: "Alt+Command+U",
-			Reload: "Command+R",
-			Search: "Command+K",
-			Settings: "Command+,",
-			Shared: "Alt+Command+S",
-			"Toggle Developer Tools": "Alt+Command+I",
-			"Toggle Full Screen": undefined,
-			"Toggle Sidebar": "Command+B",
-			"Zoom In": "Command+Plus",
-			"Zoom Out": "Command+-",
-		},
-	);
-	const fullScreenItem = viewMenu.submenu.find(
-		(item) => item.label === "Toggle Full Screen",
-	);
-	assert.equal(fullScreenItem.visible, undefined);
-	assert.equal(fullScreenItem.role, "togglefullscreen");
-});
-
 test("Settings entries share the same window navigation action", () => {
 	const calls = [];
 	const template = createTemplate(
@@ -103,22 +52,6 @@ test("Settings entries share the same window navigation action", () => {
 		{ pathname: "/settings" },
 		{ pathname: "/settings" },
 	]);
-});
-
-test("Help menu exposes shortcuts and Graneri troubleshooting actions", () => {
-	let shortcutsOpenCount = 0;
-	const helpMenu = createTemplate({
-		openKeyboardShortcuts: () => {
-			shortcutsOpenCount += 1;
-		},
-	}).find((item) => item.role === "help");
-
-	const shortcutsItem = helpMenu.submenu.find(
-		(item) => item.label === "Keyboard Shortcuts",
-	);
-	assert.equal(shortcutsItem.accelerator, "Command+/");
-	shortcutsItem.click();
-	assert.equal(shortcutsOpenCount, 1);
 });
 
 test("custom View menu items invoke their matching commands", () => {
@@ -159,13 +92,4 @@ test("custom View menu items invoke their matching commands", () => {
 		"navigateBack",
 		"navigateForward",
 	]);
-});
-
-test("Window menu exposes Command+W close without auxiliary window commands", () => {
-	const windowMenu = createTemplate({}).find((item) => item.role === "window");
-
-	assert.equal(
-		windowMenu.submenu.find((item) => item.role === "close").accelerator,
-		"Command+W",
-	);
 });

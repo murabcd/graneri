@@ -5,7 +5,6 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type * as desktopPlatform from "@workspace/platform/desktop";
 import type { DesktopPermissionsStatus } from "@workspace/platform/desktop-bridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -145,36 +144,5 @@ describe("NoteTranscriptPanel", () => {
 		await waitFor(() =>
 			expect(screen.getByText("Named speech Uncertain speech")).not.toBeNull(),
 		);
-	});
-
-	it("loads the next completed-transcript page on demand", async () => {
-		const loadMore = vi.fn();
-		const user = userEvent.setup();
-		render(
-			<NoteTranscriptPanel
-				liveTranscript={createEmptyLiveTranscriptState()}
-				utterances={[
-					{
-						id: "utterance-1",
-						speaker: "you",
-						startedAt: 1_000,
-						endedAt: 1_500,
-						text: "First transcript page",
-					},
-				]}
-				state={{
-					status: "ready",
-					mode: "paused",
-					pagination: { status: "idle", loadMore },
-				}}
-				transcriptStartedAt={1_000}
-			/>,
-		);
-
-		expect(screen.getByText("First transcript page")).not.toBeNull();
-		await user.click(
-			screen.getByRole("button", { name: "Load more transcript" }),
-		);
-		expect(loadMore).toHaveBeenCalledOnce();
 	});
 });

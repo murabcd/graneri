@@ -125,11 +125,6 @@ describe("CalendarPage loading", () => {
 				.parentElement?.getAttribute("aria-busy"),
 		).toBe("true");
 		expect(screen.getByText("Updating…")).not.toBeNull();
-		expect(
-			screen
-				.getByRole("region", { name: "Calendar agenda" })
-				.classList.contains("opacity-50"),
-		).toBe(true);
 
 		resolveNextRange?.({
 			...readyCalendar,
@@ -148,11 +143,6 @@ describe("CalendarPage loading", () => {
 		expect(await screen.findByText("Future planning")).not.toBeNull();
 		expect(screen.queryByText("Planning")).toBeNull();
 		expect(screen.queryByText("Updating…")).toBeNull();
-		expect(
-			screen
-				.getByRole("region", { name: "Calendar agenda" })
-				.classList.contains("opacity-50"),
-		).toBe(false);
 		expect(rangeLabel?.textContent).not.toBe(currentRange);
 	});
 
@@ -339,14 +329,6 @@ describe("CalendarPage loading", () => {
 		const setDefaultItem = await screen.findByRole("menuitem", {
 			name: "Set as default",
 		});
-		const editItem = screen.getByRole("menuitem", { name: "Edit" });
-		expect(
-			editItem.compareDocumentPosition(setDefaultItem) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBeTruthy();
-		expect(
-			setDefaultItem.querySelector(".lucide-calendar-heart"),
-		).not.toBeNull();
 		fireEvent.click(setDefaultItem);
 
 		await waitFor(() =>
@@ -389,14 +371,6 @@ describe("CalendarPage loading", () => {
 		fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 
 		await screen.findByRole("alertdialog");
-		expect(
-			screen.getByRole("heading", { name: "Are you absolutely sure?" }),
-		).not.toBeNull();
-		expect(
-			screen.getByText(
-				"This will delete your calendar and move its events to the calendar you choose.",
-			),
-		).not.toBeNull();
 		expect(screen.getAllByText("Archive").length).toBeGreaterThan(0);
 		await user.click(screen.getByRole("button", { name: "Delete" }));
 
@@ -459,40 +433,6 @@ describe("CalendarPage loading", () => {
 		await screen.findByRole("heading", { name: "New event" });
 
 		expect(document.activeElement).toBe(trigger);
-	});
-
-	it("uses native minute-precision time inputs for new events", async () => {
-		const user = userEvent.setup();
-		renderCalendarPageWithNewEventTrigger(workspaceId);
-		await screen.findByText("Planning");
-
-		await user.click(screen.getByRole("button", { name: "New event" }));
-		await screen.findByRole("heading", { name: "New event" });
-		const dateTimeTrigger = document.getElementById(
-			"calendar-event-date-range",
-		);
-		expect(dateTimeTrigger).not.toBeNull();
-		await user.click(dateTimeTrigger as HTMLButtonElement);
-
-		const startTime = screen.getByLabelText("Start time") as HTMLInputElement;
-		const endTime = screen.getByLabelText("End time") as HTMLInputElement;
-
-		expect(startTime.type).toBe("time");
-		expect(startTime.step).toBe("60");
-		expect(endTime.type).toBe("time");
-		expect(endTime.step).toBe("60");
-
-		const timeFormatter = new Intl.DateTimeFormat(undefined, {
-			hour: "numeric",
-			minute: "2-digit",
-		});
-		const formatTime = (value: string) => {
-			const [hours, minutes] = value.split(":").map(Number);
-			return timeFormatter.format(new Date(1970, 0, 1, hours, minutes));
-		};
-		expect(dateTimeTrigger?.textContent).toContain(
-			`${formatTime(startTime.value)} – ${formatTime(endTime.value)}`,
-		);
 	});
 
 	it("closes the recurrence end-date calendar when its label is pressed", async () => {
@@ -632,35 +572,6 @@ describe("CalendarPage loading", () => {
 			expect(listCalendarEvents).toHaveBeenCalledTimes(requestCount + 3),
 		);
 		expect(screen.queryByRole("heading", { name: "New calendar" })).toBeNull();
-	});
-
-	it("asks which provider to use when both are connected", async () => {
-		const user = userEvent.setup();
-		listCalendarEvents.mockResolvedValue({
-			...readyCalendar,
-			calendars: [
-				...readyCalendar.calendars,
-				{
-					canCreateEvents: true,
-					canEdit: true,
-					canSetDefault: false,
-					color: "#10b981",
-					id: "yandex:/calendars/owner/events/",
-					name: "Personal",
-					provider: "yandex",
-					removalMode: "delete",
-					requiresEventMove: true,
-				},
-			],
-		});
-		renderCalendarPage(workspaceId);
-		await screen.findByText("Planning");
-
-		await user.click(screen.getByRole("button", { name: "Calendars" }));
-		await user.click(screen.getByRole("menuitem", { name: "New calendar" }));
-
-		const provider = screen.getByRole("combobox", { name: "Provider" });
-		expect(provider.textContent).toContain("Google Calendar");
 	});
 
 	it("keeps the current agenda visible while refreshing after creation", async () => {

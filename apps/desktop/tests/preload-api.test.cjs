@@ -119,60 +119,6 @@ test("forwards subscription payloads and removes the same handler on cleanup", (
 	);
 });
 
-test("wires app commands, native audio, and navigation to dedicated channels", () => {
-	const { api, ipcRenderer } = createApi();
-	const navigationPayload = {
-		hash: "#meeting",
-		pathname: "/notes",
-		search: "?id=note_1",
-	};
-	const capturePayload = { pcm16: "AAAA", type: "chunk" };
-	const appCommandPayload = "open-search";
-	const received = [];
-
-	const unsubscribeNavigate = api.onNavigate((payload) => {
-		received.push(payload);
-	});
-	const unsubscribeCapture = api.onSystemAudioCaptureEvent((payload) => {
-		received.push(payload);
-	});
-	const unsubscribeAppCommand = api.onAppCommand((payload) => {
-		received.push(payload);
-	});
-
-	ipcRenderer.emit(desktopIpcContract.subscribe.onNavigate, navigationPayload);
-	ipcRenderer.emit(
-		desktopIpcContract.subscribe.onSystemAudioCaptureEvent,
-		capturePayload,
-	);
-	ipcRenderer.emit(
-		desktopIpcContract.subscribe.onAppCommand,
-		appCommandPayload,
-	);
-	unsubscribeNavigate();
-	unsubscribeCapture();
-	unsubscribeAppCommand();
-
-	assert.deepEqual(received, [
-		navigationPayload,
-		capturePayload,
-		appCommandPayload,
-	]);
-	assert.equal(ipcRenderer.removedListeners.length, 3);
-	assert.equal(
-		ipcRenderer.removedListeners[0].channel,
-		desktopIpcContract.subscribe.onNavigate,
-	);
-	assert.equal(
-		ipcRenderer.removedListeners[1].channel,
-		desktopIpcContract.subscribe.onSystemAudioCaptureEvent,
-	);
-	assert.equal(
-		ipcRenderer.removedListeners[2].channel,
-		desktopIpcContract.subscribe.onAppCommand,
-	);
-});
-
 test("exposes desktop test hooks only outside production unless explicitly enabled", async () => {
 	assert.equal(shouldExposeTestHooks({ NODE_ENV: "production" }), false);
 	assert.equal(

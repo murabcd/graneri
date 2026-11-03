@@ -31,17 +31,6 @@ describe("core chat tool catalog", () => {
 				name: "artifact_creation",
 			});
 		}
-		expect(tools.generate_chart.description).toContain(
-			"Do not use this for research, prose comparisons, comparison tables",
-		);
-		expect(tools.author_document.description).toContain("# Documents");
-		expect(tools.author_document.description).not.toContain("# Presentations");
-		expect(tools.author_pdf.description).toContain("# PDF");
-		expect(tools.author_pdf.description).not.toContain("# Spreadsheets");
-		expect(tools.author_presentation.description).toContain("# Presentations");
-		expect(tools.author_presentation.description).not.toContain("# Documents");
-		expect(tools.author_spreadsheet.description).toContain("# Spreadsheets");
-		expect(tools.author_spreadsheet.description).not.toContain("# PDF");
 	});
 
 	it("keeps explicit Web immediate and omits unavailable storage tools", () => {

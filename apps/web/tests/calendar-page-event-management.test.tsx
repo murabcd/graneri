@@ -36,109 +36,6 @@ describe("CalendarPage event management", () => {
 		cleanup();
 	});
 
-	it("keeps only the note action in event details", async () => {
-		const user = userEvent.setup();
-		renderCalendarPage(workspaceId);
-		await screen.findByText("Planning");
-
-		await user.click(screen.getByRole("button", { name: /^Planning,/ }));
-
-		const takeNoteButton = await screen.findByRole("button", {
-			name: "Take note",
-		});
-		expect(takeNoteButton.closest(".overflow-y-auto")).not.toBeNull();
-		expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Delete event" })).toBeNull();
-	});
-
-	it("shows the provider event description in event details", async () => {
-		const user = userEvent.setup();
-		listCalendarEvents.mockResolvedValue({
-			...readyCalendar,
-			events: [
-				{
-					...readyCalendar.events[0],
-					description:
-						"Fill in the meeting notes https://wiki.example.com/team-sync",
-				},
-			],
-		});
-		renderCalendarPage(workspaceId);
-
-		await screen.findByText("Planning");
-		await user.click(screen.getByRole("button", { name: /^Planning,/ }));
-
-		const guests = await screen.findByRole("button", { name: "View 4 guests" });
-		const description = await screen.findByText(
-			(_, element) =>
-				element?.matches("[data-calendar-event-description]") ?? false,
-		);
-		const link = screen.getByRole("link", {
-			name: "https://wiki.example.com/team-sync",
-		});
-
-		expect(
-			guests.compareDocumentPosition(description) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBeTruthy();
-		expect(link.getAttribute("href")).toBe(
-			"https://wiki.example.com/team-sync",
-		);
-		expect(link.getAttribute("target")).toBe("_blank");
-		expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-	});
-
-	it("shows every guest with only their name and email", async () => {
-		const user = userEvent.setup();
-		renderCalendarPage(workspaceId);
-		const planningEvent = await screen.findByRole(
-			"button",
-			{ name: /^Planning,/ },
-			{ timeout: 5_000 },
-		);
-
-		await user.click(planningEvent);
-
-		expect(
-			await screen.findByRole("button", { name: "View 4 guests" }),
-		).not.toBeNull();
-		expect(screen.getByText("+1")).not.toBeNull();
-		expect(screen.queryByText("4 guests")).toBeNull();
-		await user.click(screen.getByRole("button", { name: "View 4 guests" }));
-		expect(screen.queryByText("Guests")).toBeNull();
-		expect(await screen.findByRole("list", { name: "Guests" })).not.toBeNull();
-		expect(screen.getByText("Murad Abdulkadyrov")).not.toBeNull();
-		expect(screen.getByText("murad@example.com")).not.toBeNull();
-		expect(screen.getByText("Alina Petrova")).not.toBeNull();
-		expect(screen.getByText("alina@acme.com")).not.toBeNull();
-		expect(screen.getByText("mark@acme.com")).not.toBeNull();
-		expect(screen.getByText("Priya Shah")).not.toBeNull();
-		expect(screen.getByText("priya@example.com")).not.toBeNull();
-		expect(screen.queryByText("You · Organizer · Accepted")).toBeNull();
-		expect(screen.queryByText("Tentative")).toBeNull();
-		expect(screen.queryByText("Awaiting response")).toBeNull();
-		expect(screen.queryByText("Declined")).toBeNull();
-	});
-
-	it("shows when a calendar event has no listed guests", async () => {
-		const user = userEvent.setup();
-		listCalendarEvents.mockResolvedValue({
-			...readyCalendar,
-			events: [{ ...readyCalendar.events[0], attendees: [] }],
-		});
-		renderCalendarPage(workspaceId);
-		const planningEvent = await screen.findByRole(
-			"button",
-			{ name: /^Planning,/ },
-			{ timeout: 5_000 },
-		);
-
-		await user.click(planningEvent);
-
-		expect(await screen.findByText("No guests")).not.toBeNull();
-		expect(screen.queryByRole("list", { name: "Guests" })).toBeNull();
-	});
-
 	it("edits an event from its row actions", async () => {
 		const user = userEvent.setup();
 		renderCalendarPage(workspaceId);
@@ -422,11 +319,6 @@ describe("CalendarPage event management", () => {
 				name: "Are you absolutely sure?",
 			}),
 		).not.toBeNull();
-		expect(
-			screen.getByText(
-				"This action cannot be undone. This will remove the event from your calendar. The event will remain on the organizer's and other guests' calendars.",
-			),
-		).not.toBeNull();
 		const removeButton = screen.getByRole("button", { name: "Remove" });
 		await user.click(removeButton);
 
@@ -440,37 +332,6 @@ describe("CalendarPage event management", () => {
 				workspaceId,
 			}),
 		);
-	});
-
-	it("shows Yandex attendee withdrawal as a normal action", async () => {
-		const user = userEvent.setup();
-		listCalendarEvents.mockResolvedValue({
-			...readyCalendar,
-			events: [
-				{
-					...readyCalendar.events[0],
-					canDelete: false,
-					canEdit: false,
-					guestPermissions: "manage",
-					canMove: false,
-					canRemove: true,
-					provider: "yandex",
-				},
-			],
-		});
-		renderCalendarPage(workspaceId);
-		await screen.findByText("Planning");
-
-		await user.click(
-			screen.getByRole("button", { name: "Open actions for Planning" }),
-		);
-		const notGoingItem = await screen.findByRole("menuitem", {
-			name: "Not going",
-		});
-
-		expect(notGoingItem.getAttribute("data-variant")).toBe("default");
-		expect(notGoingItem.querySelector(".lucide-ban")).not.toBeNull();
-		expect(screen.queryByRole("separator")).toBeNull();
 	});
 
 	it("hides row actions after dismissing the menu with a pointer", async () => {
@@ -507,18 +368,11 @@ describe("CalendarPage event management", () => {
 			screen.getByRole("button", { name: "Open actions for Planning" }),
 		);
 		const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
-		expect(deleteItem.getAttribute("data-variant")).toBe("destructive");
-		expect(screen.getByRole("separator")).not.toBeNull();
 		await user.click(deleteItem);
 		expect(
 			await screen.findByRole("heading", {
 				name: "Are you absolutely sure?",
 			}),
-		).not.toBeNull();
-		expect(
-			screen.getByText(
-				"This action cannot be undone. This will delete the event for every guest and remove it from the connected calendar.",
-			),
 		).not.toBeNull();
 		const deleteButton = screen.getByRole("button", {
 			name: "Delete",

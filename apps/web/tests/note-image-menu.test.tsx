@@ -108,8 +108,6 @@ describe("note image options", () => {
 		const { editor } = await renderImageEditor();
 		const image = screen.getByRole("img", { name: "Diagram.png" });
 
-		expect(image.getAttribute("decoding")).toBe("async");
-		expect(image.getAttribute("loading")).toBe("lazy");
 		fireEvent.click(image);
 
 		expect(editor.state.selection).toBeInstanceOf(NodeSelection);

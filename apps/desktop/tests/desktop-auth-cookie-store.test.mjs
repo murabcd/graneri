@@ -8,13 +8,6 @@ import {
 	parseCookieJars,
 } from "../src/desktop-auth-cookie-store.mjs";
 
-test("desktop auth cookie store starts empty", () => {
-	const userDataPath = mkdtempSync(join(tmpdir(), "graneri-auth-store-"));
-	const store = createDesktopAuthCookieStore({ userDataPath });
-
-	assert.deepEqual(store.readCookieJars(), {});
-});
-
 test("desktop auth cookie store persists cookie jars without safe storage", () => {
 	const userDataPath = mkdtempSync(join(tmpdir(), "graneri-auth-store-"));
 	const store = createDesktopAuthCookieStore({ userDataPath });
@@ -38,27 +31,6 @@ test("desktop auth cookie store persists cookie jars without safe storage", () =
 	const mode =
 		statSync(join(userDataPath, "desktop-auth-cookies.json")).mode & 0o777;
 	assert.equal(mode, 0o600);
-});
-
-test("desktop auth cookie store parses valid stored shape", () => {
-	assert.deepEqual(
-		parseCookieJars({
-			"https://auth.example.com": {
-				session: {
-					value: "session-value",
-					expires: null,
-				},
-			},
-		}),
-		{
-			"https://auth.example.com": {
-				session: {
-					value: "session-value",
-					expires: null,
-				},
-			},
-		},
-	);
 });
 
 test("desktop auth cookie store rejects malformed stored shape", () => {

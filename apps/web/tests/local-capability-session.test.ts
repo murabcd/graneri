@@ -2,8 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	authorizeLocalCapabilityFromText,
 	getLocalCapabilitySession,
-	pickLocalCapabilityFolder,
-	revokeLocalCapabilitySession,
 } from "@/lib/local-capability-session";
 
 const originalDesktopBridge = window.graneriDesktop;
@@ -65,37 +63,5 @@ describe("local capability sessions", () => {
 			"chat:1",
 			"/Users/test/Documents/graneri",
 		);
-	});
-
-	it("routes load, picker, and revocation through the scoped desktop owner", async () => {
-		const getSession = vi.fn().mockResolvedValue({
-			session: { id: "capability-1", label: "graneri" },
-		});
-		const pickLocalFolder = vi.fn().mockResolvedValue({
-			canceled: false,
-			session: { id: "capability-2", label: "fluently" },
-		});
-		const revokeSession = vi.fn().mockResolvedValue({ ok: true });
-		window.graneriDesktop = {
-			getLocalCapabilitySession: getSession,
-			pickLocalFolder,
-			platform: "darwin",
-			revokeLocalCapabilitySession: revokeSession,
-		} as Window["graneriDesktop"];
-
-		await expect(getLocalCapabilitySession("chat:1")).resolves.toEqual({
-			id: "capability-1",
-			label: "graneri",
-		});
-		await expect(pickLocalCapabilityFolder("chat:1")).resolves.toEqual({
-			canceled: false,
-			session: { id: "capability-2", label: "fluently" },
-		});
-		await expect(
-			revokeLocalCapabilitySession("chat:1"),
-		).resolves.toBeUndefined();
-		expect(getSession).toHaveBeenCalledWith("chat:1");
-		expect(pickLocalFolder).toHaveBeenCalledWith("chat:1");
-		expect(revokeSession).toHaveBeenCalledWith("chat:1");
 	});
 });

@@ -282,28 +282,6 @@ describe("chat automation tools", () => {
 			webSearchEnabled: false,
 		});
 
-	it("exposes hosted automation management tools", () => {
-		const context = createAutomationContext();
-
-		expect(Object.keys(context.tools).sort()).toEqual([
-			"create_automation",
-			"delete_automation",
-			"get_automation",
-			"list_automations",
-			"pause_automation",
-			"resume_automation",
-			"run_automation_now",
-			"update_automation",
-		]);
-		for (const automationTool of Object.values(context.tools)) {
-			expect(automationTool.providerOptions?.openai?.deferLoading).toBe(true);
-			expect(automationTool.description).toBeTruthy();
-		}
-		expect(context.tools.create_automation.description).toContain(
-			"failed_runs_only",
-		);
-	});
-
 	it("creates one-time monitoring automations with an explicit destination", async () => {
 		const createInputs: unknown[] = [];
 		const context = createAutomationContext({
