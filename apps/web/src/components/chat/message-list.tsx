@@ -196,8 +196,11 @@ export function ChatMessageListContent({
 				/>
 			) : null}
 			{turns.map((turn) => {
-				const hasUserMessage = turn.messages[0].role === "user";
-				const rows = turn.messages.map((message) => (
+				// Turns start with an optional user message; the rest are assistant replies.
+				const [firstMessage, ...laterMessages] = turn.messages;
+				const userMessage = firstMessage.role === "user" ? firstMessage : null;
+				const assistantMessages = userMessage ? laterMessages : turn.messages;
+				const renderRow = (message: UIMessage) => (
 					<React.Fragment key={message.id}>
 						<ChatMessageListItem
 							message={message}
@@ -214,7 +217,7 @@ export function ChatMessageListContent({
 							<ConversationCompactionActivity activity={compactionActivity} />
 						) : null}
 					</React.Fragment>
-				));
+				);
 
 				return (
 					<MessageScrollerItem
@@ -223,7 +226,7 @@ export function ChatMessageListContent({
 						scrollAnchor={turn.scrollAnchor}
 						className={turnClassName?.(turn.isLastTurn)}
 					>
-						{hasUserMessage ? rows[0] : null}
+						{userMessage ? renderRow(userMessage) : null}
 						{turn.showAssistantWorkGroup ? (
 							<div className="flex min-w-0 flex-col gap-4">
 								<ChatMessageAssistantWork
@@ -236,7 +239,7 @@ export function ChatMessageListContent({
 									isInterrupted={turn.assistantTurnIsInterrupted}
 									textContainerClassName={textContainerClassName}
 								/>
-								{rows.slice(hasUserMessage ? 1 : 0)}
+								{assistantMessages.map(renderRow)}
 							</div>
 						) : null}
 					</MessageScrollerItem>

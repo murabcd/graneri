@@ -15,6 +15,7 @@ import {
 } from "@workspace/ui/lib/reference-sheet-styles";
 import { cn } from "cn";
 import { usePaginatedQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { AlertCircle, MessageCircle } from "lucide-react";
 import * as React from "react";
 import { logError } from "@/lib/logger";
@@ -35,6 +36,26 @@ function formatChatAge(timestamp: number) {
 				? ([3600, "hour"] as const)
 				: ([86400, "day"] as const);
 	return relativeTimeFormatter.format(-Math.floor(seconds / divisor), unit);
+}
+
+type AutomationRun = FunctionReturnType<
+	typeof api.automationRuns.listForAutomation
+>["page"][number];
+type AutomationChat = NonNullable<AutomationRun["chat"]>;
+
+/** One row per available chat, newest run first; any running run marks it generating. */
+function groupRunsByChat(runs: AutomationRun[]) {
+	const chats = new Map<
+		AutomationRun["chatId"],
+		{ chat: AutomationChat; isGenerating: boolean }
+	>();
+	for (const run of runs) {
+		const isGenerating = run.status === "running";
+		if (run.chat && (isGenerating || !chats.has(run.chatId))) {
+			chats.set(run.chatId, { chat: run.chat, isGenerating });
+		}
+	}
+	return chats;
 }
 
 type AutomationChatsProps = {
@@ -59,19 +80,7 @@ function AutomationChatList({
 		);
 	}
 
-	const chats = new Map<
-		string,
-		{
-			chat: NonNullable<(typeof history.results)[number]["chat"]>;
-			isGenerating: boolean;
-		}
-	>();
-	for (const run of history.results) {
-		const isGenerating = run.status === "running";
-		if (run.chat && (isGenerating || !chats.has(run.chatId))) {
-			chats.set(run.chatId, { chat: run.chat, isGenerating });
-		}
-	}
+	const chats = groupRunsByChat(history.results);
 	const canLoadMore =
 		history.status === "CanLoadMore" || history.status === "LoadingMore";
 	return (
