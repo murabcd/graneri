@@ -98,7 +98,6 @@ export type AppShellContentView =
 			onCreateAutomation: () => void;
 			onDeleteAutomation: (automationId: Id<"automations">) => void;
 			onEditAutomation: (automationId: Id<"automations">) => void;
-			onOpenAutomation: (automation: AutomationListItem) => void;
 			onRunAutomationNow: (automationId: Id<"automations">) => Promise<void>;
 			onToggleAutomationPaused: (automationId: Id<"automations">) => void;
 	  }
@@ -263,7 +262,6 @@ export const AppShellContent = React.memo(function AppShellContent({
 					onCreateAutomation={view.onCreateAutomation}
 					onDeleteAutomation={view.onDeleteAutomation}
 					onEditAutomation={view.onEditAutomation}
-					onOpenAutomation={view.onOpenAutomation}
 					onRunAutomationNow={view.onRunAutomationNow}
 					onToggleAutomationPaused={view.onToggleAutomationPaused}
 				/>

@@ -42,7 +42,13 @@ used by web shortcuts and editable surfaces. The shared application-shortcut
 catalog owns user-facing labels, keycaps, and Electron accelerators so the native
 menu and renderer shortcut reference remain aligned. Keyboard Shortcuts opens
 through this command path from the native Help menu, while Command-Slash invokes
-the same renderer-owned dialog on the web. Select All is intercepted in
+the same renderer-owned floating right sheet on the web.
+[[apps/web/src/components/sidebar/keyboard-shortcuts-sheet.tsx]] renders the
+searchable reference through the shared sheet floating variant without a
+backdrop, and returns keyboard focus to the Help button when dismissed.
+[[packages/ui/src/components/sheet.tsx]] supports floating placement on the left
+or right; the root's modal setting controls backdrop and focus behavior
+independently of visual style. Select All is intercepted in
 [desktop-view-commands.mjs](../apps/desktop/src/desktop-view-commands.mjs)
 before Chromium can select the whole document, then
 [[apps/web/src/lib/application-command.ts]] scopes it through

@@ -42,6 +42,7 @@ import {
 	groupItemsByRelativeDate,
 	RELATIVE_DATE_GROUP_SECTIONS,
 } from "@/lib/group-by-relative-date";
+import { AutomationDetailsSheet } from "./automation-details-sheet";
 import type { AutomationListItem } from "./automation-types";
 import { getAutomationSchedulePeriodLabel } from "./automation-utils";
 
@@ -51,7 +52,6 @@ export type AutomationsPageProps = {
 	onCreateAutomation: () => void;
 	onDeleteAutomation: (automationId: AutomationListItem["id"]) => void;
 	onEditAutomation: (automationId: AutomationListItem["id"]) => void;
-	onOpenAutomation: (automation: AutomationListItem) => void;
 	onRunAutomationNow: (automationId: AutomationListItem["id"]) => Promise<void>;
 	onToggleAutomationPaused: (automationId: AutomationListItem["id"]) => void;
 };
@@ -62,7 +62,6 @@ export function AutomationsPage({
 	onCreateAutomation,
 	onDeleteAutomation,
 	onEditAutomation,
-	onOpenAutomation,
 	onRunAutomationNow,
 	onToggleAutomationPaused,
 }: AutomationsPageProps) {
@@ -97,7 +96,6 @@ export function AutomationsPage({
 							automations={automations}
 							onDeleteAutomation={onDeleteAutomation}
 							onEditAutomation={onEditAutomation}
-							onOpenAutomation={onOpenAutomation}
 							onRunAutomationNow={onRunAutomationNow}
 							onToggleAutomationPaused={onToggleAutomationPaused}
 						/>
@@ -129,14 +127,12 @@ function AutomationsList({
 	automations,
 	onDeleteAutomation,
 	onEditAutomation,
-	onOpenAutomation,
 	onRunAutomationNow,
 	onToggleAutomationPaused,
 }: {
 	automations: AutomationListItem[];
 	onDeleteAutomation: (automationId: AutomationListItem["id"]) => void;
 	onEditAutomation: (automationId: AutomationListItem["id"]) => void;
-	onOpenAutomation: (automation: AutomationListItem) => void;
 	onRunAutomationNow: (automationId: AutomationListItem["id"]) => Promise<void>;
 	onToggleAutomationPaused: (automationId: AutomationListItem["id"]) => void;
 }) {
@@ -168,7 +164,6 @@ function AutomationsList({
 									automation={automation}
 									onDeleteAutomation={onDeleteAutomation}
 									onEditAutomation={onEditAutomation}
-									onOpenAutomation={onOpenAutomation}
 									onRunAutomationNow={onRunAutomationNow}
 									onToggleAutomationPaused={onToggleAutomationPaused}
 								/>
@@ -185,14 +180,12 @@ function AutomationListItemRow({
 	automation,
 	onDeleteAutomation,
 	onEditAutomation,
-	onOpenAutomation,
 	onRunAutomationNow,
 	onToggleAutomationPaused,
 }: {
 	automation: AutomationListItem;
 	onDeleteAutomation: (automationId: AutomationListItem["id"]) => void;
 	onEditAutomation: (automationId: AutomationListItem["id"]) => void;
-	onOpenAutomation: (automation: AutomationListItem) => void;
 	onRunAutomationNow: (automationId: AutomationListItem["id"]) => Promise<void>;
 	onToggleAutomationPaused: (automationId: AutomationListItem["id"]) => void;
 }) {
@@ -215,31 +208,35 @@ function AutomationListItemRow({
 	return (
 		<>
 			<div className="group flex items-center rounded-lg p-1 transition-colors hover:bg-accent has-[[data-automation-actions]:focus-visible]:bg-transparent has-[[data-automation-actions]:hover]:bg-transparent">
-				<button
-					type="button"
-					className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg p-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-					onClick={() => onOpenAutomation(automation)}
+				<AutomationDetailsSheet
+					automation={automation}
+					onEditAutomation={onEditAutomation}
 				>
-					<div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
-						{automation.isPaused ? (
-							<Pause className="size-4" />
-						) : (
-							<Clock className="size-4" />
-						)}
-					</div>
-					<div className="min-w-0 flex-1">
-						<div className="truncate text-sm font-medium">
-							{automation.title}
+					<button
+						type="button"
+						className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg p-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						<div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+							{automation.isPaused ? (
+								<Pause className="size-4" />
+							) : (
+								<Clock className="size-4" />
+							)}
 						</div>
-						<div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-							<span className="truncate">{authorName}</span>
-							<span aria-hidden="true">·</span>
-							<span className="truncate">
-								{getAutomationSchedulePeriodLabel(automation)}
-							</span>
+						<div className="min-w-0 flex-1">
+							<div className="truncate text-sm font-medium">
+								{automation.title}
+							</div>
+							<div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+								<span className="truncate">{authorName}</span>
+								<span aria-hidden="true">·</span>
+								<span className="truncate">
+									{getAutomationSchedulePeriodLabel(automation)}
+								</span>
+							</div>
 						</div>
-					</div>
-				</button>
+					</button>
+				</AutomationDetailsSheet>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<button

@@ -80,10 +80,7 @@ import { createPendingPersistedChatRoutesStore } from "@/app/pending-persisted-c
 import { useAppShellDesktopShortcuts } from "@/app/use-app-shell-desktop-shortcuts";
 import { useApplicationNavigationSession } from "@/app/use-application-navigation-session";
 import { useUpcomingCalendar } from "@/app/use-upcoming-calendar";
-import type {
-	AutomationDraft,
-	AutomationListItem,
-} from "@/components/automations/automation-types";
+import type { AutomationDraft } from "@/components/automations/automation-types";
 import { CreateAutomationDialogEntry } from "@/components/automations/create-automation-dialog-entry";
 import { OPEN_NEW_CALENDAR_EVENT } from "@/components/calendar/calendar-page-events";
 import { OPEN_CHAT_SUMMARY_EVENT } from "@/components/chat/chat-summary-events";
@@ -710,13 +707,6 @@ const useAppShellState = ({
 		[automationActions, automationChatId, editingAutomationId],
 	);
 
-	const handleOpenAutomation = React.useCallback(
-		(automation: AutomationListItem) => {
-			openStoredChat(automation.chatId);
-		},
-		[openStoredChat],
-	);
-
 	const handleRunAutomationNow = React.useCallback(
 		async (automationId: Id<"automations">) => {
 			await automationActions.runAutomationNow(automationId);
@@ -1159,7 +1149,6 @@ const useAppShellState = ({
 		handleCreateChatAutomationOpen,
 		handleEditAutomationOpen,
 		handleDisableEditingAutomation,
-		handleOpenAutomation,
 		handleInboxOpenChange,
 		handleNewChat,
 		handleNoteTrashed,
@@ -2098,7 +2087,6 @@ function createAppShellContentView({
 			onCreateAutomation: controller.handleCreateAutomationOpen,
 			onDeleteAutomation: controller.handleDeleteAutomation,
 			onEditAutomation: controller.handleEditAutomationOpen,
-			onOpenAutomation: controller.handleOpenAutomation,
 			onRunAutomationNow: controller.handleRunAutomationNow,
 			onToggleAutomationPaused: controller.handleToggleAutomationPaused,
 		};

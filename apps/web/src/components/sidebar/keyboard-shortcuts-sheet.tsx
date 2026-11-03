@@ -1,13 +1,14 @@
 import { APPLICATION_SHORTCUTS } from "@workspace/platform/application-shortcuts";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogHeader,
-	DialogTitle,
-} from "@workspace/ui/components/dialog";
 import { Input } from "@workspace/ui/components/input";
 import { Kbd, KbdGroup } from "@workspace/ui/components/kbd";
+import { ScrollArea } from "@workspace/ui/components/scroll-area";
+import {
+	Sheet,
+	SheetContent,
+	SheetDescription,
+	SheetHeader,
+	SheetTitle,
+} from "@workspace/ui/components/sheet";
 import { Search } from "lucide-react";
 import * as React from "react";
 
@@ -18,14 +19,17 @@ const SHORTCUT_SECTIONS = [
 	"Window",
 ] as const;
 
-export function KeyboardShortcutsDialog({
+export function KeyboardShortcutsSheet({
 	open,
 	onOpenChange,
+	onReturnFocus,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
+	onReturnFocus: () => void;
 }) {
 	const [query, setQuery] = React.useState("");
+	const interactedOutsideRef = React.useRef(false);
 	const normalizedQuery = query.trim().toLocaleLowerCase();
 	const sections = SHORTCUT_SECTIONS.map((section) => ({
 		section,
@@ -46,14 +50,30 @@ export function KeyboardShortcutsDialog({
 	};
 
 	return (
-		<Dialog open={open} onOpenChange={handleOpenChange}>
-			<DialogContent className="flex h-[min(42rem,calc(100vh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
-				<DialogHeader className="shrink-0 gap-4 px-4 pt-4 pb-4">
+		<Sheet modal={false} open={open} onOpenChange={handleOpenChange}>
+			<SheetContent
+				side="right"
+				variant="floating"
+				className="gap-0 overflow-hidden p-0"
+				onOpenAutoFocus={() => {
+					interactedOutsideRef.current = false;
+				}}
+				onInteractOutside={() => {
+					interactedOutsideRef.current = true;
+				}}
+				onCloseAutoFocus={(event) => {
+					if (!event.defaultPrevented && !interactedOutsideRef.current) {
+						event.preventDefault();
+						onReturnFocus();
+					}
+				}}
+			>
+				<SheetHeader className="shrink-0 gap-4 p-4">
 					<div>
-						<DialogTitle>Keyboard shortcuts</DialogTitle>
-						<DialogDescription className="sr-only">
+						<SheetTitle className="pr-8">Keyboard shortcuts</SheetTitle>
+						<SheetDescription className="sr-only">
 							Search and review Graneri keyboard shortcuts.
-						</DialogDescription>
+						</SheetDescription>
 					</div>
 					<div className="relative">
 						<Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -67,8 +87,11 @@ export function KeyboardShortcutsDialog({
 							onChange={(event) => setQuery(event.target.value)}
 						/>
 					</div>
-				</DialogHeader>
-				<div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+				</SheetHeader>
+				<ScrollArea
+					className="min-h-0 flex-1"
+					viewportClassName="scroll-fade-b px-4 pb-4 [--scroll-fade-reveal:2rem]"
+				>
 					{sections.length > 0 ? (
 						<div className="space-y-6">
 							{sections.map(({ section, shortcuts }) => (
@@ -107,8 +130,8 @@ export function KeyboardShortcutsDialog({
 							No shortcuts found
 						</p>
 					)}
-				</div>
-			</DialogContent>
-		</Dialog>
+				</ScrollArea>
+			</SheetContent>
+		</Sheet>
 	);
 }

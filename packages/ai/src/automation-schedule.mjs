@@ -125,22 +125,18 @@ const buildFloatingRule = (schedule) => {
 
 const requireMinimumRecurrenceInterval = (schedule) => {
 	const rule = buildFloatingRule(schedule);
-	const start = toFloatingDate(Temporal.PlainDateTime.from(schedule.startsAt));
-	let previous = rule.after(new Date(start.getTime() - 1), false);
-	for (
-		let index = 1;
-		previous && index < RECURRENCE_INTERVAL_SAMPLE_SIZE;
-		index += 1
-	) {
-		const next = rule.after(previous, false);
-		if (!next) {
-			return;
-		}
-		if (next.getTime() - previous.getTime() < MIN_AUTOMATION_INTERVAL_MS) {
+	let previous = null;
+	// Restarting with after() for every occurrence rescans the same prefix.
+	rule.all((next, index) => {
+		if (
+			previous &&
+			next.getTime() - previous.getTime() < MIN_AUTOMATION_INTERVAL_MS
+		) {
 			throw new Error("Automations cannot run more than once per hour.");
 		}
 		previous = next;
-	}
+		return index + 1 < RECURRENCE_INTERVAL_SAMPLE_SIZE;
+	});
 };
 
 export const normalizeAutomationSchedule = (schedule) => {

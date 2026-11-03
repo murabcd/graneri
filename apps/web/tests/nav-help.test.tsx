@@ -88,7 +88,7 @@ describe("NavHelp", () => {
 		});
 	});
 
-	it("opens and filters the keyboard shortcuts dialog", async () => {
+	it("opens and filters the keyboard shortcuts sheet", async () => {
 		const input = userEvent.setup();
 
 		render(
@@ -120,10 +120,34 @@ describe("NavHelp", () => {
 			name: "Search shortcuts",
 		});
 
+		expect(document.activeElement).toBe(searchInput);
+
 		await input.type(searchInput, "inbox");
 
 		expect(screen.getByText("Inbox")).not.toBeNull();
 		expect(screen.queryByText("Ask AI")).toBeNull();
+
+		await input.keyboard("{Escape}");
+
+		await waitFor(() => {
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(document.activeElement).toBe(
+				screen.getByRole("button", { name: "Help and downloads" }),
+			);
+		});
+
+		fireEvent.keyDown(document, {
+			code: "Slash",
+			key: "/",
+			metaKey: true,
+		});
+		await screen.findByRole("heading", { name: "Keyboard shortcuts" });
+		expect(screen.getByText("Ask AI")).not.toBeNull();
+		expect(
+			screen
+				.getByRole("textbox", { name: "Search shortcuts" })
+				.getAttribute("value"),
+		).toBe("");
 	});
 
 	it("keeps keyboard shortcuts available in the desktop app", async () => {

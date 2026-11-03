@@ -28,6 +28,9 @@ creation reject schedules that run more than once per hour. A workspace may
 have at most ten active automation definitions across creation and every resume
 path. Chat creation accepts broader windows such as morning or evening by
 choosing a visible local start time before persisting the exact schedule.
+Recurrence validation checks the first 128 occurrences in one bounded traversal
+of the rule; it must not restart enumeration for every sampled occurrence,
+including when the renderer reads schedule labels and editor defaults.
 Durable task prompts are limited to 64,000 characters, stop conditions to
 2,000 characters, and monitoring comparison snapshots to 64,000 characters;
 the full assistant answer remains authoritative in chat history.
@@ -87,6 +90,23 @@ it is never interpreted as a desktop-local folder capability.
 The Automations route preloads the dialog entry after the page commits, keeping
 the dependency graph out of unrelated initial routes while allowing the first
 open on the Automations page to bypass the lazy Suspense boundary.
+
+## Definition details
+
+Automation list rows open a floating right drawer without navigating to a result chat.
+
+[[apps/web/src/components/automations/automation-details-sheet.tsx]] presents the
+live definition's prompt, status, schedule, timezone, next and last run, scope,
+destination, notification policy, and optional stop condition. The drawer shares
+the floating sheet geometry and bottom scroll fade with the shortcut reference.
+Definition fields and date formatting mount inside the drawer content, keeping
+that work out of closed list rows.
+Closing restores focus to the row; Edit hands focus to the existing definition
+editor immediately on click, without waiting for the drawer exit animation.
+The closing drawer suppresses focus restoration so it cannot steal focus from
+the editor. A definition can be inspected before its first run or
+when its result chat is unavailable. Running a job and opening delivered results
+retain their existing execution and chat navigation paths.
 
 ## Results and delivery
 

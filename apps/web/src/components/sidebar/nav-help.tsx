@@ -18,14 +18,16 @@ import {
 import { ArrowDownToLine, CircleQuestionMark, Keyboard } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
-import { KeyboardShortcutsDialog } from "@/components/sidebar/keyboard-shortcuts-dialog";
+import { KeyboardShortcutsSheet } from "@/components/sidebar/keyboard-shortcuts-sheet";
 import { ShortcutHint } from "@/components/sidebar/shortcut-hint";
 import { useApplicationShortcut } from "@/hooks/use-application-shortcut";
+import { useDropdownPopoverHandoff } from "@/hooks/use-dropdown-popover-handoff";
 import { useApplicationCommand } from "@/lib/application-command";
 import { resolveLatestDesktopDownloadUrl } from "@/lib/desktop-release";
 
 export function NavHelp() {
 	const { isMobile } = useSidebarShell();
+	const helpButtonRef = React.useRef<HTMLButtonElement>(null);
 	const [preparingDesktopDownload, setPreparingDesktopDownload] =
 		React.useState(false);
 	const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
@@ -34,6 +36,11 @@ export function NavHelp() {
 	const openKeyboardShortcuts = React.useCallback(() => {
 		setShortcutsOpen(true);
 	}, []);
+	const {
+		preparePopoverOpen: prepareShortcutsOpen,
+		completePopoverOpen: completeShortcutsOpen,
+		preventCloseAutoFocusRef,
+	} = useDropdownPopoverHandoff(openKeyboardShortcuts);
 	useApplicationCommand("open-keyboard-shortcuts", openKeyboardShortcuts);
 
 	useApplicationShortcut("keyboard-shortcuts", openKeyboardShortcuts);
@@ -72,6 +79,7 @@ export function NavHelp() {
 								type="button"
 								variant="ghost"
 								size="icon"
+								ref={helpButtonRef}
 								aria-label="Help and downloads"
 								className="size-8 shrink-0 text-muted-foreground data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
 							>
@@ -86,6 +94,13 @@ export function NavHelp() {
 					side={isMobile ? "bottom" : "right"}
 					align="end"
 					sideOffset={4}
+					onCloseAutoFocus={(event) => {
+						if (preventCloseAutoFocusRef.current) {
+							event.preventDefault();
+							preventCloseAutoFocusRef.current = false;
+						}
+						completeShortcutsOpen();
+					}}
 				>
 					{!isDesktopApp ? (
 						<DropdownMenuItem
@@ -101,7 +116,7 @@ export function NavHelp() {
 					) : null}
 					<DropdownMenuItem
 						className="group/keyboard-shortcuts-item h-8 gap-2 px-2"
-						onSelect={openKeyboardShortcuts}
+						onSelect={() => prepareShortcutsOpen()}
 					>
 						<Keyboard />
 						Keyboard shortcuts
@@ -112,9 +127,10 @@ export function NavHelp() {
 					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>
-			<KeyboardShortcutsDialog
+			<KeyboardShortcutsSheet
 				open={shortcutsOpen}
 				onOpenChange={setShortcutsOpen}
+				onReturnFocus={() => helpButtonRef.current?.focus()}
 			/>
 		</>
 	);

@@ -140,6 +140,33 @@ describe("automation schedule", () => {
 		).toThrow("cannot run more than once per hour");
 	});
 
+	it.each([
+		"FREQ=DAILY",
+		"FREQ=YEARLY;INTERVAL=10",
+		"FREQ=HOURLY;BYMINUTE=0,30;COUNT=1",
+		"FREQ=DAILY;UNTIL=20260719T000000Z",
+	])("finishes validation for bounded and unbounded rules: %s", (rrule) => {
+		const schedule = {
+			kind: "recurring" as const,
+			rrule,
+			startsAt: "2026-07-20T10:00:00",
+			timezone: "UTC",
+		};
+
+		expect(normalizeAutomationSchedule(schedule)).toEqual(schedule);
+	});
+
+	it("checks the final occurrence of a finite rule for a short interval", () => {
+		expect(() =>
+			normalizeAutomationSchedule({
+				kind: "recurring",
+				rrule: "FREQ=HOURLY;BYMINUTE=0,30;COUNT=2",
+				startsAt: "2026-07-20T10:00:00",
+				timezone: "UTC",
+			}),
+		).toThrow("cannot run more than once per hour");
+	});
+
 	it("rejects invalid timezones and recurrence rules", () => {
 		expect(() =>
 			normalizeAutomationSchedule({
