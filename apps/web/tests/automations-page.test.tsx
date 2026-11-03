@@ -48,7 +48,7 @@ const run = (id: string, overrides: Partial<RunResult> = {}): RunResult => ({
 	isUnread: false,
 	startedAt: Date.UTC(2026, 10, 3, 6),
 	completedAt: Date.UTC(2026, 10, 3, 6, 1),
-	chat: { title: `Conversation ${id}`, updatedAt: Date.UTC(2026, 10, 3, 6) },
+	chatTitle: `Conversation ${id}`,
 	...overrides,
 });
 const setResults = (runs: RunResult[], status = "Exhausted") => {
@@ -151,18 +151,18 @@ describe("automation details", () => {
 		);
 		await input.click(
 			within(drawer).getByRole("button", {
-				name: "Chats",
+				name: "Previous runs",
 				exact: true,
 			}),
 		);
-		expect(within(drawer).queryByText("No chats yet")).toBeNull();
+		expect(within(drawer).queryByText("No runs yet")).toBeNull();
 		await input.click(
 			within(drawer).getByRole("button", {
-				name: "Chats",
+				name: "Previous runs",
 				exact: true,
 			}),
 		);
-		expect(within(drawer).getByText("No chats yet")).not.toBeNull();
+		expect(within(drawer).getByText("No runs yet")).not.toBeNull();
 		expect(
 			within(drawer).queryByRole("button", { name: "Open chat" }),
 		).toBeNull();
@@ -232,53 +232,44 @@ describe("automation details", () => {
 			);
 		});
 	});
-	it("lists distinct conversations and opens a chat directly", async () => {
+	it("lists each run and opens its chat directly", async () => {
 		const input = userEvent.setup();
-		const latest = run("latest");
+		const latest = run("latest", { status: "running", completedAt: null });
 		const earlier = run("earlier");
 		setResults(
-			[
-				latest,
-				run("same-chat", {
-					chatId: latest.chatId,
-					chat: latest.chat,
-					status: "running",
-					completedAt: null,
-				}),
-				earlier,
-				run("missing-chat", { chat: null }),
-			],
+			[latest, earlier, run("missing-chat", { chatTitle: null })],
 			"CanLoadMore",
 		);
 		const props = createProps();
-		const { rerender } = render(<AutomationsPage {...props} />);
+		render(<AutomationsPage {...props} />);
 		await input.click(screen.getByRole("button", { name: /^Morning summary/ }));
 		const drawer = await screen.findByRole("dialog", {
 			name: "Planned automation",
 		});
-		const chats = within(drawer).getByRole("region", { name: "Chats" });
-		expect(within(chats).getAllByRole("listitem")).toHaveLength(2);
-		const sharedChat = within(chats).getByRole("button", {
+		const runs = within(drawer).getByRole("region", { name: "Previous runs" });
+		expect(within(runs).getAllByRole("listitem")).toHaveLength(3);
+		const running = within(runs).getByRole("button", {
 			name: /Conversation latest/,
 		});
 		expect(
-			within(sharedChat).getByRole("status", { name: "Generating" }),
+			within(running).getByRole("status", { name: "Running now" }),
 		).not.toBeNull();
-		setResults([latest, earlier], "CanLoadMore");
-		rerender(<AutomationsPage {...props} />);
-		expect(within(sharedChat).queryByRole("status")).toBeNull();
-		await input.click(within(chats).getByRole("button", { name: "Load more" }));
-		expect(loadMoreMock).toHaveBeenCalledExactlyOnceWith(10);
-		const chat = within(chats).getByRole("button", {
-			name: /^Conversation earlier/,
+		const unavailable = within(runs).getByRole("button", {
+			name: /Morning summary/,
 		});
-		expect(chat.hasAttribute("aria-expanded")).toBe(false);
-		await input.click(chat);
+		expect((unavailable as HTMLButtonElement).disabled).toBe(true);
+		await input.click(within(runs).getByRole("button", { name: "Load more" }));
+		expect(loadMoreMock).toHaveBeenCalledExactlyOnceWith(25);
+		await input.click(
+			within(runs).getByRole("button", {
+				name: /Conversation earlier/,
+			}),
+		);
 		expect(props.onOpenChat).toHaveBeenCalledExactlyOnceWith(earlier.chatId);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("distinguishes loading from an empty chat list", async () => {
+	it("distinguishes loading from an empty run list", async () => {
 		const input = userEvent.setup();
 		setResults([], "LoadingFirstPage");
 		const props = createProps();
@@ -288,12 +279,12 @@ describe("automation details", () => {
 			name: "Planned automation",
 		});
 		expect(
-			within(drawer).getByRole("status", { name: "Loading automation chats" }),
+			within(drawer).getByRole("status", { name: "Loading runs" }),
 		).not.toBeNull();
-		expect(within(drawer).queryByText("No chats yet")).toBeNull();
-		setResults([run("failed", { status: "failed", chat: null })]);
+		expect(within(drawer).queryByText("No runs yet")).toBeNull();
+		setResults([]);
 		rerender(<AutomationsPage {...props} />);
-		expect(within(drawer).getByText("No chats yet")).not.toBeNull();
+		expect(within(drawer).getByText("No runs yet")).not.toBeNull();
 	});
 
 	it("keeps editing available when result loading fails and retries in place", async () => {
@@ -314,6 +305,6 @@ describe("automation details", () => {
 		await input.click(
 			within(drawer).getByRole("button", { name: "Try again" }),
 		);
-		expect(within(drawer).getByText("No chats yet")).not.toBeNull();
+		expect(within(drawer).getByText("No runs yet")).not.toBeNull();
 	});
 });

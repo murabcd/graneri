@@ -99,17 +99,20 @@ export const reserveAutomationRun = async (
 		return { status: "skipped" as const };
 	}
 
-	const chat = await getAutomationChat(ctx, automation);
+	// Standalone runs each start a fresh chat; attached runs continue their chat.
+	const ownsRunChat = automation.destination === "standalone";
+	const chat = ownsRunChat ? null : await getAutomationChat(ctx, automation);
 	if (chat && (await chatHasActiveAssistantRun(ctx, chat._id))) {
 		return { status: "chat_busy" as const, chatId: automation.chatId };
 	}
 
+	const chatId = ownsRunChat ? createAutomationChatId() : automation.chatId;
 	const now = Date.now();
 	const runId = await ctx.db.insert("automationRuns", {
 		automationId: automation._id,
 		ownerTokenIdentifier: automation.ownerTokenIdentifier,
 		workspaceId: automation.workspaceId,
-		chatId: automation.chatId,
+		chatId,
 		scheduledFor: args.scheduledFor,
 		reason: args.reason,
 		status: "running",
@@ -131,14 +134,16 @@ export const reserveAutomationRun = async (
 		updatedAt: now,
 	});
 
+	// A standalone automation points at its latest run chat.
 	await ctx.db.patch(automation._id, {
 		activeRunId: runId,
+		chatId,
 		lastRunAt: now,
 		scheduledFunctionId: undefined,
 		updatedAt: now,
 	});
 
-	return { status: "reserved" as const, automation, chat, runId };
+	return { status: "reserved" as const, automation, chat, chatId, runId };
 };
 
 export const stopAutomationRun = async (
@@ -512,21 +517,25 @@ export const transitionAutomationRun = async (
 	return { status: "transitioned" as const };
 };
 
+// Only chat-attached automations depend on their chat. Standalone run chats are
+// ordinary results: archiving or deleting one leaves the schedule alone.
 const getLinkedAutomations = async (
 	ctx: MutationCtx,
 	ownerTokenIdentifier: string,
 	workspaceId: Id<"workspaces">,
 	chatId: string,
 ) =>
-	await ctx.db
-		.query("automations")
-		.withIndex("by_ownerTokenIdentifier_and_workspaceId_and_chatId", (q) =>
-			q
-				.eq("ownerTokenIdentifier", ownerTokenIdentifier)
-				.eq("workspaceId", workspaceId)
-				.eq("chatId", chatId),
-		)
-		.collect();
+	(
+		await ctx.db
+			.query("automations")
+			.withIndex("by_ownerTokenIdentifier_and_workspaceId_and_chatId", (q) =>
+				q
+					.eq("ownerTokenIdentifier", ownerTokenIdentifier)
+					.eq("workspaceId", workspaceId)
+					.eq("chatId", chatId),
+			)
+			.collect()
+	).filter((automation) => automation.destination === "current_chat");
 
 export const pauseLinkedAutomationForChat = async (
 	ctx: MutationCtx,

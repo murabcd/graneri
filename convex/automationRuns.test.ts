@@ -934,6 +934,49 @@ test("definition history is scoped, paginated, and retains inbox-archived runs",
 	).rejects.toThrow("You must be signed in");
 });
 
+test("standalone runs each open a new chat that can be trashed without pausing the task", async () => {
+	const fixture = await createFixture();
+	const automation = await createAutomation(fixture);
+	const first = await completeScheduledAssistantRun(
+		fixture,
+		automation,
+		"First result.",
+	);
+	await fixture.asOwner.mutation(api.automations.runNow, {
+		automationId: automation.id,
+	});
+	const { savedAutomation, second } = await fixture.t.run(async (ctx) => {
+		const savedAutomation = await ctx.db.get(automation.id);
+		const second = savedAutomation?.activeRunId
+			? await ctx.db.get(savedAutomation.activeRunId)
+			: null;
+		return { savedAutomation, second };
+	});
+	expect(second?.chatId).toEqual(expect.any(String));
+	expect(second?.chatId).not.toBe(first.chatId);
+	expect(savedAutomation?.chatId).toBe(second?.chatId);
+
+	await fixture.asOwner.mutation(api.chats.moveToTrash, {
+		workspaceId: fixture.workspaceId,
+		chatId: first.chatId,
+	});
+	const history = await fixture.asOwner.query(
+		api.automationRuns.listForAutomation,
+		{
+			automationId: automation.id,
+			paginationOpts: { cursor: null, numItems: 10 },
+		},
+	);
+	const titleByChat = new Map(
+		history.page.map((run) => [run.chatId, run.chatTitle]),
+	);
+	expect(titleByChat.get(first.chatId)).toBeNull();
+	expect(titleByChat.get(second?.chatId ?? "")).toEqual(expect.any(String));
+	expect(
+		(await fixture.t.run((ctx) => ctx.db.get(automation.id)))?.isPaused,
+	).toBe(false);
+});
+
 test("a run result remains readable when its destination chat is archived or removed", async () => {
 	const fixture = await createFixture();
 	const automation = await createAutomation(fixture);
@@ -955,24 +998,21 @@ test("a run result remains readable when its destination chat is archived or rem
 			automationId: automation.id,
 			paginationOpts: { cursor: null, numItems: 1 },
 		});
-	expect((await getHistory()).page[0]?.chat).toEqual({
-		title: expect.any(String),
-		updatedAt: expect.any(Number),
-	});
+	expect((await getHistory()).page[0]?.chatTitle).toEqual(expect.any(String));
 	const chatId = await fixture.t.run(async (ctx) => {
 		const chat = await ctx.db
 			.query("chats")
 			.withIndex("by_ownerTokenIdentifier_and_chatId", (q) =>
 				q
 					.eq("ownerTokenIdentifier", ownerIdentity.tokenIdentifier)
-					.eq("chatId", automation.chatId),
+					.eq("chatId", completed.chatId),
 			)
 			.unique();
 		if (!chat) throw new Error("Expected the automation chat");
 		await ctx.db.patch(chat._id, { isArchived: true });
 		return chat._id;
 	});
-	expect((await getHistory()).page[0]?.chat).toBeNull();
+	expect((await getHistory()).page[0]?.chatTitle).toBeNull();
 	expect(
 		await fixture.asOwner.query(api.automationRuns.getResult, { runId }),
 	).toMatchObject({

@@ -233,6 +233,7 @@ const startAutomationAssistantRun = async (
 		automation: Doc<"automations">;
 		automationRunId: Id<"automationRuns">;
 		chat: Doc<"chats"> | null;
+		chatId: string;
 		scheduledFor: number;
 		reason: Doc<"automationRuns">["reason"];
 	},
@@ -255,7 +256,7 @@ const startAutomationAssistantRun = async (
 		ownerTokenIdentifier: args.automation.ownerTokenIdentifier,
 		workspaceId: args.automation.workspaceId,
 		authorName: args.automation.authorName,
-		chatId: args.automation.chatId,
+		chatId: args.chatId,
 		projectId: ownsDestinationChat ? args.automation.projectId : undefined,
 		title: ownsDestinationChat ? args.automation.title : undefined,
 		preview: args.automation.prompt,
@@ -271,7 +272,7 @@ const startAutomationAssistantRun = async (
 	const assistantRun = await startAssistantRunForOwner(ctx, {
 		ownerTokenIdentifier: args.automation.ownerTokenIdentifier,
 		workspaceId: args.automation.workspaceId,
-		chatId: args.automation.chatId,
+		chatId: args.chatId,
 		assistantMessageId,
 		producer: "convex",
 		localCapabilitySession: null,
@@ -343,13 +344,14 @@ export const startAutomationRun = async (
 		automation: reservation.automation,
 		automationRunId: reservation.runId,
 		chat: reservation.chat,
+		chatId: reservation.chatId,
 		scheduledFor: args.scheduledFor,
 		reason: args.reason,
 	});
 
 	return {
 		status: "started" as const,
-		chatId: reservation.automation.chatId,
+		chatId: reservation.chatId,
 		runId: reservation.runId,
 	};
 };

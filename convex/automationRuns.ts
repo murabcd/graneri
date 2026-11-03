@@ -139,10 +139,7 @@ export const listForAutomation = query({
 	},
 	returns: paginationResultValidator(
 		automationRunItemValidator.extend({
-			chat: v.union(
-				v.object({ title: v.string(), updatedAt: v.number() }),
-				v.null(),
-			),
+			chatTitle: v.union(v.string(), v.null()),
 		}),
 	),
 	handler: async (ctx, args) => {
@@ -160,7 +157,7 @@ export const listForAutomation = query({
 			.order("desc")
 			.paginate(args.paginationOpts);
 		const chatIds = [...new Set(result.page.map((run) => run.chatId))];
-		const chats = new Map(
+		const chatTitles = new Map(
 			await Promise.all(
 				chatIds.map(async (chatId) => {
 					const chat = await getOwnedActiveChatById(
@@ -169,10 +166,7 @@ export const listForAutomation = query({
 						automation.workspaceId,
 						chatId,
 					);
-					return [
-						chatId,
-						chat ? { title: chat.title, updatedAt: chat.updatedAt } : null,
-					] as const;
+					return [chatId, chat?.title ?? null] as const;
 				}),
 			),
 		);
@@ -180,7 +174,7 @@ export const listForAutomation = query({
 			...result,
 			page: result.page.map((run) => ({
 				...toRunSummary(run, automation.title),
-				chat: chats.get(run.chatId) ?? null,
+				chatTitle: chatTitles.get(run.chatId) ?? null,
 			})),
 		};
 	},

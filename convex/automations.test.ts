@@ -599,15 +599,15 @@ test("runNow reserves a manual automation run before the action executes", async
 		return { savedAutomation, runs };
 	});
 
-	expect(result).toMatchObject({
-		status: "started",
-		chatId: automation.chatId,
-	});
+	expect(rows.runs).toHaveLength(1);
+	const runChatId = rows.runs[0]?.chatId;
+	expect(runChatId).not.toBe(automation.chatId);
+	expect(rows.savedAutomation?.chatId).toBe(runChatId);
+	expect(result).toMatchObject({ status: "started", chatId: runChatId });
 	expect(secondResult).toEqual({
 		status: "already_running",
-		chatId: automation.chatId,
+		chatId: runChatId,
 	});
-	expect(rows.runs).toHaveLength(1);
 	expect(rows.runs[0]?.status).toBe("running");
 	expect(rows.runs[0]?.assistantRunId).toEqual(expect.any(String));
 	expect(rows.savedAutomation?.activeRunId).toBe(rows.runs[0]?._id);

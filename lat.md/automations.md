@@ -51,11 +51,15 @@ limit as interactive hosted chat. `current_chat` destinations continue from the
 selected conversation and capture that chat's live mode, model, reasoning
 effort, service tier, and Web setting when each run is reserved. Appending an
 automation turn must not replace the attached chat's settings or title.
-`standalone` destinations own a dedicated result chat and run in Default mode
-with the automation definition's model, effort, service tier, Web setting, and
-selected app sources. The same definition settings become the standalone
-configuration if deleting an attached chat moves its automations to fresh
-result chats.
+`standalone` destinations start a fresh result chat for every run, like
+ChatGPT's scheduled tasks, and run in Default mode with the automation
+definition's model, effort, service tier, Web setting, and selected app
+sources. Reservation stores that chat ID on the run and points the definition's
+`chatId` at the latest run chat. The same definition settings become the
+standalone configuration if deleting an attached chat moves its automations to
+fresh result chats. Archiving, restoring, or deleting a chat pauses, resumes,
+or moves only `current_chat` automations; standalone run chats are ordinary
+results, so trashing one leaves the schedule untouched.
 Multiple task definitions may use one chat, but the one-active-run-per-chat
 invariant still serializes their execution. The five-minute reconciliation cron
 retries a due task whose scheduled function was lost or could not reserve the
@@ -63,7 +67,7 @@ busy chat.
 
 Each automation also stores one required nullable cloud `projectId`, separate
 from its model and capability settings. A standalone run assigns that project
-to its dedicated destination chat before execution, so note tools can
+to its new run chat before execution, so note tools can
 retrieve relevant notes on demand. Creating a standalone definition from chat
 copies the source chat's project inside the same [[convex/automations.ts]]
 mutation that creates the definition; both hosted and durable-run adapters pass
@@ -110,13 +114,15 @@ from the shared model catalog. The drawer shares the floating sheet geometry
 and bottom scroll fade with the shortcut reference. Project-name resolution,
 date formatting, and history queries mount only when the drawer opens.
 
-[[apps/web/src/components/automations/automation-chats.tsx]] lists the conversations
-associated with runs below the summary fields. Rows show the chat title and
-relative update time and open the conversation directly. Runs in the same chat
-share one row, with a spinner while a run is active. The owner-authorized `listForAutomation` query in
-[[convex/automationRuns.ts]] uses the automation/scheduled-time index and cursor
-pagination, including runs archived from the inbox. It resolves active chats
-once per distinct chat ID on each page. The `getResult` query still serves
+[[apps/web/src/components/automations/automation-runs.tsx]] lists Previous runs
+below the summary fields, 25 per page, newest first. Each row shows the run
+state (a spinner while running), its chat title, and relative start time, and
+opens that run's chat directly. A run whose chat was archived or deleted stays
+listed under the automation title but cannot open. The owner-authorized
+`listForAutomation` query in [[convex/automationRuns.ts]] uses the
+automation/scheduled-time index and cursor pagination, including runs archived
+from the inbox, and resolves active chat titles once per distinct chat ID on
+each page. The `getResult` query still serves
 stored run details to existing clients. Full result texts live in `automationRunResults` and the
 last delivered observation in `automationObservedResults`, both behind
 [[convex/automationResultStore.ts]], so run lists, notification sweeps, and
