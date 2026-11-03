@@ -160,7 +160,7 @@ nativeTest(
 		const output = await readToCompletion(
 			f.jobs,
 			await f.start(
-				'import pandas as pd\nimport matplotlib.pyplot as plt\nfrom PIL import Image\npd.DataFrame({"value": [2, 3]}).to_excel("result.xlsx", index=False)\nplt.plot([1, 2], [2, 3])\nplt.savefig("plot.png")\nImage.open("plot.png").verify()\nprint(pd.read_excel("result.xlsx")["value"].sum())\n',
+				'import pandas as pd\nimport matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\nfrom PIL import Image\npd.DataFrame({"value": [2, 3]}).to_excel("result.xlsx", index=False)\nplt.plot([1, 2], [2, 3])\nplt.savefig("plot.png")\nImage.open("plot.png").verify()\nprint(pd.read_excel("result.xlsx")["value"].sum())\n',
 				{ language: "python", timeoutMs: 20_000 },
 			),
 		);
