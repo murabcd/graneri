@@ -1,7 +1,15 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import {
+	mkdir,
+	open,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -39,9 +47,69 @@ const verifyLocalPython = async (directory) => {
 		);
 };
 
+// pip writes the absolute staging interpreter path into console-script
+// shebangs. Rewrite them to the relocatable form the standalone distribution
+// already uses for its own launchers, so they run from any install location.
+const relocatableShebang = (interpreter) =>
+	`#!/bin/sh\n'''exec' "$(dirname -- "$(realpath -- "$0")")/${interpreter}" "$0" "$@"\n' '''`;
+
+// Reads only the first line so the interpreter binaries are never loaded.
+const readShebang = async (path) => {
+	const file = await open(path);
+	try {
+		const { buffer, bytesRead } = await file.read({
+			buffer: Buffer.alloc(1024),
+		});
+		const head = buffer.subarray(0, bytesRead).toString("latin1");
+		return head.startsWith("#!") ? head.split("\n", 1)[0] : undefined;
+	} finally {
+		await file.close();
+	}
+};
+
+const readPythonLaunchers = async (directory) => {
+	const binDirectory = join(directory, "python/bin");
+	const entries = await readdir(binDirectory, { withFileTypes: true });
+	const launchers = await Promise.all(
+		entries
+			.filter((entry) => entry.isFile())
+			.map(async (entry) => {
+				const path = join(binDirectory, entry.name);
+				return { path, shebang: await readShebang(path) };
+			}),
+	);
+	return launchers.filter(({ shebang }) => shebang !== undefined);
+};
+
+const relocatePythonLaunchers = async (directory) => {
+	const stagedInterpreterPrefix = `#!${join(directory, "python/bin")}/`;
+	const launchers = await readPythonLaunchers(directory);
+	await Promise.all(
+		launchers
+			.filter(({ shebang }) => shebang.startsWith(stagedInterpreterPrefix))
+			.map(async ({ path, shebang }) => {
+				const content = await readFile(path, "utf8");
+				await writeFile(
+					path,
+					`${relocatableShebang(basename(shebang.slice(2)))}${content.slice(shebang.length)}`,
+				);
+			}),
+	);
+};
+
+const verifyPythonLaunchers = async (directory) => {
+	const launchers = await readPythonLaunchers(directory);
+	const pinned = launchers.filter(({ shebang }) => shebang !== "#!/bin/sh");
+	if (pinned.length > 0)
+		throw new Error(
+			`Managed Python launchers reference absolute interpreters: ${pinned.map(({ path }) => basename(path)).join(", ")}.`,
+		);
+};
+
 export const verifyLocalRuntime = async (directory) => {
-	const [, { stdout }] = await Promise.all([
+	const [, , { stdout }] = await Promise.all([
 		verifyLocalPython(directory),
+		verifyPythonLaunchers(directory),
 		execFileAsync(join(directory, "node/bin/node"), ["--version"], {
 			timeout: 10_000,
 			env: {},
@@ -81,11 +149,16 @@ export const prepareLocalRuntime = async () => {
 	const archive = localPythonArchives[process.arch];
 	if (!archive)
 		throw new Error(`Unsupported local runtime architecture: ${process.arch}.`);
-	const requirements = await readFile(requirementsPath);
+	const [requirements, preparation] = await Promise.all([
+		readFile(requirementsPath),
+		readFile(fileURLToPath(import.meta.url)),
+	]);
+	// Hashing this script too means layout fixes regenerate cached runtimes.
 	const fingerprint = createHash("sha256")
 		.update(archive.sha256)
 		.update(localNodeArchiveHashes[process.arch])
 		.update(requirements)
+		.update(preparation)
 		.digest("hex");
 	let currentFingerprint;
 	try {
@@ -139,6 +212,7 @@ export const prepareLocalRuntime = async () => {
 			],
 			{ timeout: 300_000, maxBuffer: 2_000_000 },
 		);
+		await relocatePythonLaunchers(staging);
 		await verifyLocalRuntime(staging);
 		await writeFile(join(staging, "fingerprint"), fingerprint);
 		await rm(generatedLocalRuntimePath, { recursive: true, force: true });

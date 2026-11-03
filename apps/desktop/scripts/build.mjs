@@ -214,7 +214,12 @@ const copyNativeRuntimeTools = async () => {
 const stagePackageApp = async () => {
 	await mkdir(packageAppDir, { recursive: true });
 	await mkdir(resolve(packageAppDir, "dist-electron"), { recursive: true });
-	await cp(distDir, packageElectronMainDir, { recursive: true });
+	// verbatimSymlinks keeps runtime links relative; absolute links point
+	// outside the app, so electron-builder would copy their targets instead.
+	await cp(distDir, packageElectronMainDir, {
+		recursive: true,
+		verbatimSymlinks: true,
+	});
 	await cp(webDistDir, packageRendererDistDir, { recursive: true });
 	await writeFile(
 		resolve(packageAppDir, "package.json"),
@@ -256,9 +261,11 @@ await execFileAsync(
 );
 await stageNftRuntimeFiles({ distDir, packageRoot, repoRoot });
 await copyNativeRuntimeTools();
+// Keep the distribution's relative links (python, python3 -> python3.13) so the
+// interpreter ships once instead of as three identical copies.
 await cp(await prepareLocalRuntime(), resolve(distDir, "local-runtime"), {
 	recursive: true,
-	dereference: true,
+	verbatimSymlinks: true,
 });
 await copyMacOSRuntimeNodeModules();
 await stagePackageApp();
