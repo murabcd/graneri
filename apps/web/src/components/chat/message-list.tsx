@@ -196,14 +196,8 @@ export function ChatMessageListContent({
 				/>
 			) : null}
 			{turns.map((turn) => {
-				const firstAssistantIndex = turn.messages.findIndex(
-					(message) => message.role === "assistant",
-				);
-				const workRowIndex =
-					firstAssistantIndex === -1
-						? turn.messages.length
-						: firstAssistantIndex;
-				const rows: React.ReactNode[] = turn.messages.map((message) => (
+				const hasUserMessage = turn.messages[0].role === "user";
+				const rows = turn.messages.map((message) => (
 					<React.Fragment key={message.id}>
 						<ChatMessageListItem
 							message={message}
@@ -222,24 +216,6 @@ export function ChatMessageListContent({
 					</React.Fragment>
 				));
 
-				if (turn.showAssistantWorkGroup) {
-					rows.splice(
-						workRowIndex,
-						0,
-						<ChatMessageAssistantWork
-							key="assistant-turn-work"
-							activity={{
-								durationMs: turn.assistantTurnDurationMs,
-								startedAt: turn.assistantTurnStartedAt ?? undefined,
-								status: turn.assistantTurnWorkStatus,
-								units: turn.assistantTurnActivityUnits,
-							}}
-							isInterrupted={turn.assistantTurnIsInterrupted}
-							textContainerClassName={textContainerClassName}
-						/>,
-					);
-				}
-
 				return (
 					<MessageScrollerItem
 						key={turn.messages[0].id}
@@ -247,7 +223,22 @@ export function ChatMessageListContent({
 						scrollAnchor={turn.scrollAnchor}
 						className={turnClassName?.(turn.isLastTurn)}
 					>
-						{rows}
+						{hasUserMessage ? rows[0] : null}
+						{turn.showAssistantWorkGroup ? (
+							<div className="flex min-w-0 flex-col gap-4">
+								<ChatMessageAssistantWork
+									activity={{
+										durationMs: turn.assistantTurnDurationMs,
+										startedAt: turn.assistantTurnStartedAt ?? undefined,
+										status: turn.assistantTurnWorkStatus,
+										units: turn.assistantTurnActivityUnits,
+									}}
+									isInterrupted={turn.assistantTurnIsInterrupted}
+									textContainerClassName={textContainerClassName}
+								/>
+								{rows.slice(hasUserMessage ? 1 : 0)}
+							</div>
+						) : null}
 					</MessageScrollerItem>
 				);
 			})}
@@ -401,7 +392,7 @@ function ChatMessageAssistantWork({
 
 	return (
 		<Message align="start" data-chat-assistant-work-row>
-			<MessageContent className="w-[85%] items-start">
+			<MessageContent className="w-full items-start">
 				<AssistantWorkGroup
 					hasActivity={units.length > 0}
 					status={activity.status}

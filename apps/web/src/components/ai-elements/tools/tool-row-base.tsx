@@ -138,7 +138,7 @@ export function ToolRowBase({
 			<div
 				className={cn(
 					"flex flex-col gap-1",
-					separatorAfterRow && "w-full border-border/60 border-b pb-4",
+					separatorAfterRow && "w-full border-border/60 border-b pb-2",
 				)}
 			>
 				{row}
@@ -148,7 +148,10 @@ export function ToolRowBase({
 
 	return (
 		<Collapsible
-			className="group/tool-row flex w-full flex-col gap-2"
+			className={cn(
+				"group/tool-row flex w-full flex-col",
+				separatorAfterRow ? "gap-4" : "gap-2",
+			)}
 			defaultOpen={expanded === undefined ? defaultOpen : undefined}
 			open={expanded}
 			onOpenChange={onToggleExpand}
@@ -157,7 +160,7 @@ export function ToolRowBase({
 				aria-label={ariaLabel}
 				className={cn(
 					"group flex",
-					separatorAfterRow && "w-full border-border/60 border-b pb-4",
+					separatorAfterRow && "w-full border-border/60 border-b pb-1",
 				)}
 				disabled={!canToggle}
 				aria-disabled={!canToggle}
