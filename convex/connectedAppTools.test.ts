@@ -2,10 +2,14 @@ import { isRateLimitError } from "@convex-dev/rate-limiter";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { DEFAULT_CHAT_SETTINGS } from "@workspace/ai/chat-settings";
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { modules } from "./test.setup";
+
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 const ownerIdentity = {
 	issuer: "https://graneri.test",
@@ -81,6 +85,7 @@ test("connected app tool proxies reject unbounded inputs before execution", asyn
 });
 
 test("connected app tool proxies rate-limit bursts per owner", async () => {
+	vi.useFakeTimers({ toFake: ["Date"] });
 	const { t } = await createWorkspace();
 
 	for (let request = 0; request < 30; request += 1) {
