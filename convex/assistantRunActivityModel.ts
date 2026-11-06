@@ -11,9 +11,7 @@ export const assistantRunPlanStepValidator = v.object({
 	status: assistantRunPlanStepStatusValidator,
 });
 
-export const assistantRunPlanValidator = v.array(
-	assistantRunPlanStepValidator,
-);
+export const assistantRunPlanValidator = v.array(assistantRunPlanStepValidator);
 
 export const assistantRunActivityValidator = v.object({
 	_id: v.id("assistantRunActivities"),

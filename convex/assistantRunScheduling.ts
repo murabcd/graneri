@@ -1,7 +1,10 @@
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { getAssistantRunJob, setAssistantRunWorkflow } from "./assistantRunJobState";
+import {
+	getAssistantRunJob,
+	setAssistantRunWorkflow,
+} from "./assistantRunJobState";
 import { assistantRunWorkflow } from "./assistantRunWorkflowManager";
 
 export const scheduleAssistantRunExecution = async (

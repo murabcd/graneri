@@ -86,10 +86,7 @@ export const create = mutation({
 			if (!note) {
 				throw new Error("Inserted note is unavailable.");
 			}
-			const document = appendNoteAttachments(
-				initialDocument,
-				attachments,
-			);
+			const document = appendNoteAttachments(initialDocument, attachments);
 			await commitCurrentNoteDocument({
 				ctx,
 				note,

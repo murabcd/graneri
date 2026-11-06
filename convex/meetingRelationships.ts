@@ -3,14 +3,14 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { internalQuery, query } from "./_generated/server";
 import {
+	getCompanyDisplayName,
+	searchWorkspaceCompanies,
+} from "./companyDomain";
+import {
 	createResourceAccess,
 	requireOwnedWorkspace,
 	truncate,
 } from "./domain";
-import {
-	getCompanyDisplayName,
-	searchWorkspaceCompanies,
-} from "./companyDomain";
 import { requirePersistedNoteDocument } from "./noteDocument";
 import { searchWorkspacePeople } from "./peopleDomain";
 

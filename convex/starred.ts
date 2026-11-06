@@ -45,44 +45,46 @@ const getStoredStarredItems = async ({
 	const [notes, chats, projects] = await Promise.all([
 		ctx.db
 			.query("notes")
-			.withIndex(
-				"by_owner_workspace_archived_starred_starredOrder",
-				(q) =>
-					q
-						.eq("ownerTokenIdentifier", ownerTokenIdentifier)
-						.eq("workspaceId", workspaceId)
-						.eq("isArchived", false)
-						.eq("isStarred", true),
+			.withIndex("by_owner_workspace_archived_starred_starredOrder", (q) =>
+				q
+					.eq("ownerTokenIdentifier", ownerTokenIdentifier)
+					.eq("workspaceId", workspaceId)
+					.eq("isArchived", false)
+					.eq("isStarred", true),
 			)
 			.take(MAX_SIDEBAR_REORDER_ITEMS + 1),
 		ctx.db
 			.query("chats")
-			.withIndex(
-				"by_owner_workspace_archived_starred_starredOrder",
-				(q) =>
-					q
-						.eq("ownerTokenIdentifier", ownerTokenIdentifier)
-						.eq("workspaceId", workspaceId)
-						.eq("isArchived", false)
-						.eq("isStarred", true),
+			.withIndex("by_owner_workspace_archived_starred_starredOrder", (q) =>
+				q
+					.eq("ownerTokenIdentifier", ownerTokenIdentifier)
+					.eq("workspaceId", workspaceId)
+					.eq("isArchived", false)
+					.eq("isStarred", true),
 			)
 			.take(MAX_SIDEBAR_REORDER_ITEMS + 1),
 		ctx.db
 			.query("projects")
-			.withIndex(
-				"by_owner_workspace_starred_starredOrder",
-				(q) =>
-					q
-						.eq("ownerTokenIdentifier", ownerTokenIdentifier)
-						.eq("workspaceId", workspaceId)
-						.eq("isStarred", true),
+			.withIndex("by_owner_workspace_starred_starredOrder", (q) =>
+				q
+					.eq("ownerTokenIdentifier", ownerTokenIdentifier)
+					.eq("workspaceId", workspaceId)
+					.eq("isStarred", true),
 			)
 			.take(MAX_SIDEBAR_REORDER_ITEMS + 1),
 	]);
 
 	return [
-		...notes.map((note) => ({ kind: "note" as const, id: note._id, doc: note })),
-		...chats.map((chat) => ({ kind: "chat" as const, id: chat._id, doc: chat })),
+		...notes.map((note) => ({
+			kind: "note" as const,
+			id: note._id,
+			doc: note,
+		})),
+		...chats.map((chat) => ({
+			kind: "chat" as const,
+			id: chat._id,
+			doc: chat,
+		})),
 		...projects.map((project) => ({
 			kind: "project" as const,
 			id: project._id,
