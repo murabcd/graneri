@@ -60,18 +60,21 @@ describe("local capability run recovery", () => {
 				toolName: "list_local_directory",
 			},
 		});
-		expect(submitToolOutput).toHaveBeenCalledWith({
-			options: { body: { ...requestBody, continueRunId: "run-1" } },
-			output: {
-				entries: [],
-				path: ".",
-				nextCursor: null,
-				visitedEntries: 0,
-				excludedEntries: 0,
+		expect(submitToolOutput).toHaveBeenCalledWith(
+			{
+				options: { body: { ...requestBody, continueRunId: "run-1" } },
+				output: {
+					entries: [],
+					path: ".",
+					nextCursor: null,
+					visitedEntries: 0,
+					excludedEntries: 0,
+				},
+				tool: "list_local_directory",
+				toolCallId: "tool-call-1",
 			},
-			tool: "list_local_directory",
-			toolCallId: "tool-call-1",
-		});
+			expect.any(Function),
+		);
 	});
 
 	it("deduplicates handed-over recovery and releases an undelivered output for retry", async () => {
@@ -114,7 +117,7 @@ describe("local capability run recovery", () => {
 			buildRequestBody: async () => requestBody,
 			claims,
 			executeToolCall: async () => {
-				claims.takeOver("run-1", "tool-call-1");
+				claims.claimLive("tool-call-1");
 				return { entries: [] };
 			},
 			onExecutionError: vi.fn(),
@@ -123,7 +126,7 @@ describe("local capability run recovery", () => {
 		});
 
 		expect(submitToolOutput).not.toHaveBeenCalled();
-		expect(claims.take("run-1", "tool-call-1")).toBeNull();
+		expect(claims.take("tool-call-1")).toBeNull();
 	});
 
 	it("continues with an explicit error when local execution fails", async () => {
@@ -146,6 +149,58 @@ describe("local capability run recovery", () => {
 				errorText: "capability revoked",
 				state: "output-error",
 			}),
+			expect.any(Function),
 		);
+	});
+
+	it("lets a replayed live call reuse its first resolution's output", async () => {
+		const claims = createLocalToolCallClaims<string>();
+		const recovery = claims.take("tool-call-1");
+		expect(claims.claimLive("tool-call-1")).toEqual({ owned: true });
+		expect(recovery && claims.holds("tool-call-1", recovery)).toBe(false);
+		const replay = claims.claimLive("tool-call-1");
+		expect(replay.owned).toBe(false);
+		claims.recordOutput("tool-call-1", "output");
+		await expect(replay.output).resolves.toBe("output");
+		claims.release("tool-call-1");
+		expect(claims.claimLive("tool-call-1")).toEqual({ owned: true });
+	});
+
+	it("keeps a reservation when a concurrent check gives up the same outputs", async () => {
+		const claims = createLocalToolCallClaims<string>();
+		claims.claimLive("reserved");
+		claims.recordOutput("reserved", "output");
+		claims.handOff("reserved");
+		claims.claimLive("unreserved");
+
+		claims.releaseUnreserved(["reserved", "unreserved"]);
+
+		expect(claims.isHandedOff("reserved")).toBe(true);
+		const replay = claims.claimLive("reserved");
+		expect(replay.owned).toBe(false);
+		await expect(replay.output).resolves.toBe("output");
+		expect(claims.claimLive("unreserved")).toEqual({ owned: true });
+	});
+
+	it("tells the submission when the live handler takes the call during it", async () => {
+		const claims = createLocalToolCallClaims<string>();
+		const ownership: boolean[] = [];
+		await recoverPendingLocalCapabilityToolCalls({
+			buildRequestBody: async () => requestBody,
+			claims,
+			executeToolCall: async () => ({ entries: [] }),
+			onExecutionError: vi.fn(),
+			run,
+			submitToolOutput: async (_submission, isOwned) => {
+				ownership.push(isOwned());
+				claims.claimLive("tool-call-1");
+				ownership.push(isOwned());
+				return false;
+			},
+		});
+
+		expect(ownership).toEqual([true, false]);
+		// The live handler owns the call; recovery did not give it up.
+		expect(claims.claimLive("tool-call-1").owned).toBe(false);
 	});
 });

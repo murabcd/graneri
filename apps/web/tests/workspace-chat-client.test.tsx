@@ -534,6 +534,11 @@ describe("workspace client local tool ownership", () => {
 			},
 		]),
 	};
+	const decodePendingAssistant = () => ({
+		id: pendingAssistant.id,
+		role: pendingAssistant.role,
+		parts: JSON.parse(pendingAssistant.partsJson),
+	});
 	const streamResponse = (events: UIMessageChunk[]) =>
 		new Response(
 			`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`,
@@ -638,6 +643,97 @@ describe("workspace client local tool ownership", () => {
 		expect(localCalls).toHaveLength(1);
 	});
 
+	it.each([
+		"after its output was continued",
+		"while its first execution runs",
+	] as const)("resolves a replayed tool call once %s", async (timing) => {
+		mockConvex();
+		const toolCallStream: UIMessageChunk[] = [
+			{ type: "start", messageId: "assistant-1" },
+			{ type: "start-step" },
+			{
+				type: "tool-input-available",
+				toolCallId: "local",
+				toolName: "list_local_directory",
+				input: { rootIndex: 0, relativePath: "." },
+			},
+			{ type: "finish" },
+		];
+		let finishLocalCall!: () => void;
+		const localCallFinished =
+			timing === "while its first execution runs"
+				? new Promise<void>((resolve) => {
+						finishLocalCall = resolve;
+					})
+				: Promise.resolve();
+		let answerContinuation!: () => void;
+		const continuationAnswered = new Promise<void>((resolve) => {
+			answerContinuation = resolve;
+		});
+		const localCalls: string[] = [];
+		const continuations: string[] = [];
+		const replays: string[] = [];
+		globalThis.fetch = vi.fn<typeof fetch>(async (url, init) => {
+			if (String(url).endsWith("/api/local-folder-tool")) {
+				localCalls.push(String(init?.body));
+				await localCallFinished;
+				return Response.json({ output });
+			}
+			if (String(url).includes("/stream")) {
+				replays.push(String(url));
+				return streamResponse(toolCallStream);
+			}
+			const body = String(init?.body);
+			if (JSON.parse(body).continueRunId) {
+				continuations.push(body);
+				await continuationAnswered;
+				return streamResponse(answer);
+			}
+			return streamResponse(toolCallStream);
+		});
+		const { result } = renderHook(() =>
+			useWorkspaceChatClient({
+				chatId: "chat-1",
+				workspaceId: "workspace-1" as Id<"workspaces">,
+			}),
+		);
+
+		// The SDK awaits its automatic continuation inside the send.
+		let sending!: Promise<unknown>;
+		act(() => {
+			sending = result.current.sendMessage(
+				{ text: "List my folder" },
+				{ body: { localCapabilitySession } },
+			);
+		});
+		await waitFor(() => expect(localCalls).toHaveLength(1));
+		if (timing === "after its output was continued")
+			await waitFor(() => expect(continuations).toHaveLength(1));
+		let resuming!: Promise<void>;
+		act(() => {
+			resuming = result.current.chat.resumeStream();
+		});
+		await waitFor(() => expect(replays).toHaveLength(1));
+		if (timing === "while its first execution runs")
+			act(() => {
+				finishLocalCall();
+			});
+		// Resuming during an active request runs two SDK requests, which the
+		// renderer never starts; status ownership is covered below.
+		await waitFor(() => expect(continuations).toHaveLength(1));
+		await act(async () => {
+			answerContinuation();
+			await Promise.all([sending, resuming]);
+		});
+
+		expect(localCalls).toHaveLength(1);
+		expect(continuations).toHaveLength(1);
+		const toolPart = result.current.chat.messages
+			.flatMap((message) => message.parts)
+			.find((part) => "toolCallId" in part && part.toolCallId === "local");
+		expect(toolPart).toMatchObject({ state: "output-available", output });
+	});
+
 	it("drops a recovered output that a Stop made stale", async () => {
 		mockConvex();
 		let finishLocalCall!: () => void;
@@ -726,5 +822,171 @@ describe("workspace client local tool ownership", () => {
 
 		expect(result.current.chat.messages).toEqual(initial);
 		expect(requests).toEqual(["http://127.0.0.1:42831/api/local-folder-tool"]);
+	});
+
+	it("reuses a recovered output when the stream later replays its call", async () => {
+		mockConvex();
+		const toolCallStream: UIMessageChunk[] = [
+			{ type: "start", messageId: "assistant-1" },
+			{ type: "start-step" },
+			{
+				type: "tool-input-available",
+				toolCallId: "local",
+				toolName: "list_local_directory",
+				input: { rootIndex: 0, relativePath: "." },
+			},
+			{ type: "finish" },
+		];
+		let answerContinuation!: () => void;
+		const continuationAnswered = new Promise<void>((resolve) => {
+			answerContinuation = resolve;
+		});
+		const localCalls: string[] = [];
+		const continuations: string[] = [];
+		globalThis.fetch = vi.fn<typeof fetch>(async (url, init) => {
+			if (String(url).endsWith("/api/local-folder-tool")) {
+				localCalls.push(String(init?.body));
+				return Response.json({ output });
+			}
+			if (String(url).includes("/stream"))
+				return streamResponse(toolCallStream);
+			continuations.push(String(init?.body));
+			await continuationAnswered;
+			return streamResponse(answer);
+		});
+		const { result } = renderHook(() =>
+			useWorkspaceChatClient({
+				chatId: "chat-1",
+				workspaceId: "workspace-1" as Id<"workspaces">,
+			}),
+		);
+
+		// Recovery resolves the call first and hands its output to a continuation.
+		let recovering!: Promise<void>;
+		act(() => {
+			recovering = recover(result.current);
+		});
+		await waitFor(() => expect(continuations).toHaveLength(1));
+		// The reconnected stream then replays the same call.
+		let resuming!: Promise<void>;
+		act(() => {
+			resuming = result.current.chat.resumeStream();
+		});
+		await act(async () => {
+			answerContinuation();
+			await Promise.all([recovering, resuming]);
+		});
+
+		expect(localCalls).toHaveLength(1);
+		expect(continuations).toHaveLength(1);
+	});
+
+	it("leaves a rejected continuation failed instead of recovering it again", async () => {
+		mockConvex();
+		const localCalls: string[] = [];
+		const continuations: string[] = [];
+		globalThis.fetch = vi.fn<typeof fetch>(async (url, init) => {
+			if (String(url).endsWith("/api/local-folder-tool")) {
+				localCalls.push(String(init?.body));
+				return Response.json({ output });
+			}
+			continuations.push(String(init?.body));
+			return Response.json(
+				{ error: "Local folder tool continuation does not match." },
+				{ status: 500 },
+			);
+		});
+		const { result } = renderHook(() =>
+			useWorkspaceChatClient({
+				chatId: "chat-1",
+				workspaceId: "workspace-1" as Id<"workspaces">,
+			}),
+		);
+
+		await act(() => recover(result.current));
+		await waitFor(() => expect(result.current.chat.status).toBe("error"));
+		// Each failed request re-runs the recovery effect while the run still
+		// reports the call as pending.
+		await act(() => recover(result.current));
+		await act(() => recover(result.current));
+
+		expect(localCalls).toHaveLength(1);
+		expect(continuations).toHaveLength(1);
+		expect(result.current.chat.status).toBe("error");
+	});
+
+	it.each([
+		"continues once after it",
+		"stays stopped when Stop lands first",
+		"stays stopped when Stop lands during its check",
+	] as const)("starts no continuation while a reconnect attaches, then %s", async (outcome) => {
+		mockConvex();
+		const stopsDuringCheck =
+			outcome === "stays stopped when Stop lands during its check";
+		let finishCheck!: () => void;
+		const checkFinished = new Promise<void>((resolve) => {
+			finishCheck = resolve;
+		});
+		if (stopsDuringCheck)
+			dependencies.convex.query.mockImplementationOnce(async () => {
+				await checkFinished;
+				return run;
+			});
+		let attach!: () => void;
+		const attached = new Promise<void>((resolve) => {
+			attach = resolve;
+		});
+		const continuations: string[] = [];
+		globalThis.fetch = vi.fn<typeof fetch>(async (url, init) => {
+			if (String(url).includes("/stream")) {
+				await attached;
+				return new Response(null, { status: 204 });
+			}
+			continuations.push(String(init?.body));
+			return new Promise<Response>(() => undefined);
+		});
+		const { result } = renderHook(() =>
+			useWorkspaceChatClient({
+				chatId: "chat-1",
+				workspaceId: "workspace-1" as Id<"workspaces">,
+			}),
+		);
+		result.current.chat.messages = [decodePendingAssistant()];
+
+		let resuming!: Promise<void>;
+		act(() => {
+			resuming = result.current.chat.resumeStream();
+		});
+		// The live output lands while the SDK still reports the chat idle.
+		let applying!: unknown;
+		act(() => {
+			applying = result.current.addToolOutput({
+				tool: "list_local_directory",
+				toolCallId: "local",
+				output,
+				options: { body: { continueRunId: "run-1", localCapabilitySession } },
+			});
+		});
+		if (stopsDuringCheck) {
+			await act(() => result.current.stopRequests(null));
+			finishCheck();
+		}
+		await act(async () => {
+			await applying;
+		});
+		expect(continuations).toHaveLength(0);
+		if (outcome === "stays stopped when Stop lands first")
+			await act(() => result.current.stopRequests(null));
+		await act(async () => {
+			attach();
+			await resuming;
+		});
+
+		if (outcome !== "continues once after it") {
+			expect(continuations).toHaveLength(0);
+			return;
+		}
+		await waitFor(() => expect(continuations).toHaveLength(1));
+		expect(["submitted", "streaming"]).toContain(result.current.chat.status);
 	});
 });

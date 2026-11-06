@@ -208,8 +208,21 @@ identifiers belong only to user submissions and are removed from every assistant
 continuation, including approval replies. Recovered tool outputs install their
 request context before the SDK evaluates automatic continuation.
 The workspace chat client owns local-call claims shared by live execution and
-recovery. Recovery reseeds from durable history through that same alignment
-module and rechecks the current run after loading it. New sends and Stop
+recovery. A full stream replay reuses the owned call's resolved output, applying
+it to the replayed SDK message without executing the tool again. Automatic
+continuation reserves resolved local outputs after its asynchronous validity
+checks, so concurrent completion and replay checks cannot send them twice.
+Failed continuation submissions retain the reservation and expose Retry;
+reactive recovery must not turn a persistent failure into an automatic loop.
+Recovery rechecks its ownership immediately before submitting output, including
+after loading history. Automatic local continuation defers while a reconnect
+request is attaching or reading its stream; resolved outputs are checked again
+when that request ends. Stop and newer sends invalidate those deferred outputs,
+including validation already in progress. Reconnect also checks the SDK's
+current request status immediately before resuming, so a stale render cannot
+replace a continuation that has already started. Recovery reseeds from
+durable history through that same alignment module and rechecks the current run
+after loading it. New sends and Stop
 invalidate older recovery work before it can replace messages or submit output.
 Web approval and questionnaire continuations keep that current segment ID,
 including when local-tool output accompanies the decision. The renderer seeds

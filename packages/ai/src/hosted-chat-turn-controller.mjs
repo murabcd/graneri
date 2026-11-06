@@ -126,7 +126,7 @@ export const createHostedChatTurnController = ({
 			{
 				phase: "active_run_mismatch",
 				error:
-					"Active assistant run changed before the queued message could steer.",
+					"The active response changed before this request could continue. Please try again.",
 				statusCode: 409,
 			},
 			"Failed to release steered queue message after active run mismatch",

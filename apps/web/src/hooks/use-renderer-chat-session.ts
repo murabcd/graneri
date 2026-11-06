@@ -282,10 +282,15 @@ export const useRendererChatSession = ({
 		}
 		pendingUserQuestionRollbackRef.current = null;
 	}, [activeRun?.pendingDecision, chatId]);
+	const isRequestActive = React.useCallback(
+		() => chat.status === "submitted" || chat.status === "streaming",
+		[chat],
+	);
 	useResumeActiveChatRun({
 		activeRun,
 		chatId,
 		enabled: isStoredChat && !isChatRequestPending,
+		isRequestActive,
 		resumeStream,
 		workspaceId,
 	});

@@ -14,12 +14,16 @@ export const useResumeActiveChatRun = ({
 	activeRun,
 	chatId,
 	enabled = true,
+	isRequestActive,
 	resumeStream,
 	workspaceId,
 }: {
 	activeRun: ResumableActiveRun | null | undefined;
 	chatId: string;
 	enabled?: boolean;
+	// Read when resuming: the render that enabled it can predate a request the
+	// chat started since, such as an automatic tool continuation.
+	isRequestActive: () => boolean;
 	resumeStream: () => Promise<void>;
 	workspaceId: Id<"workspaces"> | null | undefined;
 }) => {
@@ -50,6 +54,13 @@ export const useResumeActiveChatRun = ({
 			};
 		}
 
+		// The run stays resumable; ending that request re-renders with it enabled.
+		if (isRequestActive()) {
+			return () => {
+				cancelled = true;
+			};
+		}
+
 		resumedRunKeyRef.current = runKey;
 		const resumePromise = resumeStream()
 			.catch((error: unknown) => {
@@ -72,5 +83,5 @@ export const useResumeActiveChatRun = ({
 		return () => {
 			cancelled = true;
 		};
-	}, [activeRun, chatId, enabled, resumeStream, workspaceId]);
+	}, [activeRun, chatId, enabled, isRequestActive, resumeStream, workspaceId]);
 };

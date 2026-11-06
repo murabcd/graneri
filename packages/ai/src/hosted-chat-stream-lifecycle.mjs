@@ -278,8 +278,15 @@ export const createHostedChatRunResponseStream = async ({
 					}
 				}
 				if (steeredGeneration && steerCommit.startsReplacement) {
+					// A continued SDK response includes the earlier assistant steps.
+					// Its transcript replaces that input message instead of appending
+					// a second copy of the text, reasoning and tool receipts.
+					const continuedMessage = getHostedContinuedAssistantMessage({
+						assistantMessageId: generationResponseMessage.id,
+						messages,
+					});
 					messages = projectUiMessagesForAssistantGeneration([
-						...messages,
+						...(continuedMessage ? messages.slice(0, -1) : messages),
 						...steeredGeneration.transcript,
 					]);
 					execution = await startExecution(messages);

@@ -1222,7 +1222,11 @@ and wait primitives for active-turn user input, but it does not implement
 reference subagents. Graneri injects accepted input at the next safe AI SDK
 `prepareStep` boundary when the provider generation is still running. If that
 generation completes first, Graneri drains the input across the stream restart
-into a projected replacement prompt. Convex remains the durable source of truth
+into a projected replacement prompt. When that generation continues an existing
+assistant message, its projected transcript replaces the input's last assistant
+message: the SDK response already includes its earlier steps, reasoning and
+tool receipts. Appending both would duplicate provider item identities.
+Convex remains the durable source of truth
 for user input, chat runs, crash recovery, and cross-process coordination.
 
 

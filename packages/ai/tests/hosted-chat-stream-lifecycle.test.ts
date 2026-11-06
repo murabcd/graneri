@@ -545,7 +545,23 @@ describe("hosted chat stream lifecycle", () => {
 		]);
 	});
 
-	it("keeps consumed B in the evolving transcript when pending C starts replacement", async () => {
+	it.each([
+		false,
+		true,
+	])("keeps the transcript once when pending C replaces a generation (continued: %s)", async (continued) => {
+		const initialParts: UIMessage["parts"] = [
+			{ type: "step-start" },
+			{
+				type: "reasoning",
+				text: "Read the fixture",
+				providerMetadata: { openai: { itemId: "rs_fixture" } },
+			},
+			{
+				type: "text",
+				text: "A response",
+				providerMetadata: { openai: { itemId: "generation-a" } },
+			},
+		];
 		let boundaryRead = false;
 		const activeStream = createActiveStreamSession({
 			takeSteeredUserMessageGenerationBoundary: () => {
@@ -590,6 +606,15 @@ describe("hosted chat stream lifecycle", () => {
 					role: "user",
 					parts: [{ type: "text", text: "A" }],
 				},
+				...(continued
+					? [
+							{
+								id: "assistant-a",
+								role: "assistant" as const,
+								parts: initialParts,
+							},
+						]
+					: []),
 			],
 			createUiStream: async ({ generateMessageId, onEnd, uiMessages }) => {
 				executionInputs.push(uiMessages);
@@ -602,14 +627,7 @@ describe("hosted chat stream lifecycle", () => {
 						parts:
 							executionCount === 1
 								? [
-										{ type: "step-start" },
-										{
-											type: "text",
-											text: "A response",
-											providerMetadata: {
-												openai: { itemId: "generation-a" },
-											},
-										},
+										...initialParts,
 										{ type: "step-start" },
 										{
 											type: "text",
@@ -672,7 +690,9 @@ describe("hosted chat stream lifecycle", () => {
 		) ?? []) {
 			for (const part of assistantMessage.parts) {
 				if ("providerMetadata" in part) {
-					expect(part.providerMetadata?.openai).toEqual({});
+					expect(part.providerMetadata?.openai).toEqual(
+						part.type === "reasoning" ? { itemId: "rs_fixture" } : {},
+					);
 				}
 			}
 		}

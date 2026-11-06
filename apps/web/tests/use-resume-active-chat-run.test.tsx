@@ -28,6 +28,7 @@ describe("useResumeActiveChatRun", () => {
 				useResumeActiveChatRun({
 					activeRun,
 					chatId: "chat_1",
+					isRequestActive: () => false,
 					resumeStream,
 					workspaceId: "workspace_1" as Id<"workspaces">,
 				}),
@@ -47,6 +48,7 @@ describe("useResumeActiveChatRun", () => {
 				useResumeActiveChatRun({
 					activeRun,
 					chatId: "chat_1",
+					isRequestActive: () => false,
 					resumeStream,
 					workspaceId: "workspace_1" as Id<"workspaces">,
 				}),
@@ -66,6 +68,7 @@ describe("useResumeActiveChatRun", () => {
 			useResumeActiveChatRun({
 				activeRun: createActiveRun("running", "convex"),
 				chatId: "chat_1",
+				isRequestActive: () => false,
 				resumeStream,
 				workspaceId: "workspace_1" as Id<"workspaces">,
 			}),
@@ -91,6 +94,7 @@ describe("useResumeActiveChatRun", () => {
 				useResumeActiveChatRun({
 					activeRun,
 					chatId: "chat_1",
+					isRequestActive: () => false,
 					resumeStream,
 					workspaceId: "workspace_1" as Id<"workspaces">,
 				}),
@@ -104,6 +108,29 @@ describe("useResumeActiveChatRun", () => {
 				pendingLocalCapabilityToolCalls: [],
 			},
 		});
+		await waitFor(() => expect(resumeStream).toHaveBeenCalledOnce());
+	});
+
+	it("waits for a request the chat started after the enabling render", async () => {
+		const resumeStream = vi.fn().mockResolvedValue(undefined);
+		let requestActive = true;
+		const { rerender } = renderHook(
+			({ enabled }: { enabled: boolean }) =>
+				useResumeActiveChatRun({
+					activeRun: createActiveRun("running"),
+					chatId: "chat_1",
+					enabled,
+					isRequestActive: () => requestActive,
+					resumeStream,
+					workspaceId: "workspace_1" as Id<"workspaces">,
+				}),
+			{ initialProps: { enabled: true } },
+		);
+
+		expect(resumeStream).not.toHaveBeenCalled();
+		requestActive = false;
+		rerender({ enabled: false });
+		rerender({ enabled: true });
 		await waitFor(() => expect(resumeStream).toHaveBeenCalledOnce());
 	});
 });
