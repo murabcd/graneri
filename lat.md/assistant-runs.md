@@ -29,6 +29,13 @@ tool-loop setup, message persistence payloads, and active-stream persistence
 behavior; the hosted web route provides Convex reads and writes, request
 transport, and desktop-local tool declarations through small adapter callbacks.
 
+Local runtime verification after shared AI changes requires a full Vite process
+restart. [[apps/web/vite.config.ts]] loads the hosted route through
+[[apps/web/server/hosted-api-plugin.ts]] as part of its configuration, while
+Node caches the external `@workspace/ai` modules. Renderer HMR, a Vite config
+reload, and restarting Electron do not refresh those modules. Both web and
+development desktop chat requests use this hosted API process.
+
 ## Tool discovery
 
 Tool availability is derived from runtime executability, authorization, connected capability scope, and explicit chat settings rather than user-message keyword classification.

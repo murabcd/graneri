@@ -546,16 +546,29 @@ describe("hosted chat stream lifecycle", () => {
 	});
 
 	it.each([
-		false,
-		true,
-	])("keeps the transcript once when pending C replaces a generation (continued: %s)", async (continued) => {
+		"new",
+		"reasoning",
+		"tool-search",
+	] as const)("keeps the transcript once when pending C replaces a generation (%s)", async (fixture) => {
+		const continued = fixture !== "new";
 		const initialParts: UIMessage["parts"] = [
 			{ type: "step-start" },
-			{
-				type: "reasoning",
-				text: "Read the fixture",
-				providerMetadata: { openai: { itemId: "rs_fixture" } },
-			},
+			fixture === "tool-search"
+				? {
+						type: "tool-toolSearch",
+						toolCallId: "tsc_fixture",
+						state: "output-available",
+						providerExecuted: true,
+						input: { arguments: { query: "read a local file" }, call_id: null },
+						output: { tools: [] },
+						callProviderMetadata: { openai: { itemId: "tsc_fixture" } },
+						resultProviderMetadata: { openai: { itemId: "tso_fixture" } },
+					}
+				: {
+						type: "reasoning",
+						text: "Read the fixture",
+						providerMetadata: { openai: { itemId: "rs_fixture" } },
+					},
 			{
 				type: "text",
 				text: "A response",
@@ -663,6 +676,13 @@ describe("hosted chat stream lifecycle", () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
 		const replacementInput = executionInputs[1] ?? [];
+		if (fixture === "tool-search") {
+			expect(
+				replacementInput
+					.flatMap((message) => message.parts)
+					.filter((part) => part.type === "tool-toolSearch"),
+			).toEqual([initialParts[1]]);
+		}
 		expect(replacementInput.map((message) => message.role)).toEqual([
 			"user",
 			"assistant",
