@@ -124,6 +124,17 @@ const cleanupRunRuntime = async (
 	]);
 };
 
+const requireCurrentAssistantMessageId = (
+	run: Doc<"assistantRuns">,
+	assistantMessageId: string,
+) => {
+	if (assistantMessageId !== run.assistantMessageId) {
+		return invalidTransition(
+			"Assistant message id must stay the same when resuming a web message.",
+		);
+	}
+};
+
 const invalidTransition = (message: string): never => {
 	throw new ConvexError({
 		code: "INVALID_ASSISTANT_RUN_TRANSITION",
@@ -318,7 +329,13 @@ export const transitionAssistantRun = async (
 					"Tool approval resolution does not match its pending tool call.",
 				);
 			}
-			requireRotatedAssistantMessageId(run, transition.assistantMessageId);
+			// A web continuation resumes the stored assistant message, so it keeps
+			// its id; a Convex continuation starts a new generation message.
+			if (run.producer === "web") {
+				requireCurrentAssistantMessageId(run, transition.assistantMessageId);
+			} else {
+				requireRotatedAssistantMessageId(run, transition.assistantMessageId);
+			}
 			await appendAssistantRunEvent(ctx, run, {
 				type: "input.resolved",
 				resolution: transition.resolution,

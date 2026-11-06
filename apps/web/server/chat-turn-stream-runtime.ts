@@ -18,6 +18,7 @@ import {
 	type HostedStreamSubscribeFailureReason,
 	startHostedChatRun,
 } from "@workspace/ai/hosted-chat-turn";
+import { decodeTrustedStoredUiMessage } from "@workspace/ai/ui-message-codec";
 import type { UIMessageChunk } from "ai";
 import type { ConvexHttpClient } from "convex/browser";
 import { api } from "../../../convex/_generated/api.js";
@@ -182,11 +183,17 @@ export const runHostedChatTurnStreamRuntime = async ({
 	environment,
 	policy,
 	preparedRun,
+	onActiveStreamSession,
 }: {
 	acceptedInput: HostedChatTurnAcceptedInput;
 	environment: HostedChatTurnRouteEnvironment;
 	policy: HostedChatTurnExecutionPolicy;
 	preparedRun: HostedChatTurnPreparedRun;
+	onActiveStreamSession: (
+		session: NonNullable<
+			HostedChatTurnStreamRuntimeResult["activeStreamSession"]
+		>,
+	) => void;
 }): Promise<HostedChatTurnStreamRuntimeResult> => {
 	const { attachableRun, turnController, turnIntent } = acceptedInput;
 	const { continueRunId } = turnIntent;
@@ -378,6 +385,19 @@ export const runHostedChatTurnStreamRuntime = async ({
 		serviceTier,
 		trigger,
 		controllers: activeStreamSessions,
+		loadPendingSteerInputs: async (args) => {
+			const inputs = await convexClient.query(
+				api.assistantRuns.listPendingSteerInputs,
+				args,
+			);
+			return inputs.map(({ message, acceptance }) => ({
+				message: decodeTrustedStoredUiMessage({
+					...message,
+					id: message.messageId,
+				}),
+				acceptance,
+			}));
+		},
 		startAssistantRun: (args) =>
 			convexClient.mutation(api.assistantRuns.startAssistantRun, args),
 		failAssistantRun: (args) =>
@@ -431,6 +451,7 @@ export const runHostedChatTurnStreamRuntime = async ({
 
 	const { assistantRun } = startedRun;
 	const activeStreamSession = startedRun.activeStreamSession;
+	onActiveStreamSession(activeStreamSession);
 	wideEvent.assistant_run_id = assistantRun._id;
 	wideEvent.assistant_message_id = assistantMessageId;
 	logLatency("convex.active_stream_started", {
@@ -490,6 +511,11 @@ export const runHostedChatTurnStreamRuntime = async ({
 			wideEvent.error_code = "stream_finalize_failed";
 			emitWideEvent("error");
 		},
+		onWaitingForLocalTools: () => {
+			wideEvent.outcome = "success";
+			wideEvent.status_code = 200;
+			emitWideEvent(wideEvent.errors?.length ? "error" : "info");
+		},
 		onTitleGenerationError: ({ error, responseMessage }) => {
 			recordServerError({
 				details: {
@@ -516,7 +542,9 @@ export const runHostedChatTurnStreamRuntime = async ({
 		agent,
 		assistantMessageId,
 		assistantRunId: assistantRun._id,
-		chatMessages,
+		chatMessages: chatMessages.filter(
+			(message) => !startedRun.restoredSteerMessageIds.includes(message.id),
+		),
 		failAssistantRun: (args) =>
 			convexClient.mutation(api.assistantRuns.failAssistantRun, args),
 		finalizeAssistantRun,

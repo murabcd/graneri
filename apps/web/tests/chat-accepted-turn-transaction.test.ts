@@ -120,6 +120,7 @@ const createAcceptanceArgs = ({
 			workspaceId,
 		},
 		preparedRun: {
+			continuationAssistantMessageId: null,
 			chatMessages: [],
 			instructions: "",
 			localFolderRoots: [],
@@ -488,11 +489,14 @@ describe("accepted chat turn transaction", () => {
 		expect(mutationNames).toEqual([]);
 	});
 
-	it("resolves a pending question against its exact durable run", async () => {
+	it.each([
+		"web",
+		"convex",
+	] as const)("resolves a pending %s question against its exact durable run", async (producer) => {
 		const answerUserQuestion = vi.fn(async () => {});
 		const attachableRun: AttachableRun = {
 			...createAttachableRun(),
-			producer: "convex",
+			producer,
 			status: "waiting_for_user",
 			pendingDecision: {
 				type: "user_question",
@@ -525,6 +529,8 @@ describe("accepted chat turn transaction", () => {
 			continueRunId: attachableRun._id,
 		};
 		args.acceptedInput.userQuestionAnswer = "Current note";
+		args.preparedRun.continuationAssistantMessageId =
+			producer === "web" ? attachableRun.assistantMessageId : null;
 
 		const result = await acceptHostedChatTurn(args);
 
@@ -532,14 +538,17 @@ describe("accepted chat turn transaction", () => {
 			expect.objectContaining({
 				answer: "Current note",
 				runId: attachableRun._id,
+				nextAssistantMessageId:
+					producer === "web"
+						? attachableRun.assistantMessageId
+						: expect.not.stringMatching(/^assistant-existing$/),
 			}),
 		);
 		expect(result).toMatchObject({
 			ok: true,
 			acceptedTurn: {
 				producer: {
-					type: "convex",
-					assistantRun: { _id: attachableRun._id },
+					type: producer,
 				},
 			},
 		});

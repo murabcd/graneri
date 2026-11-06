@@ -33,6 +33,7 @@ const toStoredAssistantMessage = (
 
 export const createCanonicalChatAssistantContinuation = ({
 	approval,
+	completedMessages,
 	localFolderToolContinuation,
 	storedMessage,
 	userQuestion,
@@ -41,6 +42,9 @@ export const createCanonicalChatAssistantContinuation = ({
 		response: ToolApprovalResponse;
 		responses: ToolApprovalResponse[];
 	} | null;
+	completedMessages?: Parameters<
+		typeof createCanonicalLocalFolderToolContinuation
+	>[0]["completedMessages"];
 	localFolderToolContinuation: UIMessage | null;
 	storedMessage: StoredAssistantMessage | null | undefined;
 	userQuestion: {
@@ -48,6 +52,9 @@ export const createCanonicalChatAssistantContinuation = ({
 		decision: HostedUserQuestionPendingDecision;
 	} | null;
 }) => {
+	if (!storedMessage) {
+		throw new Error("Pending assistant continuation message was not found.");
+	}
 	let canonicalMessage: UIMessage | null = null;
 	if (userQuestion) {
 		canonicalMessage = createCanonicalHostedUserQuestionAnswer({
@@ -68,7 +75,11 @@ export const createCanonicalChatAssistantContinuation = ({
 
 	if (localFolderToolContinuation) {
 		canonicalMessage = createCanonicalLocalFolderToolContinuation({
-			message: localFolderToolContinuation,
+			completedMessages,
+			message: {
+				...localFolderToolContinuation,
+				id: storedMessage.id,
+			},
 			storedMessage: canonicalMessage
 				? toStoredAssistantMessage(canonicalMessage)
 				: storedMessage,

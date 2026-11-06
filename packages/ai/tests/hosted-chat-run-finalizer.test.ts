@@ -100,6 +100,33 @@ const createFinalizerHarness = ({
 };
 
 describe("hosted assistant run finalizer", () => {
+	it("saves and detaches a local-tool handoff without completing its run", async () => {
+		const harness = createFinalizerHarness();
+		await harness.finalizeAssistantRun({
+			responseMessage: {
+				id: "assistant-message-1",
+				role: "assistant",
+				parts: [
+					{
+						type: "tool-list_local_directory",
+						toolCallId: "local-call",
+						input: { rootIndex: 0, relativePath: "." },
+						state: "input-available",
+					},
+				],
+			},
+			status: "waiting_for_local_tools",
+		});
+		expect(harness.calls).toEqual([
+			"saveAssistantMessageForRun",
+			"closePersistence",
+			"cleanup",
+		]);
+		expect(harness.finishAssistantRun).not.toHaveBeenCalled();
+		expect(harness.failAssistantRun).not.toHaveBeenCalled();
+		expect(harness.waitForUserDecision).not.toHaveBeenCalled();
+	});
+
 	it("saves, closes, finishes, and cleans up completed runs", async () => {
 		const harness = createFinalizerHarness();
 

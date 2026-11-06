@@ -90,7 +90,7 @@ test("accepting a matching tool approval resumes the same run atomically", async
 		workspaceId,
 		chatId,
 		runId: run._id,
-		nextAssistantMessageId: "stream-2",
+		nextAssistantMessageId: run.assistantMessageId,
 		message: {
 			id: run.assistantMessageId,
 			role: "assistant",
@@ -110,7 +110,7 @@ test("accepting a matching tool approval resumes the same run atomically", async
 		workspaceId,
 		chatId,
 		runId: run._id,
-		assistantMessageId: "stream-2",
+		assistantMessageId: run.assistantMessageId,
 	});
 
 	const state = await t.run(async (ctx) => {
@@ -144,14 +144,16 @@ test("accepting a matching tool approval resumes the same run atomically", async
 	});
 
 	expect(state.savedRun).toMatchObject({
-		assistantMessageId: "stream-2",
+		assistantMessageId: run.assistantMessageId,
 		status: "running",
 	});
 	expect(state.savedRun?.pendingDecision).toBeUndefined();
-	expect(state.stream).toMatchObject({ assistantMessageId: "stream-2" });
+	expect(state.stream).toMatchObject({
+		assistantMessageId: run.assistantMessageId,
+	});
 	expect(state.events.at(-1)?.event).toEqual({
 		type: "assistant.message.started",
-		assistantMessageId: "stream-2",
+		assistantMessageId: run.assistantMessageId,
 	});
 	expect(state.events.at(-2)?.event).toEqual({
 		type: "input.resolved",

@@ -1,5 +1,8 @@
 import type { UIMessage } from "ai";
-import type { HostedActiveStreamSession } from "./hosted-chat-active-stream.mjs";
+import type {
+	HostedActiveStreamSession,
+	HostedSteerAcceptance,
+} from "./hosted-chat-active-stream.mjs";
 import type { LocalCapabilitySession } from "./local-capability-session.mjs";
 
 export declare const getHostedChatRunStartPolicy: (args: {
@@ -44,6 +47,15 @@ export declare const startHostedChatRun: <
 		errorText?: string;
 	}) => Promise<unknown>;
 	localCapabilitySession: LocalCapabilitySession | null;
+	loadPendingSteerInputs: (args: {
+		runId: RunId;
+		assistantMessageId: string;
+	}) => Promise<
+		Array<{
+			message: UIMessage;
+			acceptance: HostedSteerAcceptance<QueuedMessageId>;
+		}>
+	>;
 	model: string;
 	reasoningEffort?: ReasoningEffort;
 	serviceTier: ServiceTier;
@@ -93,6 +105,7 @@ export declare const startHostedChatRun: <
 	| {
 			activeStreamSession: HostedActiveStreamSession<RunId, QueuedMessageId>;
 			assistantRun: { _id: RunId };
+			restoredSteerMessageIds: string[];
 			ok: true;
 	  }
 	| {

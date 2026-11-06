@@ -186,6 +186,16 @@ export const executeHostedChatTurn = async ({
 		workspaceId,
 	} = request;
 	const { continueRunId } = turnIntent;
+	const continuationAssistantMessageId =
+		attachableRun?.producer === "web" &&
+		attachableRun._id === continueRunId &&
+		message?.role === "assistant"
+			? attachableRun.assistantMessageId
+			: null;
+	const continuationMessage =
+		continuationAssistantMessageId && message
+			? { ...message, id: continuationAssistantMessageId }
+			: message;
 	const { chatMode, webSearchEnabled } = settings;
 	const pendingUserQuestion =
 		attachableRun?.pendingDecision?.type === "user_question"
@@ -245,7 +255,7 @@ export const executeHostedChatTurn = async ({
 	>;
 	try {
 		preparedTurnInput = await turnController.prepareInput({
-			message,
+			message: continuationMessage,
 			turnIntent,
 		});
 	} catch (error) {
@@ -326,6 +336,7 @@ export const executeHostedChatTurn = async ({
 				isLocalFolderToolContinuation
 					? ({ storedMessages }) =>
 							createCanonicalChatAssistantContinuation({
+								completedMessages: storedMessages,
 								approval: toolApprovalResponse
 									? {
 											response: toolApprovalResponse,
@@ -336,7 +347,9 @@ export const executeHostedChatTurn = async ({
 									? effectiveMessage
 									: null,
 								storedMessage: storedMessages.find(
-									(storedMessage) => storedMessage.id === effectiveMessage.id,
+									(storedMessage) =>
+										storedMessage.id ===
+										(continuationAssistantMessageId ?? effectiveMessage.id),
 								),
 								userQuestion:
 									userQuestionAnswer !== null && pendingUserQuestion
@@ -449,7 +462,10 @@ export const executeHostedChatTurn = async ({
 
 	const lastUserMessage =
 		effectiveMessage.role === "user" ? effectiveMessage : undefined;
-	const result = await runHostedChatTurnStreamRuntime({
+	await runHostedChatTurnStreamRuntime({
+		onActiveStreamSession: (session) => {
+			activeStreamSession = session;
+		},
 		acceptedInput: {
 			attachableRun,
 			queuedInput,
@@ -473,11 +489,9 @@ export const executeHostedChatTurn = async ({
 			workspaceId,
 		},
 		preparedRun: {
+			continuationAssistantMessageId,
 			agent: assistantRun.agent,
 			appConnections: assistantRun.appConnections,
-			assistantContinuationMessageId: isLocalFolderToolContinuation
-				? effectiveMessage.id
-				: undefined,
 			chatMessages: assistantRun.chatMessages,
 			finalizedToolSet: assistantRun.finalizedToolSet,
 			instructions: assistantRun.instructions,
@@ -489,5 +503,4 @@ export const executeHostedChatTurn = async ({
 			),
 		},
 	});
-	activeStreamSession = result.activeStreamSession;
 };

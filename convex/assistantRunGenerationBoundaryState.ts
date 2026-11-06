@@ -20,6 +20,7 @@ import {
 	loadPendingAssistantRunSteerMessages,
 } from "./assistantRunSteerInputState";
 import { createAssistantRunStream } from "./assistantRunStreamState";
+import { syncAssistantRunToolCalls } from "./chatToolCalls";
 
 type GenerationBoundaryAssistantMessage = Omit<
 	TrustedStoredUiMessageInput,
@@ -70,17 +71,25 @@ export const commitAssistantRunGenerationBoundary = async (
 		runId: args.run._id,
 		assistantMessageId: args.run.assistantMessageId,
 	});
+	// A continuing generation commits the steer it consumed; input accepted
+	// after its last step stays pending for the next generation. An interrupt
+	// ends the run, so it must account for every accepted input.
+	const committedInputs = args.steerAcceptances.map((acceptance) =>
+		pendingSteer.inputs.find(
+			(candidate) =>
+				candidate.queuedMessageId === acceptance.queuedMessageId &&
+				candidate.claimVersion === acceptance.claimVersion &&
+				candidate.messageId === acceptance.messageId,
+		),
+	);
+	const remainingInputs = pendingSteer.inputs.filter(
+		(input) => !committedInputs.includes(input),
+	);
 	if (
 		args.steerAcceptances.length === 0 ||
-		pendingSteer.inputs.length !== args.steerAcceptances.length ||
-		args.steerAcceptances.some((acceptance) => {
-			const input = pendingSteer.inputs.find(
-				(candidate) =>
-					candidate.queuedMessageId === acceptance.queuedMessageId &&
-					candidate.claimVersion === acceptance.claimVersion,
-			);
-			return !input || input.messageId !== acceptance.messageId;
-		})
+		committedInputs.some((input) => !input) ||
+		new Set(committedInputs).size !== committedInputs.length ||
+		(args.mode.type === "interrupt" && remainingInputs.length > 0)
 	) {
 		throw new ConvexError({
 			code: "INVALID_ASSISTANT_GENERATION_BOUNDARY",
@@ -92,7 +101,11 @@ export const commitAssistantRunGenerationBoundary = async (
 	}
 
 	const steerMessagesById = new Map(
-		pendingSteer.messages.map((message) => [message.messageId, message]),
+		pendingSteer.messages
+			.filter((_, index) =>
+				committedInputs.includes(pendingSteer.inputs[index]),
+			)
+			.map((message) => [message.messageId, message]),
 	);
 	const assistantMessages =
 		args.mode.type === "continue"
@@ -189,20 +202,31 @@ export const commitAssistantRunGenerationBoundary = async (
 		});
 	}
 
-	await deleteAssistantRunSteerInputs(ctx, pendingSteer.inputs);
+	await deleteAssistantRunSteerInputs(
+		ctx,
+		committedInputs.filter((input) => input !== undefined),
+	);
 	await cleanupAssistantRunSnapshots(ctx, args.run._id);
 	if (args.mode.type === "interrupt") {
 		return null;
 	}
 
+	const { activeAssistantMessage: liveMessage, nextAssistantMessageId } =
+		args.mode;
+	await Promise.all(
+		remainingInputs.map((input) =>
+			ctx.db.patch(input._id, { assistantMessageId: nextAssistantMessageId }),
+		),
+	);
 	const continuedRun = await transitionAssistantRun(ctx, args.run, {
 		type: "start_assistant_message",
-		assistantMessageId: args.mode.nextAssistantMessageId,
+		assistantMessageId: nextAssistantMessageId,
 	});
-	await createAssistantRunStream(
-		ctx,
-		continuedRun,
-		args.mode.activeAssistantMessage ?? undefined,
-	);
+	await createAssistantRunStream(ctx, continuedRun, liveMessage ?? undefined);
+	// The live message may still wait on tools, such as a desktop-local call
+	// at a park; their records follow it into the new generation.
+	if (liveMessage) {
+		await syncAssistantRunToolCalls(ctx, continuedRun, liveMessage.partsJson);
+	}
 	return continuedRun;
 };

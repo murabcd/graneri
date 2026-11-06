@@ -129,6 +129,32 @@ an incomplete protocol stream. The Node SSE writer waits for
 `ServerResponse` drain and cancels its subscription when the socket closes; it
 must not attach a fast tee consumer that bypasses response pressure.
 
+At a local-tool or human-decision pause, the web producer commits only consumed
+steering. [[convex/assistantRunGenerationBoundaryState.ts]] validates that
+subset against durable acceptances, moves remaining pending input to the live
+assistant segment, and restores that segment's tool-call records atomically.
+Stop still requires the complete accepted-input boundary. On continuation,
+[[convex/assistantRuns.ts]] exposes pending input only for the owned, running web
+generation. [The run starter](../packages/ai/src/hosted-chat-run-starter.mjs)
+restores those messages and their acceptances before registering the live
+session. The route removes their history copies; the next model step receives
+them once, after the resolved tool or decision. The input buffer records step
+positions relative to all prior steps in the continued assistant message, so
+both normal completion and Stop preserve the same transcript order.
+
+Web human-decision continuations retain the current assistant message ID;
+Convex job continuations rotate it. These producer contracts are enforced by
+[[convex/assistantRunStateMachine.ts]]. Consumed steering can still split a web
+response into completed and live assistant segments. The session is attached
+before execution starts, including step zero and run-plan publication.
+
+These web and Convex contracts must be rolled out together: the web adapter
+requires `listPendingSteerInputs` and subset boundary commits, while the backend
+requires web decision continuations to retain their assistant ID. Mixed old/new
+versions are incompatible. Drain active web generations before switching both
+sides, and roll back both sides together; a web-only or backend-only deployment
+does not satisfy this contract.
+
 ## Interrupted output preservation
 
 Interrupted assistant output is promoted to history before its durable run or active snapshot can be removed.
@@ -1277,6 +1303,13 @@ its place and `createdAt`, so a repeated failure keeps send order. A turn that
 does not go through holds back those after it before its admission boundary
 releases them (`holdBackOnFailure`), and the batch counts as in flight until
 every turn settles, so a second Retry cannot repeat it.
+Queued replay also uses the resend path in
+[[apps/web/src/lib/chat-send.ts#resendChatMessage]]: it restores the durable
+user message as the latest SDK message before dispatch. A message visible in
+the retained transcript is not necessarily present in SDK history, and its id
+must not be passed as an SDK edit target until it is restored there.
+Queue preparation carries the durable user message without an SDK edit hint;
+the send boundary alone owns SDK history and derives that hint from its id.
 [[apps/web/src/hooks/use-chat-turn-admission.ts]] marks a turn as a pending
 send only when it dispatches (`beginDirectSubmission`) and unmarks it when the
 send is unconfirmed (`abandonDirectSubmission`), so a turn that ends unsent

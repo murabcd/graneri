@@ -68,7 +68,6 @@ export const useAutomaticQueuedReplay = (
 					{ type: "replay", origin: "automatic", queuedMessage: head },
 					{
 						signal,
-						hasMessageId: () => false,
 						resolveConvexToken: getCachedConvexToken,
 						sendMessage: sendQueuedMessage,
 					},

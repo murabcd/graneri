@@ -15,6 +15,7 @@ export const startHostedChatRun = async ({
 	failAssistantRun,
 	finishActiveStreamToolCall,
 	localCapabilitySession,
+	loadPendingSteerInputs,
 	model,
 	reasoningEffort,
 	serviceTier,
@@ -62,11 +63,25 @@ export const startHostedChatRun = async ({
 				transitionActiveStreamGeneration,
 			},
 		});
+		const restoredInputs = continueRunId
+			? await loadPendingSteerInputs({
+					runId: assistantRun._id,
+					assistantMessageId,
+				})
+			: [];
+		for (const { message, acceptance } of restoredInputs) {
+			if (!activeStreamSession.acceptSteeredUserMessage(message, acceptance)) {
+				throw new Error(
+					"Continued assistant run could not restore accepted steering.",
+				);
+			}
+		}
 		await activeStreamSession.start();
 
 		return {
 			activeStreamSession,
 			assistantRun,
+			restoredSteerMessageIds: restoredInputs.map(({ message }) => message.id),
 			ok: true,
 		};
 	} catch (error) {

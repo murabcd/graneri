@@ -66,6 +66,11 @@ type HostedAssistantExecutionStreamOptions = {
 	timeout?: { totalMs: number };
 };
 
+export declare const getHostedContinuedAssistantMessage: (args: {
+	assistantMessageId: string;
+	messages: readonly UIMessage[];
+}) => UIMessage | null;
+
 export declare function startHostedAssistantExecution(
 	args: HostedAssistantExecutionStreamOptions & {
 		delivery: {

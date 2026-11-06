@@ -38,7 +38,6 @@ describe("queued chat intent", () => {
 	it("prepares replay intent with the durable replay id", async () => {
 		await expect(
 			prepareQueuedReplayIntent({
-				hasMessageId: () => false,
 				origin: "manual",
 				queuedMessage: createQueuedMessage(),
 				resolveConvexToken: async () => "fresh-token",
@@ -64,7 +63,6 @@ describe("queued chat intent", () => {
 		await expect(
 			prepareQueuedSteerIntent({
 				activeRunId: runId,
-				hasMessageId: () => false,
 				queuedMessage: createQueuedMessage(),
 				resolveConvexToken: async () => "fresh-token",
 			}),
@@ -85,7 +83,6 @@ describe("queued chat intent", () => {
 
 		const prepared = await prepareQueuedSteerIntent({
 			activeRunId: runId,
-			hasMessageId: () => false,
 			queuedMessage: createQueuedMessage(),
 			resolveConvexToken: async () => "fresh-token",
 		});

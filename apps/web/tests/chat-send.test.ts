@@ -93,11 +93,75 @@ describe("resendChatMessage", () => {
 });
 
 describe("sendQueuedChatMessage", () => {
+	it("replays a retained message absent from SDK history under its durable id", async () => {
+		const sentMessages: UIMessage[][] = [];
+		const chat = chatWith(async () => {
+			sentMessages.push([...chat.messages]);
+			return new ReadableStream<UIMessageChunk>({
+				start(controller) {
+					controller.close();
+				},
+			});
+		});
+		const message: UIMessage = {
+			id: "retained-message",
+			role: "user",
+			parts: [{ type: "text", text: "BRAVO" }],
+		};
+		await expect(sendQueuedChatMessage(chat, message)).resolves.toBeUndefined();
+		expect(sentMessages).toHaveLength(1);
+		expect(sentMessages[0]).toHaveLength(1);
+		expect(sentMessages[0]?.[0]).toMatchObject(message);
+	});
+
+	it("moves a retained message after later history without losing or duplicating turns", async () => {
+		const sentMessages: UIMessage[][] = [];
+		const chat = chatWith(async () => {
+			sentMessages.push([...chat.messages]);
+			return new ReadableStream<UIMessageChunk>({
+				start(controller) {
+					controller.close();
+				},
+			});
+		});
+		const retained: UIMessage = {
+			id: "b",
+			role: "user",
+			parts: [{ type: "text", text: "BRAVO" }],
+		};
+		const earlier: UIMessage = {
+			id: "a",
+			role: "user",
+			parts: [{ type: "text", text: "ALPHA" }],
+		};
+		const answer: UIMessage = {
+			id: "answer-a",
+			role: "assistant",
+			parts: [{ type: "text", text: "ALPHA reply" }],
+		};
+		chat.messages = [retained, earlier, answer];
+
+		await sendQueuedChatMessage(chat, retained);
+
+		expect(sentMessages).toHaveLength(1);
+		expect(sentMessages[0]?.map((message) => message.id)).toEqual([
+			"a",
+			"answer-a",
+			"b",
+		]);
+		expect(sentMessages[0]?.slice(0, 2)).toEqual([earlier, answer]);
+		expect(sentMessages[0]?.at(-1)).toMatchObject(retained);
+	});
+
 	it("hands any failure to the queued row and clears it from the reply", async () => {
 		const chat = chatWith(acceptedThenBroken);
 
 		await expect(
-			sendQueuedChatMessage(chat, { text: "Hello" }),
+			sendQueuedChatMessage(chat, {
+				id: "queued-message",
+				role: "user",
+				parts: [{ type: "text", text: "Hello" }],
+			}),
 		).rejects.toThrow("stream broke");
 		expect(chat.error).toBeUndefined();
 	});

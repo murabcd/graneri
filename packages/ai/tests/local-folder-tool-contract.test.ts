@@ -53,6 +53,63 @@ const completedCommandMessage = {
 };
 
 describe("local folder tool contract", () => {
+	it("ignores completed earlier segments without accepting unknown calls or changing saved outputs", () => {
+		const previous = completedMessage.parts[0];
+		const current = {
+			...previous,
+			toolCallId: "call-current",
+			state: "input-available",
+			output: undefined,
+		};
+		const storedMessage = {
+			id: "assistant-current",
+			role: "assistant" as const,
+			partsJson: JSON.stringify([current]),
+		};
+		const completedMessages = [
+			{
+				id: "assistant-1",
+				role: "assistant" as const,
+				partsJson: JSON.stringify([previous]),
+			},
+		];
+		const message = {
+			id: storedMessage.id,
+			role: "assistant",
+			parts: [previous, { ...previous, toolCallId: "call-current" }],
+		};
+		expect(
+			createCanonicalLocalFolderToolContinuation({
+				message,
+				storedMessage,
+				completedMessages,
+			}).parts,
+		).toEqual([{ ...previous, toolCallId: "call-current" }]);
+		expect(() =>
+			createCanonicalLocalFolderToolContinuation({
+				message: {
+					...message,
+					parts: [...message.parts, { ...previous, toolCallId: "unknown" }],
+				},
+				storedMessage,
+				completedMessages,
+			}),
+		).toThrow("unknown tool call");
+		const alreadySaved = {
+			...storedMessage,
+			partsJson: JSON.stringify([previous, current]),
+		};
+		const tampered = {
+			...previous,
+			output: { ...previous.output, path: "tampered" },
+		};
+		expect(
+			createCanonicalLocalFolderToolContinuation({
+				message: { ...message, parts: [tampered, message.parts[1]] },
+				storedMessage: alreadySaved,
+			}).parts[0],
+		).toEqual(previous);
+	});
 	it("owns the canonical local tool name catalog", () => {
 		expect(isLocalFolderToolName("list_local_directory")).toBe(true);
 		expect(isLocalFolderToolName("get_shared_local_folders")).toBe(false);

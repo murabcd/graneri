@@ -19,6 +19,80 @@ const createTextStream = () =>
 	});
 
 describe("hosted assistant execution", () => {
+	it("keeps prior tool steps in observed continuation snapshots", async () => {
+		const prior = {
+			id: "assistant",
+			role: "assistant" as const,
+			parts: [
+				{ type: "step-start" as const },
+				{
+					type: "tool-list_local_directory" as const,
+					toolCallId: "local",
+					state: "output-error" as const,
+					input: { rootIndex: 0, relativePath: "." },
+					errorText: "Permission denied",
+				},
+			],
+		};
+		const snapshots: unknown[] = [];
+		const execution = await startHostedAssistantExecution({
+			agent: {},
+			assistantMessageId: prior.id,
+			messages: [prior],
+			createUiStream: async () => createTextStream(),
+			delivery: {
+				mode: "stream",
+				onMessage: (message) => snapshots.push(structuredClone(message)),
+			},
+		});
+		for await (const _ of execution.stream) {
+			/* drain */
+		}
+		await execution.completion;
+		expect(snapshots.length).toBeGreaterThan(0);
+		for (const snapshot of snapshots)
+			expect(snapshot).toMatchObject({
+				id: "assistant",
+				parts: expect.arrayContaining(prior.parts),
+			});
+	});
+	it("keeps desktop tool calls pending until their output is supplied", () => {
+		const responseMessage = {
+			id: "assistant-local",
+			role: "assistant" as const,
+			parts: [
+				{
+					type: "tool-list_local_directory" as const,
+					toolCallId: "local-call",
+					input: { rootIndex: 0, relativePath: "." },
+					state: "input-available" as const,
+				},
+			],
+		};
+		expect(
+			getHostedAssistantExecutionOutcome({ isAborted: false, responseMessage }),
+		).toEqual({ responseMessage, status: "waiting_for_local_tools" });
+		expect(
+			getHostedAssistantExecutionOutcome({ isAborted: true, responseMessage }),
+		).toEqual({ responseMessage, status: "aborted" });
+		const finishedMessage = {
+			...responseMessage,
+			parts: [
+				{
+					...responseMessage.parts[0],
+					state: "output-error" as const,
+					errorText: "File unavailable",
+				},
+			],
+		};
+		expect(
+			getHostedAssistantExecutionOutcome({
+				isAborted: false,
+				responseMessage: finishedMessage,
+			}),
+		).toEqual({ responseMessage: finishedMessage, status: "completed" });
+	});
+
 	it("classifies completion, approval, and question outcomes", () => {
 		const completedMessage = {
 			id: "assistant-1",

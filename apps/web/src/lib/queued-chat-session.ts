@@ -33,7 +33,6 @@ export type QueuedChatSendIntent =
 
 type SendEnvironment = {
 	signal?: AbortSignal;
-	hasMessageId: (messageId: string) => boolean;
 	removeSentMessage?: (messageId: string) => void;
 	resolveConvexToken: () => Promise<string | null>;
 	sendMessage: QueuedChatSendMessage;
@@ -220,7 +219,6 @@ export const createQueuedChatSession = (scopeKey: string) => {
 				if (!token && intent.type === "replay" && intent.origin === "automatic")
 					return { status: "retry" };
 				const prepare = {
-					hasMessageId: environment.hasMessageId,
 					resolveConvexToken: async () => token,
 				};
 				const prepared =
@@ -250,12 +248,9 @@ export const createQueuedChatSession = (scopeKey: string) => {
 				// Capture immediately before sending, not before asynchronous preparation.
 				operation.predecessor = lastObservedRunId;
 				operation.replayVersion = replayVersion;
-				await environment.sendMessage(
-					{ ...message, messageId: prepared.message.messageId },
-					{
-						body: prepared.body,
-					},
-				);
+				await environment.sendMessage(message, {
+					body: prepared.body,
+				});
 				if (intent.type === "steer" && !operation.accepted) {
 					// The run ended before the steer reached it. The server kept the
 					// message queued, so it is sent as the next turn instead.

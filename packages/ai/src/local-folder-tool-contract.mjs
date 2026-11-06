@@ -74,6 +74,13 @@ const getCompletedLocalFolderToolPart = (value) => {
 	return null;
 };
 
+export const hasPendingLocalFolderToolCalls = (message) =>
+	message.role === "assistant" &&
+	message.parts.some((value) => {
+		const localTool = getLocalFolderToolPart(value);
+		return localTool?.part.state === "input-available";
+	});
+
 export const isLocalFolderToolContinuationMessage = (message) => {
 	if (message?.role !== "assistant" || !Array.isArray(message.parts)) {
 		return false;
@@ -96,6 +103,7 @@ export const isLocalFolderToolContinuationMessage = (message) => {
 };
 
 export const createCanonicalLocalFolderToolContinuation = ({
+	completedMessages = [],
 	message,
 	storedMessage,
 }) => {
@@ -120,6 +128,18 @@ export const createCanonicalLocalFolderToolContinuation = ({
 	}
 
 	const storedParts = parseUiMessagePartsJson(storedMessage.partsJson);
+	const previouslyCompletedCalls = new Map();
+	for (const completedMessage of completedMessages) {
+		if (completedMessage.role !== "assistant") continue;
+		for (const value of parseUiMessagePartsJson(completedMessage.partsJson)) {
+			const completedPart = getCompletedLocalFolderToolPart(value);
+			if (completedPart)
+				previouslyCompletedCalls.set(
+					completedPart.part.toolCallId,
+					completedPart.toolName,
+				);
+		}
+	}
 	const matchedCallIds = new Set();
 	const parts = storedParts.map((value) => {
 		const storedPart = getLocalFolderToolPart(value);
@@ -136,6 +156,8 @@ export const createCanonicalLocalFolderToolContinuation = ({
 			);
 		}
 		matchedCallIds.add(storedPart.part.toolCallId);
+		// Completed output is immutable, even when the SDK carries it forward.
+		if (getCompletedLocalFolderToolPart(value)) return value;
 
 		const {
 			errorText: _storedErrorText,
@@ -155,7 +177,13 @@ export const createCanonicalLocalFolderToolContinuation = ({
 				};
 	});
 
-	if (matchedCallIds.size !== completedPartsByCallId.size) {
+	if (
+		[...completedPartsByCallId].some(
+			([id, completed]) =>
+				!matchedCallIds.has(id) &&
+				previouslyCompletedCalls.get(id) !== completed.toolName,
+		)
+	) {
 		throw new Error(
 			"Local folder tool continuation contains an unknown tool call.",
 		);

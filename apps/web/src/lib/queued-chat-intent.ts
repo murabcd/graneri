@@ -13,12 +13,11 @@ type AutomaticallyReplayableQueuedMessage = Extract<
 	{ status: "queued" }
 >;
 export type QueuedChatSendMessage = (
-	message: UIMessage & { messageId?: string },
+	message: UIMessage,
 	options: { body: ChatRequestContext },
 ) => Promise<unknown>;
 
 type PrepareQueuedIntentArgs = {
-	hasMessageId: (messageId: string) => boolean;
 	queuedMessage: QueuedMessage;
 	resolveConvexToken: () => Promise<string | null>;
 };
@@ -33,13 +32,11 @@ type PrepareQueuedReplayIntentArgs =
 	  });
 
 export const prepareQueuedReplayIntent = async ({
-	hasMessageId,
 	origin,
 	queuedMessage,
 	resolveConvexToken,
 }: PrepareQueuedReplayIntentArgs) => {
 	const prepared = await fromQueuedUserMessage({
-		hasMessageId,
 		queuedMessage,
 		resolveConvexToken,
 	});
@@ -54,14 +51,12 @@ export const prepareQueuedReplayIntent = async ({
 
 export const prepareQueuedSteerIntent = async ({
 	activeRunId,
-	hasMessageId,
 	queuedMessage,
 	resolveConvexToken,
 }: PrepareQueuedIntentArgs & {
 	activeRunId: Id<"assistantRuns"> | string;
 }) => {
 	const preparedQueuedMessage = await prepareQueuedReplayIntent({
-		hasMessageId,
 		origin: "manual",
 		queuedMessage,
 		resolveConvexToken,

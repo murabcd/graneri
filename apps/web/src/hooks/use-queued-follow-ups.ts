@@ -16,7 +16,6 @@ type FollowUpInput = Pick<
 	| "session"
 	| "chatId"
 	| "contextLabel"
-	| "localMessageIds"
 	| "onEditMessage"
 	| "removeSentMessage"
 	| "sendMessage"

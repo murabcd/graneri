@@ -267,6 +267,16 @@ export const createHostedActiveStreamSession = ({
 	let preparedDurableStopBoundary = null;
 	let retainsSessionForDurableStop = false;
 	const attachSteeredUserMessage = (message, acceptance) => {
+		const existing = steerAcceptancesByMessageId.get(message.id);
+		if (existing) {
+			if (
+				existing.queuedMessageId !== acceptance?.queuedMessageId ||
+				existing.claimVersion !== acceptance?.claimVersion
+			) {
+				throw new Error("Steered message has conflicting durable acceptances.");
+			}
+			return true;
+		}
 		turnInput.extendSteerInput(message);
 		if (acceptance) {
 			steerAcceptancesByMessageId.set(message.id, acceptance);

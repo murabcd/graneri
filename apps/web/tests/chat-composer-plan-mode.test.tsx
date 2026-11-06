@@ -14,6 +14,7 @@ import {
 	type ChatComposerActivity,
 } from "@/components/chat/chat-composer";
 import type { QueuedFollowUpBarItem } from "@/components/chat/chat-queued-follow-up-bar";
+import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 
 const convexClient = new ConvexReactClient("https://test.convex.cloud");
 const originalDesktopBridge = window.graneriDesktop;
@@ -25,6 +26,7 @@ afterEach(() => {
 
 function ActiveOptionComposer({
 	draft = "",
+	followUpBehavior = "queue",
 	initialAttachedFiles = [],
 	turn = "idle",
 	humanDecision,
@@ -35,6 +37,7 @@ function ActiveOptionComposer({
 	queuedFollowUps = [],
 }: {
 	draft?: string;
+	followUpBehavior?: FollowUpBehavior;
 	initialAttachedFiles?: ChatAttachment[];
 	turn?: ChatComposerActivity["turn"];
 	humanDecision?: HostedHumanDecisionRequest;
@@ -72,7 +75,7 @@ function ActiveOptionComposer({
 		<ConvexProvider client={convexClient}>
 			<TooltipProvider>
 				<ChatComposer
-					followUpBehavior="queue"
+					followUpBehavior={followUpBehavior}
 					activity={{
 						humanDecision: "idle",
 						queuedFollowUps: "idle",
@@ -135,6 +138,30 @@ function ActiveOptionComposer({
 }
 
 describe("chat composer active options", () => {
+	it.each([
+		"queue",
+		"steer",
+	] as const)("uses the saved %s preference when clicking the follow-up action", async (followUpBehavior) => {
+		const submit = vi.fn(
+			(override?: FollowUpBehavior) => override ?? followUpBehavior,
+		);
+		render(
+			<ActiveOptionComposer
+				draft="Follow up while the response is running"
+				followUpBehavior={followUpBehavior}
+				onSubmit={submit}
+				turn="active"
+			/>,
+		);
+		await userEvent.click(
+			screen.getByRole("button", {
+				name: followUpBehavior === "steer" ? "Steer" : "Queue",
+			}),
+		);
+		expect(submit).toHaveBeenCalledOnce();
+		expect(submit).toHaveReturnedWith(followUpBehavior);
+	});
+
 	it("handles Escape inside the real editor before ProseMirror consumes it", () => {
 		const onStop = vi.fn();
 		const { container } = render(

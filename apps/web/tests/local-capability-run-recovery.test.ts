@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { recoverPendingLocalCapabilityToolCalls } from "@/lib/local-capability-run-recovery";
+import {
+	createLocalToolCallClaims,
+	recoverPendingLocalCapabilityToolCalls,
+} from "@/lib/local-capability-run-recovery";
 
 const requestBody = {
 	chatMode: "default" as const,
@@ -31,7 +34,6 @@ const run = {
 
 describe("local capability run recovery", () => {
 	it("executes a pending call with its run-bound session and continues that run", async () => {
-		const claimedRecoveryKeys = new Set<string>();
 		const executeToolCall = vi.fn().mockResolvedValue({
 			entries: [],
 			path: ".",
@@ -39,11 +41,11 @@ describe("local capability run recovery", () => {
 			visitedEntries: 0,
 			excludedEntries: 0,
 		});
-		const submitToolOutput = vi.fn().mockResolvedValue(undefined);
+		const submitToolOutput = vi.fn().mockResolvedValue(true);
 
 		await recoverPendingLocalCapabilityToolCalls({
 			buildRequestBody: async () => requestBody,
-			claimedRecoveryKeys,
+			claims: createLocalToolCallClaims(),
 			executeToolCall,
 			onExecutionError: vi.fn(),
 			run,
@@ -72,8 +74,7 @@ describe("local capability run recovery", () => {
 		});
 	});
 
-	it("deduplicates completed recovery and releases a failed continuation for retry", async () => {
-		const claimedRecoveryKeys = new Set<string>();
+	it("deduplicates handed-over recovery and releases an undelivered output for retry", async () => {
 		const executeToolCall = vi.fn().mockResolvedValue({
 			entries: [],
 			path: ".",
@@ -84,10 +85,11 @@ describe("local capability run recovery", () => {
 		const submitToolOutput = vi
 			.fn()
 			.mockRejectedValueOnce(new Error("offline"))
-			.mockResolvedValue(undefined);
+			.mockResolvedValueOnce(false)
+			.mockResolvedValue(true);
 		const args = {
 			buildRequestBody: async () => requestBody,
-			claimedRecoveryKeys,
+			claims: createLocalToolCallClaims(),
 			executeToolCall,
 			onExecutionError: vi.fn(),
 			run,
@@ -97,22 +99,41 @@ describe("local capability run recovery", () => {
 		await expect(recoverPendingLocalCapabilityToolCalls(args)).rejects.toThrow(
 			"offline",
 		);
-		expect(claimedRecoveryKeys).toEqual(new Set());
+		// A stale run declines the output, so the call stays recoverable.
+		await recoverPendingLocalCapabilityToolCalls(args);
+		await recoverPendingLocalCapabilityToolCalls(args);
+		await recoverPendingLocalCapabilityToolCalls(args);
+		expect(executeToolCall).toHaveBeenCalledTimes(3);
+		expect(submitToolOutput).toHaveBeenCalledTimes(3);
+	});
 
-		await recoverPendingLocalCapabilityToolCalls(args);
-		await recoverPendingLocalCapabilityToolCalls(args);
-		expect(executeToolCall).toHaveBeenCalledTimes(2);
-		expect(submitToolOutput).toHaveBeenCalledTimes(2);
+	it("does not submit a call the live handler took over while it executed", async () => {
+		const claims = createLocalToolCallClaims();
+		const submitToolOutput = vi.fn().mockResolvedValue(true);
+		await recoverPendingLocalCapabilityToolCalls({
+			buildRequestBody: async () => requestBody,
+			claims,
+			executeToolCall: async () => {
+				claims.takeOver("run-1", "tool-call-1");
+				return { entries: [] };
+			},
+			onExecutionError: vi.fn(),
+			run,
+			submitToolOutput,
+		});
+
+		expect(submitToolOutput).not.toHaveBeenCalled();
+		expect(claims.take("run-1", "tool-call-1")).toBeNull();
 	});
 
 	it("continues with an explicit error when local execution fails", async () => {
 		const executionError = new Error("capability revoked");
 		const onExecutionError = vi.fn();
-		const submitToolOutput = vi.fn().mockResolvedValue(undefined);
+		const submitToolOutput = vi.fn().mockResolvedValue(true);
 
 		await recoverPendingLocalCapabilityToolCalls({
 			buildRequestBody: async () => requestBody,
-			claimedRecoveryKeys: new Set(),
+			claims: createLocalToolCallClaims(),
 			executeToolCall: vi.fn().mockRejectedValue(executionError),
 			onExecutionError,
 			run,

@@ -38,7 +38,6 @@ const queuedMessage = {
 const replay = { type: "replay", origin: "manual", queuedMessage } as const;
 const receipt = { queuedMessageId: queuedMessage._id, type: "replay" } as const;
 const environment = () => ({
-	hasMessageId: () => false,
 	resolveConvexToken: vi
 		.fn<() => Promise<string | null>>()
 		.mockResolvedValue("token"),

@@ -33,9 +33,39 @@ const parsePersistedLocalToolInput = (inputJson: string): unknown =>
 const getRecoveryErrorMessage = (error: unknown) =>
 	error instanceof Error ? error.message : "Local tool recovery failed.";
 
+// Which part of this renderer resolves each pending desktop-local call. The
+// live tool-call handler always takes a call over; recovery takes only calls
+// nobody resolves and gives one up when it cannot hand its output to the run.
+export const createLocalToolCallClaims = () => {
+	const owners = new Map<string, symbol>();
+	const keyOf = (runId: string, toolCallId: string) => `${runId}:${toolCallId}`;
+	return {
+		take(runId: string, toolCallId: string) {
+			const key = keyOf(runId, toolCallId);
+			if (owners.has(key)) return null;
+			const owner = Symbol(key);
+			owners.set(key, owner);
+			return owner;
+		},
+		takeOver(runId: string, toolCallId: string) {
+			const key = keyOf(runId, toolCallId);
+			owners.set(key, Symbol(key));
+		},
+		holds(runId: string, toolCallId: string, owner: symbol) {
+			return owners.get(keyOf(runId, toolCallId)) === owner;
+		},
+		release(runId: string, toolCallId: string, owner?: symbol) {
+			const key = keyOf(runId, toolCallId);
+			if (!owner || owners.get(key) === owner) owners.delete(key);
+		},
+	};
+};
+
+export type LocalToolCallClaims = ReturnType<typeof createLocalToolCallClaims>;
+
 export const recoverPendingLocalCapabilityToolCalls = async ({
 	buildRequestBody,
-	claimedRecoveryKeys,
+	claims,
 	executeToolCall,
 	onExecutionError,
 	run,
@@ -44,16 +74,17 @@ export const recoverPendingLocalCapabilityToolCalls = async ({
 	buildRequestBody: (
 		session: LocalCapabilitySession,
 	) => Promise<ChatRequestBody>;
-	claimedRecoveryKeys: Set<string>;
+	claims: LocalToolCallClaims;
 	executeToolCall: (args: {
 		localCapabilitySession: LocalCapabilitySession;
 		toolCall: LocalToolCall;
 	}) => Promise<unknown>;
 	onExecutionError: (error: unknown) => void;
 	run: RecoverableLocalCapabilityRun | null;
+	// Resolves whether the output reached the run; a stale run declines it.
 	submitToolOutput: (
 		submission: LocalCapabilityToolOutputSubmission,
-	) => PromiseLike<unknown> | unknown;
+	) => Promise<boolean>;
 }) => {
 	const session = run?.localCapabilitySession;
 	if (!run || !session) {
@@ -61,11 +92,11 @@ export const recoverPendingLocalCapabilityToolCalls = async ({
 	}
 
 	for (const pendingToolCall of run.pendingLocalCapabilityToolCalls ?? []) {
-		const recoveryKey = `${run._id}:${pendingToolCall.toolCallId}`;
-		if (claimedRecoveryKeys.has(recoveryKey)) {
+		const { toolCallId, toolName } = pendingToolCall;
+		const owner = claims.take(run._id, toolCallId);
+		if (!owner) {
 			continue;
 		}
-		claimedRecoveryKeys.add(recoveryKey);
 
 		try {
 			const requestBody = await buildRequestBody(session);
@@ -74,8 +105,8 @@ export const recoverPendingLocalCapabilityToolCalls = async ({
 			};
 			const toolCall = {
 				input: parsePersistedLocalToolInput(pendingToolCall.inputJson),
-				toolCallId: pendingToolCall.toolCallId,
-				toolName: pendingToolCall.toolName,
+				toolCallId,
+				toolName,
 			};
 
 			let submission: LocalCapabilityToolOutputSubmission;
@@ -84,25 +115,24 @@ export const recoverPendingLocalCapabilityToolCalls = async ({
 					localCapabilitySession: session,
 					toolCall,
 				});
-				submission = {
-					options,
-					output,
-					tool: pendingToolCall.toolName,
-					toolCallId: pendingToolCall.toolCallId,
-				};
+				submission = { options, output, tool: toolName, toolCallId };
 			} catch (error) {
 				onExecutionError(error);
 				submission = {
 					errorText: getRecoveryErrorMessage(error),
 					options,
 					state: "output-error",
-					tool: pendingToolCall.toolName,
-					toolCallId: pendingToolCall.toolCallId,
+					tool: toolName,
+					toolCallId,
 				};
 			}
-			await submitToolOutput(submission);
+			// The live handler took the call over while it executed.
+			if (!claims.holds(run._id, toolCallId, owner)) continue;
+			if (!(await submitToolOutput(submission))) {
+				claims.release(run._id, toolCallId, owner);
+			}
 		} catch (error) {
-			claimedRecoveryKeys.delete(recoveryKey);
+			claims.release(run._id, toolCallId, owner);
 			throw error;
 		}
 	}

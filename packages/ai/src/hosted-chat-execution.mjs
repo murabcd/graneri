@@ -1,6 +1,7 @@
 import { createAgentUIStream, readUIMessageStream } from "ai";
 import { createHostedChatAgent } from "./hosted-chat-agent.mjs";
 import { getHostedHumanDecisionPendingDecision } from "./hosted-human-decision.mjs";
+import { hasPendingLocalFolderToolCalls } from "./local-folder-tool-contract.mjs";
 
 export const prepareHostedAssistantExecution = (settings) =>
 	createHostedChatAgent(settings);
@@ -21,7 +22,26 @@ export const getHostedAssistantExecutionOutcome = ({
 			status: "waiting_for_user",
 		};
 	}
-	return { responseMessage, status: "completed" };
+	return {
+		responseMessage,
+		status: hasPendingLocalFolderToolCalls(responseMessage)
+			? "waiting_for_local_tools"
+			: "completed",
+	};
+};
+
+// A generation continues the stored assistant message it is resuming: the last
+// message, under the generation's own id. Its earlier steps stay part of the
+// response, so step positions and observed snapshots both count from them.
+export const getHostedContinuedAssistantMessage = ({
+	assistantMessageId,
+	messages,
+}) => {
+	const lastMessage = messages.at(-1);
+	return lastMessage?.role === "assistant" &&
+		lastMessage.id === assistantMessageId
+		? lastMessage
+		: null;
 };
 
 const createHostedAssistantExecutionStream = async ({
@@ -51,9 +71,14 @@ const createHostedAssistantExecutionStream = async ({
 		...(onError && { onError }),
 	});
 
-const consumeHostedAssistantExecutionStream = async ({ onMessage, stream }) => {
+const consumeHostedAssistantExecutionStream = async ({
+	message: initialMessage,
+	onMessage,
+	stream,
+}) => {
 	let latestMessage = null;
 	for await (const message of readUIMessageStream({
+		message: initialMessage ? structuredClone(initialMessage) : undefined,
 		stream,
 		terminateOnError: true,
 	})) {
@@ -89,6 +114,9 @@ export const startHostedAssistantExecution = async ({
 	timeout,
 }) => {
 	let finishedOutcome = null;
+	const continuedMessage =
+		getHostedContinuedAssistantMessage({ assistantMessageId, messages }) ??
+		undefined;
 	const stream = await createHostedAssistantExecutionStream({
 		agent,
 		assistantMessageId,
@@ -105,6 +133,7 @@ export const startHostedAssistantExecution = async ({
 
 	if (delivery.mode === "consume") {
 		const latestMessage = await consumeHostedAssistantExecutionStream({
+			message: continuedMessage,
 			stream,
 			onMessage: delivery.onMessage,
 		});
@@ -120,6 +149,7 @@ export const startHostedAssistantExecution = async ({
 	const writer = observation.writable.getWriter();
 	const reader = stream.getReader();
 	const completion = consumeHostedAssistantExecutionStream({
+		message: continuedMessage,
 		stream: observation.readable,
 		onMessage: delivery.onMessage,
 	}).then((latestMessage) =>

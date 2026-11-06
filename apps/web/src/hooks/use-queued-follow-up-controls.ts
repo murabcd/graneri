@@ -32,7 +32,6 @@ export const useQueuedFollowUpControls = ({
 	isQueueHandoffPending,
 	followUpBehavior,
 	isUpdatingFollowUpBehavior,
-	localMessageIds,
 	onEditMessage,
 	onFollowUpBehaviorChange,
 	queuedMessages,
@@ -48,7 +47,6 @@ export const useQueuedFollowUpControls = ({
 	isQueueHandoffPending: boolean;
 	followUpBehavior: FollowUpBehavior;
 	isUpdatingFollowUpBehavior: boolean;
-	localMessageIds: ReadonlySet<string>;
 	onEditMessage: (message: QueuedFollowUpMessage) => void;
 	onFollowUpBehaviorChange: (behavior: FollowUpBehavior) => void;
 	queuedMessages: Array<QueuedFollowUpMessage>;
@@ -101,7 +99,6 @@ export const useQueuedFollowUpControls = ({
 				return;
 			if (intent.type === "steer" && queuedMessage.status !== "queued") return;
 			const result = await session.send(intent, {
-				hasMessageId: (messageId) => localMessageIds.has(messageId),
 				resolveConvexToken: getCachedConvexToken,
 				removeSentMessage,
 				sendMessage,
@@ -127,7 +124,6 @@ export const useQueuedFollowUpControls = ({
 			session,
 			contextLabel,
 			isQueueHandoffPending,
-			localMessageIds,
 			removeSentMessage,
 			sendMessage,
 			workspaceId,

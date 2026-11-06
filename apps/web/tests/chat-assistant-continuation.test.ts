@@ -2,6 +2,38 @@ import { describe, expect, it } from "vitest";
 import { createCanonicalChatAssistantContinuation } from "../server/chat-assistant-continuation";
 
 describe("chat assistant continuation", () => {
+	it("targets the run-owned segment when the renderer still carries the original assistant id", () => {
+		const tool = {
+			type: "tool-list_local_directory" as const,
+			toolCallId: "local",
+			state: "input-available" as const,
+			input: { rootIndex: 0, relativePath: "." },
+		};
+		const message = createCanonicalChatAssistantContinuation({
+			approval: null,
+			userQuestion: null,
+			localFolderToolContinuation: {
+				id: "original",
+				role: "assistant",
+				parts: [
+					{ type: "text", text: "Earlier segment" },
+					{ ...tool, state: "output-error", errorText: "Permission denied" },
+				],
+			},
+			storedMessage: {
+				id: "current",
+				role: "assistant",
+				partsJson: JSON.stringify([tool]),
+			},
+		});
+		expect(message).toEqual({
+			id: "current",
+			role: "assistant",
+			parts: [
+				{ ...tool, state: "output-error", errorText: "Permission denied" },
+			],
+		});
+	});
 	it("preserves approval responses and desktop-local outputs from the same step", () => {
 		const message = createCanonicalChatAssistantContinuation({
 			approval: {

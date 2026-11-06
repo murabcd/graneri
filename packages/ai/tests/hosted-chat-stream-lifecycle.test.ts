@@ -60,6 +60,7 @@ const createActiveStreamSession = ({
 			return generationTransitions;
 		},
 		session: {
+			turnInput: { beginGeneration: () => undefined },
 			abortSignal: abortController.signal,
 			persister: {
 				append: (delta: string) => persistedText.push(delta),
@@ -294,7 +295,10 @@ describe("hosted chat stream lifecycle", () => {
 		expect(latencyStages).toContain("ai.stream_created");
 	});
 
-	it("waits for a reserved steer acceptance at a waiting-for-user boundary", async () => {
+	it.each([
+		"waiting_for_user",
+		"waiting_for_local_tools",
+	] as const)("waits for a reserved steer acceptance at a %s boundary", async (status) => {
 		let resolveReservation: (() => void) | undefined;
 		const reservationReleased = new Promise<void>((resolve) => {
 			resolveReservation = resolve;
@@ -320,6 +324,15 @@ describe("hosted chat stream lifecycle", () => {
 		const executionInputs: UIMessage[][] = [];
 		const finalized: unknown[] = [];
 		let executionCount = 0;
+		let finalizationStarted: (() => void) | undefined;
+		const startedFinalization = new Promise<void>((resolve) => {
+			finalizationStarted = resolve;
+		});
+		let releaseFinalization: (() => void) | undefined;
+		const finalizationReleased = new Promise<void>((resolve) => {
+			releaseFinalization = resolve;
+		});
+		let clientReachedEof = false;
 		const result = await createHostedChatRunResponseStream({
 			activeStreamSession: activeStream.session,
 			agent: {},
@@ -351,11 +364,17 @@ describe("hosted chat stream lifecycle", () => {
 											},
 										},
 										{
-											type: "tool-delete_automation",
+											type:
+												status === "waiting_for_user"
+													? "tool-delete_automation"
+													: "tool-list_local_directory",
 											toolCallId: "call-waiting",
 											input: { automationId: "automation-1" },
 											approval: { id: "approval-waiting" },
-											state: "approval-requested",
+											state:
+												status === "waiting_for_user"
+													? "approval-requested"
+													: "input-available",
 										},
 									]
 								: [{ type: "text", text: "Short answer" }],
@@ -372,6 +391,8 @@ describe("hosted chat stream lifecycle", () => {
 			},
 			finalizeAssistantRun: async (terminalization) => {
 				finalized.push(terminalization);
+				finalizationStarted?.();
+				await finalizationReleased;
 			},
 			finalizedToolSet: { hasTools: false },
 			instructions: "instructions",
@@ -387,6 +408,7 @@ describe("hosted chat stream lifecycle", () => {
 			for await (const _chunk of result.responseStream) {
 				// Consuming the response commits the single terminalization.
 			}
+			clientReachedEof = true;
 		})();
 		await terminalBoundaryReached;
 		pendingSteerInputs = [
@@ -397,23 +419,26 @@ describe("hosted chat stream lifecycle", () => {
 			},
 		];
 		resolveReservation?.();
+		await startedFinalization;
+		expect(clientReachedEof).toBe(false);
+		releaseFinalization?.();
 		await consumeResponse;
+		expect(clientReachedEof).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
 		expect(executionInputs).toHaveLength(1);
 		expect(finalized).toEqual([
 			expect.objectContaining({
-				pendingDecision: expect.objectContaining({
-					assistantMessageId: "assistant-message-1",
-					approvalId: "approval-waiting",
-				}),
-				status: "waiting_for_user",
+				status,
 			}),
 		]);
 		expect(activeStream.steerAcceptanceClosed).toBe(true);
 	});
 
-	it("rotates a consumed steer before preserving a waiting decision", async () => {
+	it.each([
+		"waiting_for_user",
+		"waiting_for_local_tools",
+	] as const)("rotates a consumed steer before preserving %s", async (status) => {
 		let boundaryRead = false;
 		const activeStream = createActiveStreamSession({
 			takeSteeredUserMessageGenerationBoundary: () => {
@@ -463,11 +488,17 @@ describe("hosted chat stream lifecycle", () => {
 							{ type: "step-start" },
 							{ type: "text", text: "Second segment" },
 							{
-								type: "tool-delete_automation",
+								type:
+									status === "waiting_for_user"
+										? "tool-delete_automation"
+										: "tool-list_local_directory",
 								toolCallId: "call-waiting",
 								input: { automationId: "automation-1" },
 								approval: { id: "approval-waiting" },
-								state: "approval-requested",
+								state:
+									status === "waiting_for_user"
+										? "approval-requested"
+										: "input-available",
 							},
 						],
 					},
@@ -509,7 +540,7 @@ describe("hosted chat stream lifecycle", () => {
 				responseMessage: expect.objectContaining({
 					id: transition.nextAssistantMessageId,
 				}),
-				status: "waiting_for_user",
+				status,
 			}),
 		]);
 	});

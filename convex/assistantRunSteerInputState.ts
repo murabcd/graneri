@@ -79,7 +79,7 @@ export const deleteAssistantRunSteerInputsForRun = async (
 };
 
 export const loadPendingAssistantRunSteerMessages = async (
-	ctx: MutationCtx,
+	ctx: QueryCtx | MutationCtx,
 	scope: SteerInputScope,
 ) => {
 	const inputs = await listPendingAssistantRunSteerInputs(ctx, scope);

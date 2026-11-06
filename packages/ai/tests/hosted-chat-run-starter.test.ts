@@ -5,6 +5,7 @@ import {
 } from "../src/hosted-chat-run-starter.mjs";
 
 const createCallbacks = (overrides = {}) => ({
+	loadPendingSteerInputs: vi.fn(async () => []),
 	updateActiveStream: vi.fn(async () => null),
 	transitionActiveStreamGeneration: vi.fn(async () => null),
 	failAssistantRun: vi.fn(async () => null),
@@ -105,5 +106,46 @@ describe("hosted chat run starter", () => {
 			errorText: "stream start failed",
 		});
 		expect(result.activeStreamSession?.isBroadcastClosed()).toBe(true);
+	});
+
+	it("restores durable steering with its acceptance after a parked session is gone", async () => {
+		const message = {
+			id: "steer-1",
+			role: "user" as const,
+			parts: [{ type: "text" as const, text: "Use the new plan" }],
+		};
+		const acceptance = {
+			messageId: message.id,
+			queuedMessageId: "queue-1",
+			claimVersion: 2,
+		};
+		const loadPendingSteerInputs = vi.fn(async () => [{ message, acceptance }]);
+		const result = await startHostedChatRun(
+			createStartArgs({
+				attachableRun: { _id: "run-existing" },
+				continueRunId: "run-existing",
+				loadPendingSteerInputs,
+			}),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) throw result.error;
+		expect(loadPendingSteerInputs).toHaveBeenCalledWith({
+			runId: "run-existing",
+			assistantMessageId: "assistant-1",
+		});
+		expect(result.restoredSteerMessageIds).toEqual([message.id]);
+		expect(
+			result.activeStreamSession.takePendingSteeredUserMessages(0),
+		).toEqual([message]);
+		expect(
+			result.activeStreamSession.takePendingSteeredUserMessages(1),
+		).toEqual([]);
+		expect(
+			result.activeStreamSession.takeSteeredUserMessageGenerationBoundary(),
+		).toEqual({
+			consumed: [{ input: [message], stepNumber: 0 }],
+			pending: [],
+			steerAcceptances: [acceptance],
+		});
 	});
 });

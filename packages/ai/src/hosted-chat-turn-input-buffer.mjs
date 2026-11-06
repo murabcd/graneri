@@ -4,8 +4,12 @@ export const createHostedTurnInputBuffer = () => {
 	const pendingSteerInput = [];
 	const consumedSteerInput = [];
 	const activitySubscribers = new Set();
+	let priorStepCount = 0;
 
 	return {
+		beginGeneration(stepCount) {
+			priorStepCount = stepCount;
+		},
 		clear() {
 			pendingSteerInput.length = 0;
 			consumedSteerInput.length = 0;
@@ -34,7 +38,10 @@ export const createHostedTurnInputBuffer = () => {
 		takeSteerInput(stepNumber) {
 			const input = pendingSteerInput.splice(0);
 			if (input.length > 0) {
-				consumedSteerInput.push({ input, stepNumber });
+				consumedSteerInput.push({
+					input,
+					stepNumber: stepNumber + priorStepCount,
+				});
 			}
 			return input;
 		},

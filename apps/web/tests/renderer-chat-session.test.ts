@@ -2,7 +2,7 @@ import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import {
 	mergeRendererChatSessionMessages,
-	prepareRendererUserQuestionMessages,
+	prepareRendererHumanDecisionMessages,
 	resolveActiveAssistantMessageId,
 	resolveLiveAssistantMessageId,
 	shouldAutomaticallyContinueRendererChat,
@@ -258,8 +258,9 @@ describe("renderer chat session", () => {
 			],
 		};
 
-		const preparedMessages = prepareRendererUserQuestionMessages({
+		const preparedMessages = prepareRendererHumanDecisionMessages({
 			decision: {
+				type: "user_question",
 				assistantMessageId: questionnaireMessage.id,
 				toolCallId: "question-1",
 			},
@@ -272,6 +273,36 @@ describe("renderer chat session", () => {
 
 		expect(preparedMessages).toEqual([userMessage, questionnaireMessage]);
 		expect(preparedMessages.at(-1)?.role).toBe("assistant");
+	});
+
+	it("prepares the current approval segment instead of a stale accumulated SDK response", () => {
+		const approval: UIMessage = {
+			id: "current",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-delete_note",
+					toolCallId: "approval-call",
+					state: "approval-requested",
+					input: { noteId: "note" },
+					approval: { id: "approval" },
+				},
+			],
+		};
+		expect(
+			prepareRendererHumanDecisionMessages({
+				decision: {
+					type: "tool_approval",
+					assistantMessageId: "current",
+					toolCallId: "approval-call",
+				},
+				messages: [
+					message("earlier", "assistant", "Before steer"),
+					approval,
+					message("stale", "assistant", "Stale output"),
+				],
+			}),
+		).toEqual([message("earlier", "assistant", "Before steer"), approval]);
 	});
 
 	it("prefers a locally resolved questionnaire over its pending durable copy", () => {

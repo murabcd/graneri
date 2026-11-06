@@ -2,7 +2,6 @@ import { CHAT_MODE } from "@workspace/ai/chat-mode";
 import { DEFAULT_CHAT_SETTINGS } from "@workspace/ai/chat-settings";
 import { describe, expect, it } from "vitest";
 import {
-	createQueuedUserMessageId,
 	fromQueuedUserMessage,
 	getQueuedChatAttachments,
 	getQueuedChatComposerEditDraft,
@@ -273,7 +272,7 @@ describe("chat queue serialization", () => {
 			replayQueuedMessageStatus: "queued",
 			workspaceId,
 		});
-		expect(prepared.message.messageId).toBeUndefined();
+		expect(prepared.message).not.toHaveProperty("messageId");
 		expect(prepared.message.metadata).toEqual({
 			recipe: { name: "Review", slug: "review" },
 			recipeOnly: false,
@@ -333,7 +332,7 @@ describe("chat queue serialization", () => {
 		).rejects.toThrow("Queued chat message requires a durable queue id.");
 	});
 
-	it("preserves explicit queued message ids for edit replays", async () => {
+	it("restores paused queued input without an SDK edit target", async () => {
 		const queuedMessage = toQueuedUserMessageInput({
 			messageId: "existing-user-message",
 			requestBody: {
@@ -356,38 +355,10 @@ describe("chat queue serialization", () => {
 			resolveConvexToken: async () => "fresh-token",
 		});
 
-		expect(prepared.message.messageId).toBe("existing-user-message");
+		expect(queuedMessage.messageId).toBe("existing-user-message");
+		expect(prepared.message).not.toHaveProperty("messageId");
 		expect(prepared.message.text).toBe("Edited follow up");
 		expect(prepared.body.replayQueuedMessageStatus).toBe("paused");
-	});
-
-	it("preserves generated queued message ids when they already exist locally", async () => {
-		const messageId = createQueuedUserMessageId();
-		const queuedMessage = toQueuedUserMessageInput({
-			messageId,
-			requestBody: {
-				...DEFAULT_CHAT_SETTINGS,
-				convexToken: "stale-token",
-				localCapabilitySession: null,
-				projectId: null,
-				timezone: "UTC",
-			},
-			text: "Visible follow up",
-		});
-
-		const prepared = await fromQueuedUserMessage({
-			hasMessageId: (candidateMessageId) => candidateMessageId === messageId,
-			queuedMessage: {
-				...queuedMessage,
-				_id: "queued-message-1",
-				status: "queued",
-				workspaceId,
-			},
-			resolveConvexToken: async () => "fresh-token",
-		});
-
-		expect(prepared.message.messageId).toBe(messageId);
-		expect(prepared.message.text).toBe("Visible follow up");
 	});
 
 	it("rejects invalid queued request body shapes at the boundary", async () => {

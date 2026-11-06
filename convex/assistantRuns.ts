@@ -38,9 +38,11 @@ import {
 	supersedeActiveRunForChat,
 	transitionAssistantRun,
 } from "./assistantRunStateMachine";
+import { loadPendingAssistantRunSteerMessages } from "./assistantRunSteerInputState";
 import { requireAssistantRunUserQuestion } from "./assistantRunUserQuestions";
 import {
 	chatMessageInputValidator,
+	chatMessageValidator,
 	saveMessageForOwnerInternal,
 } from "./chats";
 import { readChatToolContent } from "./chatToolContent";
@@ -435,6 +437,47 @@ export const finishStoppedAssistantRun = mutation({
 		}
 
 		return await transitionAssistantRun(ctx, run, { type: "finish_stop" });
+	},
+});
+
+// Accepted steer input that the generation has not consumed yet. A
+// continuation of the same generation restores it into its next model step.
+export const listPendingSteerInputs = query({
+	args: {
+		runId: v.id("assistantRuns"),
+		assistantMessageId: v.string(),
+	},
+	returns: v.array(
+		v.object({
+			message: chatMessageValidator,
+			acceptance: generationBoundaryAcceptanceValidator,
+		}),
+	),
+	handler: async (ctx, args) => {
+		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
+		const run = await requireOwnedRun(ctx, ownerTokenIdentifier, args.runId);
+		if (
+			run.producer !== "web" ||
+			run.status !== "running" ||
+			run.assistantMessageId !== args.assistantMessageId
+		) {
+			throw new ConvexError({
+				code: "INVALID_ASSISTANT_RUN_TRANSITION",
+				message: "Assistant run generation is no longer active.",
+			});
+		}
+		const { inputs, messages } = await loadPendingAssistantRunSteerMessages(
+			ctx,
+			{ runId: run._id, assistantMessageId: run.assistantMessageId },
+		);
+		return inputs.map((input, index) => ({
+			message: messages[index],
+			acceptance: {
+				queuedMessageId: input.queuedMessageId,
+				claimVersion: input.claimVersion,
+				messageId: input.messageId,
+			},
+		}));
 	},
 });
 

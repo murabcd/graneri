@@ -1,5 +1,8 @@
 import type { ToolLoopAgent, ToolSet, UIMessage } from "ai";
-import type { HostedActiveStreamSession } from "./hosted-chat-active-stream.mjs";
+import type {
+	HostedActiveStreamSession,
+	HostedSteerGenerationBoundary,
+} from "./hosted-chat-active-stream.mjs";
 import type { HostedAssistantRunTerminalization } from "./hosted-chat-run-finalizer.mjs";
 
 type LogLatencyDetails = Record<
@@ -14,6 +17,19 @@ type StreamLatencyTracker<Chunk extends { type: string }> = {
 
 type FinalizedToolSet = {
 	hasTools: boolean;
+};
+
+export declare const selectHostedSteerBoundaryCommit: <
+	QueuedMessageId extends string,
+>(args: {
+	boundary: HostedSteerGenerationBoundary<QueuedMessageId>;
+	status: HostedAssistantRunTerminalization["status"] | "aborted";
+}) => {
+	commits: boolean;
+	consumed: HostedSteerGenerationBoundary<QueuedMessageId>["consumed"];
+	pending: UIMessage[];
+	startsReplacement: boolean;
+	steerAcceptances: HostedSteerGenerationBoundary<QueuedMessageId>["steerAcceptances"];
 };
 
 export declare const projectHostedSteeredGenerationBoundary: (args: {

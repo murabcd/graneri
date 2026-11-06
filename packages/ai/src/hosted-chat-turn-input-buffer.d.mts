@@ -7,6 +7,7 @@ export type HostedConsumedSteerInput = {
 };
 
 export type HostedTurnInputBuffer = {
+	beginGeneration(priorStepCount: number): void;
 	clear(): void;
 	extendSteerInput(message: unknown): void;
 	subscribeActivity(listener: (activity: HostedTurnInputActivity) => void): {

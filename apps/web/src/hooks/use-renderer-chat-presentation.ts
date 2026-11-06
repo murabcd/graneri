@@ -76,14 +76,6 @@ export const useRendererChatPresentation = ({
 			}),
 		[displayMessages, activeRun?.pendingDecision],
 	);
-	const localMessageIds = React.useMemo(
-		() =>
-			new Set([
-				...controllerMessages.map((message) => message.id),
-				...localOptimisticMessages.map((message) => message.id),
-			]),
-		[controllerMessages, localOptimisticMessages],
-	);
 	const streamingMessageIds = React.useMemo(
 		() =>
 			new Set(
@@ -97,7 +89,6 @@ export const useRendererChatPresentation = ({
 	return {
 		activeAssistantMessageId,
 		displayMessages,
-		localMessageIds,
 		pendingHumanDecision,
 		runPlan: activeRun ? (runPlan ?? null) : null,
 		streamingMessageIds,

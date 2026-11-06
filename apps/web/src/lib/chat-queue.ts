@@ -170,11 +170,9 @@ export const readDurableUserMessage = (
 });
 
 export const fromQueuedUserMessage = async ({
-	hasMessageId,
 	queuedMessage,
 	resolveConvexToken,
 }: {
-	hasMessageId?: (messageId: string) => boolean;
 	queuedMessage: QueuedFollowUpMessage;
 	resolveConvexToken: () => Promise<string | null>;
 }) => {
@@ -197,11 +195,6 @@ export const fromQueuedUserMessage = async ({
 			workspaceId: queuedMessage.workspaceId,
 		},
 		message: {
-			messageId:
-				!isGeneratedQueuedMessageId(queuedMessage.messageId) ||
-				hasMessageId?.(queuedMessage.messageId)
-					? queuedMessage.messageId
-					: undefined,
 			text,
 			files,
 			metadata,

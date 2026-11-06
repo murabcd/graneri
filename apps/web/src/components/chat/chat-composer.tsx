@@ -1474,8 +1474,8 @@ function ChatComposerFooter({
 						: undefined
 				}
 				disabled={isPrimaryActionDisabled}
-				onClick={
-					{ stop: onStop, resume: onResume, send: onSubmit }[primaryAction]
+				onClick={() =>
+					({ stop: onStop, resume: onResume, send: onSubmit })[primaryAction]()
 				}
 			/>
 		</InputGroupAddon>

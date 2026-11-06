@@ -2,7 +2,7 @@ import { CHAT_MODE } from "@workspace/ai/chat-mode";
 import { DEFAULT_CHAT_SETTINGS } from "@workspace/ai/chat-settings";
 import { DEFAULT_CHAT_MODEL_ID } from "@workspace/ai/models";
 import type { FunctionArgs } from "convex/server";
-import { convexTest } from "convex-test";
+import type { convexTest } from "convex-test";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -22,18 +22,15 @@ import {
 	MAX_CHAT_PAYLOAD_BYTES,
 } from "./chatPayloadModel";
 import { writeChatPayload } from "./chatPayloads";
+import {
+	type AsOwner,
+	createWorkspace,
+	ownerIdentity,
+	startRunAndStream,
+	type WorkspaceId,
+} from "./chatRun.fixtures";
 import { writeChatToolContent } from "./chatToolContent";
 import { insertTestNote } from "./noteDocument.fixtures";
-import schema from "./schema";
-import { modules } from "./test.setup";
-
-const ownerIdentity = {
-	issuer: "https://graneri.test",
-	subject: "owner-subject",
-	tokenIdentifier: "test|owner",
-	name: "Owner",
-	email: "owner@example.com",
-};
 
 const expectUnclaimedQueueRow = (
 	row: Doc<"assistantQueuedMessages"> | null | undefined,
@@ -46,42 +43,9 @@ const expectUnclaimedQueueRow = (
 	expect(row).not.toHaveProperty("claimedAt");
 	expect(row).not.toHaveProperty("claimOrigin");
 };
-const otherIdentity = {
-	issuer: "https://graneri.test",
-	subject: "other-subject",
-	tokenIdentifier: "test|other",
-	name: "Other",
-	email: "other@example.com",
-};
-
 afterEach(() => {
 	vi.useRealTimers();
 });
-
-const createWorkspace = async () => {
-	const t = convexTest(schema, modules);
-	const asOwner = t.withIdentity(ownerIdentity);
-
-	const workspaceId = await t.run(async (ctx) =>
-		ctx.db.insert("workspaces", {
-			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
-			name: "Workspace",
-			normalizedName: "workspace",
-			createdAt: 1_000,
-			updatedAt: 1_000,
-		}),
-	);
-
-	return {
-		asOwner,
-		t,
-		workspaceId,
-	};
-};
-
-type WorkspaceFixture = Awaited<ReturnType<typeof createWorkspace>>;
-type AsOwner = WorkspaceFixture["asOwner"];
-type WorkspaceId = WorkspaceFixture["workspaceId"];
 
 const readChatMessages = async (
 	asOwner: AsOwner,
@@ -126,33 +90,6 @@ const userQuestionDecision = (
 		},
 	],
 });
-
-const startRunAndStream = async ({
-	asOwner,
-	chatId,
-	workspaceId,
-}: {
-	asOwner: AsOwner;
-	chatId: string;
-	workspaceId: WorkspaceId;
-}) => {
-	const run = await asOwner.mutation(api.assistantRuns.startAssistantRun, {
-		workspaceId,
-		chatId,
-		assistantMessageId: "stream-1",
-		localCapabilitySession: null,
-		model: "gpt-5",
-		serviceTier: "auto",
-		policy: "reject",
-	});
-	await asOwner.mutation(api.chats.startActiveStream, {
-		workspaceId,
-		chatId,
-		runId: run._id,
-		assistantMessageId: run.assistantMessageId,
-	});
-	return run;
-};
 
 const stopRun = async ({
 	asOwner,
@@ -448,219 +385,6 @@ test("oversized user messages are rejected before chat persistence", async () =>
 			},
 		}),
 	).rejects.toThrow("Chat content exceeds the 4 MiB payload limit.");
-});
-
-test("local folder tool completion canonically updates the stored assistant message", async () => {
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	await asOwner.mutation(api.chats.saveMessage, {
-		projectId: null,
-		settings: DEFAULT_CHAT_SETTINGS,
-		workspaceId,
-		chatId: "chat-local-tool",
-		message: {
-			id: "assistant-local-tool",
-			role: "assistant",
-			partsJson: JSON.stringify([
-				{ type: "reasoning", text: "I will inspect the folder." },
-				{
-					type: "tool-list_local_directory",
-					toolCallId: "call-1",
-					input: { rootIndex: 0, relativePath: "." },
-					state: "input-available",
-				},
-			]),
-			text: "",
-			createdAt: 2_000,
-		},
-	});
-
-	const completed = await asOwner.mutation(
-		api.chats.completeLocalFolderToolMessage,
-		{
-			workspaceId,
-			chatId: "chat-local-tool",
-			message: {
-				id: "assistant-local-tool",
-				role: "assistant",
-				partsJson: JSON.stringify([
-					{
-						type: "tool-list_local_directory",
-						toolCallId: "call-1",
-						input: { rootIndex: 99, relativePath: "tampered" },
-						output: {
-							entries: [{ name: "meeting.txt", type: "file" }],
-							path: ".",
-							nextCursor: null,
-							visitedEntries: 1,
-							excludedEntries: 0,
-						},
-						state: "output-available",
-					},
-				]),
-				text: "ignored",
-				createdAt: 9_999,
-			},
-		},
-	);
-
-	expect(completed.createdAt).toBe(2_000);
-	expect(JSON.parse(completed.partsJson)).toEqual([
-		{ type: "reasoning", text: "I will inspect the folder." },
-		{
-			type: "tool-list_local_directory",
-			toolCallId: "call-1",
-			input: { rootIndex: 0, relativePath: "." },
-			output: {
-				entries: [{ name: "meeting.txt", type: "file" }],
-				path: ".",
-				nextCursor: null,
-				visitedEntries: 1,
-				excludedEntries: 0,
-			},
-			state: "output-available",
-		},
-	]);
-
-	await expect(
-		asOwner.mutation(api.chats.completeLocalFolderToolMessage, {
-			workspaceId,
-			chatId: "chat-local-tool",
-			message: {
-				id: "assistant-local-tool",
-				role: "assistant",
-				partsJson: JSON.stringify([
-					{
-						type: "tool-list_local_directory",
-						toolCallId: "unknown-call",
-						output: {
-							entries: [],
-							path: ".",
-							nextCursor: null,
-							visitedEntries: 0,
-							excludedEntries: 0,
-						},
-						state: "output-available",
-					},
-				]),
-				text: "",
-				createdAt: 2_000,
-			},
-		}),
-	).rejects.toThrow("Local folder tool message is invalid.");
-
-	const completion = {
-		workspaceId,
-		chatId: "chat-local-tool",
-		message: {
-			id: "assistant-local-tool",
-			role: "assistant" as const,
-			partsJson: JSON.stringify([
-				{
-					type: "tool-list_local_directory",
-					toolCallId: "call-1",
-					output: {
-						entries: [],
-						path: ".",
-						nextCursor: null,
-						visitedEntries: 0,
-						excludedEntries: 0,
-					},
-					state: "output-available",
-				},
-			]),
-			text: "",
-			createdAt: 2_000,
-		},
-	};
-	await expect(
-		t
-			.withIdentity(otherIdentity)
-			.mutation(api.chats.completeLocalFolderToolMessage, completion),
-	).rejects.toThrow("Workspace not found.");
-	await expect(
-		t.mutation(api.chats.completeLocalFolderToolMessage, completion),
-	).rejects.toThrow("You must be signed in to access chats.");
-});
-
-test("local file tool continuations retain and release stored document bytes", async () => {
-	vi.useFakeTimers();
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	const storageId = await t.run((ctx) =>
-		ctx.storage.store(new Blob(["%PDF-1.7"], { type: "application/pdf" })),
-	);
-
-	await asOwner.mutation(api.chats.saveMessage, {
-		projectId: null,
-		settings: DEFAULT_CHAT_SETTINGS,
-		workspaceId,
-		chatId: "chat-local-file",
-		message: {
-			id: "assistant-local-file",
-			role: "assistant",
-			partsJson: JSON.stringify([
-				{
-					input: {
-						rootIndex: 0,
-						relativePath: "report.pdf",
-					},
-					state: "input-available",
-					toolCallId: "call-image",
-					type: "tool-read_local_file",
-				},
-			]),
-			text: "",
-			createdAt: 2_000,
-		},
-	});
-
-	await asOwner.mutation(api.chats.completeLocalFolderToolMessage, {
-		workspaceId,
-		chatId: "chat-local-file",
-		message: {
-			id: "assistant-local-file",
-			role: "assistant",
-			partsJson: JSON.stringify([
-				{
-					input: {
-						rootIndex: 0,
-						relativePath: "tampered.pdf",
-					},
-					output: {
-						file: {
-							filename: "report.pdf",
-							mediaType: "application/pdf",
-							providerMetadata: { graneri: { storageId } },
-							type: "file",
-							url: "https://example.test/report.pdf",
-						},
-						kind: "file",
-						path: "report.pdf",
-						sizeBytes: 8,
-					},
-					state: "output-available",
-					toolCallId: "call-image",
-					type: "tool-read_local_file",
-				},
-			]),
-			text: "",
-			createdAt: 9_999,
-		},
-	});
-
-	const references = await t.run((ctx) =>
-		ctx.db
-			.query("chatAttachmentReferences")
-			.withIndex("by_storageId", (q) => q.eq("storageId", storageId))
-			.collect(),
-	);
-	expect(references).toHaveLength(1);
-
-	await asOwner.mutation(api.chats.remove, {
-		workspaceId,
-		chatId: "chat-local-file",
-	});
-	await t.finishAllScheduledFunctions(vi.runAllTimers);
-	expect(await t.run((ctx) => ctx.db.system.get(storageId))).toBeNull();
 });
 
 test("chat attachment ownership never derives a storage id from its URL", async () => {
@@ -1218,6 +942,71 @@ test("text appends fail closed when they do not target the saved last text part"
 		text: "Intro",
 		partsJson: JSON.stringify(parts),
 	});
+});
+
+test("desktop tool continuation reuses its current snapshot without duplicating start events", async () => {
+	const { asOwner, t, workspaceId } = await createWorkspace();
+	const chatId = "chat-local-stream-continuation";
+	await asOwner.mutation(api.chats.saveMessage, {
+		projectId: null,
+		settings: DEFAULT_CHAT_SETTINGS,
+		workspaceId,
+		chatId,
+		message: {
+			id: "user-local",
+			role: "user",
+			partsJson: JSON.stringify([{ type: "text", text: "Read file" }]),
+			text: "Read file",
+			createdAt: 2000,
+		},
+	});
+	const run = await asOwner.mutation(api.assistantRuns.startAssistantRun, {
+		workspaceId,
+		chatId,
+		assistantMessageId: "assistant-local",
+		localCapabilitySession: { id: "capability-local", label: "Fixture" },
+		model: DEFAULT_CHAT_MODEL_ID,
+		serviceTier: "auto",
+		policy: "reject",
+	});
+	const args = {
+		workspaceId,
+		chatId,
+		runId: run._id,
+		assistantMessageId: run.assistantMessageId,
+	};
+	const first = await asOwner.mutation(api.chats.startActiveStream, args);
+	await asOwner.mutation(api.chats.updateActiveStream, {
+		...args,
+		delta: "Reading.",
+		partsJson: JSON.stringify([{ type: "text", text: "Reading." }]),
+	});
+	const resumed = await asOwner.mutation(api.chats.startActiveStream, args);
+	expect(resumed).toMatchObject({
+		_id: first._id,
+		text: "Reading.",
+		runId: run._id,
+		assistantMessageId: run.assistantMessageId,
+	});
+	await asOwner.mutation(api.chats.updateActiveStream, {
+		...args,
+		delta: " Done.",
+	});
+	const events = await t.run(async (ctx) =>
+		ctx.db
+			.query("assistantRunEvents")
+			.withIndex("by_runId_and_eventIndex", (q) => q.eq("runId", run._id))
+			.collect(),
+	);
+	expect(
+		events.filter((row) => row.event.type === "assistant.message.started"),
+	).toHaveLength(1);
+	await expect(
+		asOwner.mutation(api.chats.startActiveStream, {
+			...args,
+			assistantMessageId: "stale-assistant",
+		}),
+	).rejects.toThrow("Active stream snapshot not found.");
 });
 
 test("stale stream operations cannot mutate a replacement generation", async () => {

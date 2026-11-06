@@ -1,9 +1,9 @@
-import {
-	HOSTED_REQUEST_USER_INPUT_TOOL_NAME,
-	type HostedUserQuestionPendingDecision,
-} from "@workspace/ai/hosted-user-question";
+import type { HostedHumanDecisionPendingDecision } from "@workspace/ai/hosted-human-decision";
+import { HOSTED_REQUEST_USER_INPUT_TOOL_NAME } from "@workspace/ai/hosted-user-question";
+import { isLocalFolderToolName } from "@workspace/ai/local-folder-tool-contract";
 import type { UIMessage } from "ai";
 import {
+	getToolName,
 	isToolUIPart,
 	lastAssistantMessageIsCompleteWithApprovalResponses,
 	lastAssistantMessageIsCompleteWithToolCalls,
@@ -39,13 +39,13 @@ const hasLocallyResolvedToolInteraction = (message?: UIMessage) =>
 				part.state === "output-error"),
 	) ?? false;
 
-export const prepareRendererUserQuestionMessages = ({
+export const prepareRendererHumanDecisionMessages = ({
 	decision,
 	messages,
 }: {
 	decision: Pick<
-		HostedUserQuestionPendingDecision,
-		"assistantMessageId" | "toolCallId"
+		HostedHumanDecisionPendingDecision,
+		"assistantMessageId" | "toolCallId" | "type"
 	>;
 	messages: UIMessage[];
 }) => {
@@ -55,28 +55,36 @@ export const prepareRendererUserQuestionMessages = ({
 			message.role === "assistant",
 	);
 	const assistantMessage = messages[assistantMessageIndex];
-	const hasMatchingQuestion = assistantMessage?.parts.some(
+	const hasMatchingDecision = assistantMessage?.parts.some(
 		(part) =>
 			isToolUIPart(part) &&
-			part.type === `tool-${HOSTED_REQUEST_USER_INPUT_TOOL_NAME}` &&
 			part.toolCallId === decision.toolCallId &&
-			part.state === "input-available",
+			(decision.type === "user_question"
+				? part.type === `tool-${HOSTED_REQUEST_USER_INPUT_TOOL_NAME}` &&
+					part.state === "input-available"
+				: part.state === "approval-requested"),
 	);
 
-	if (assistantMessageIndex < 0 || !hasMatchingQuestion) {
-		throw new Error(
-			"The pending questionnaire message is no longer available.",
-		);
+	if (assistantMessageIndex < 0 || !hasMatchingDecision) {
+		throw new Error("The pending decision message is no longer available.");
 	}
 
 	return messages.slice(0, assistantMessageIndex + 1);
 };
 
+// Recovery must target the pending assistant, even when an accepted steer is
+// currently the last durable row. Those user rows are restored by the server.
 export const shouldAutomaticallyContinueRendererChat = (args: {
 	messages: UIMessage[];
 }) =>
 	lastAssistantMessageIsCompleteWithApprovalResponses(args) ||
 	(!hasHostedUserQuestionOutput(args.messages) &&
+		args.messages
+			.at(-1)
+			?.parts.some(
+				(part) =>
+					isToolUIPart(part) && isLocalFolderToolName(getToolName(part)),
+			) === true &&
 		lastAssistantMessageIsCompleteWithToolCalls(args));
 
 export const resolveActiveAssistantMessageId = ({

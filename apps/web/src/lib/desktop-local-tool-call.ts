@@ -207,11 +207,13 @@ export const createDesktopLocalToolCallHandler =
 		addToolOutputRef: RefObject<ChatAddToolOutputFunction<UIMessage> | null>;
 		fetchImpl: typeof fetch;
 		fileStorage: LocalFileStorage;
-		resolveRequestBody: () => Promise<DesktopLocalToolRequestBody>;
+		resolveRequestBody: (
+			toolCall: LocalToolCall,
+		) => Promise<DesktopLocalToolRequestBody>;
 	}): ChatOnToolCallCallback<UIMessage> =>
 	async ({ toolCall }) => {
 		if (toolCall.dynamic || !isLocalFolderToolName(toolCall.toolName)) return;
-		const requestBody = await resolveRequestBody();
+		const requestBody = await resolveRequestBody(toolCall);
 		await submitDesktopLocalToolCall({
 			addToolOutputRef,
 			fetchImpl,

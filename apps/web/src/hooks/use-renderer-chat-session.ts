@@ -27,10 +27,8 @@ import {
 } from "@/lib/chat-submit-session";
 import { applyPendingBranchReplacement } from "@/lib/chat-thread";
 import { getCachedConvexToken } from "@/lib/convex-token";
-import { executeDesktopLocalToolCall } from "@/lib/desktop-local-tool-call";
-import { recoverPendingLocalCapabilityToolCalls } from "@/lib/local-capability-run-recovery";
 import { logError } from "@/lib/logger";
-import { prepareRendererUserQuestionMessages } from "@/lib/renderer-chat-session";
+import { prepareRendererHumanDecisionMessages } from "@/lib/renderer-chat-session";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useChatInteractionSession } from "./use-chat-interaction-session";
@@ -142,12 +140,13 @@ export const useRendererChatSession = ({
 		});
 	const {
 		chat,
+		addToolOutput,
 		resendMessage,
 		sendMessage,
 		sendQueuedMessage,
-		fileStorage: localFileStorage,
 		reconnectProgress,
 		captureLocalStop,
+		recoverLocalToolCalls,
 		stopRequests,
 	} = useWorkspaceChatClient({
 		chatId,
@@ -160,7 +159,6 @@ export const useRendererChatSession = ({
 		messages: UIMessage[];
 		toolCallId: string;
 	} | null>(null);
-	const recoveredLocalToolCallsRef = React.useRef(new Set<string>());
 	const {
 		messages,
 		setMessages,
@@ -168,7 +166,6 @@ export const useRendererChatSession = ({
 		error,
 		status,
 		resumeStream,
-		addToolOutput,
 		addToolApprovalResponse,
 		clearError,
 	} = useChat({
@@ -240,7 +237,6 @@ export const useRendererChatSession = ({
 	const {
 		activeAssistantMessageId,
 		displayMessages,
-		localMessageIds,
 		pendingHumanDecision,
 		runPlan,
 		streamingMessageIds,
@@ -359,7 +355,6 @@ export const useRendererChatSession = ({
 		error,
 		isChatRequestPending,
 		isReplayPending: queueSnapshot.isReplayPending,
-		localMessageIds,
 		onEditMessage: onEditQueuedMessage,
 		removeSentMessage,
 		sendMessage: sendQueuedMessage,
@@ -501,7 +496,7 @@ export const useRendererChatSession = ({
 			return runPreparedRequest(async (signal) => {
 				const requestBody = await buildCurrentRequestBody();
 				if (signal.aborted) return false;
-				const pendingMessages = prepareRendererUserQuestionMessages({
+				const pendingMessages = prepareRendererHumanDecisionMessages({
 					decision: pendingHumanDecision,
 					messages: displayMessages,
 				});
@@ -610,6 +605,12 @@ export const useRendererChatSession = ({
 			return runPreparedRequest(async (signal) => {
 				const requestBody = await buildCurrentRequestBody();
 				if (signal.aborted) return false;
+				setMessages(
+					prepareRendererHumanDecisionMessages({
+						decision: pendingHumanDecision,
+						messages: displayMessages,
+					}),
+				);
 				await addToolApprovalResponse({
 					id: pendingHumanDecision.approvalId,
 					approved,
@@ -626,6 +627,8 @@ export const useRendererChatSession = ({
 		},
 		[
 			addToolApprovalResponse,
+			displayMessages,
+			setMessages,
 			buildCurrentRequestBody,
 			activeRun,
 			isPreparingRequest,
@@ -720,43 +723,30 @@ export const useRendererChatSession = ({
 		[regenerateTurn, resendLastMessage, retryFailure, resubmitUnconfirmed],
 	);
 	React.useEffect(() => {
-		const recoverPendingLocalCapabilityCalls = async () => {
-			try {
-				await recoverPendingLocalCapabilityToolCalls({
-					buildRequestBody: buildContinuationRequestBody,
-					claimedRecoveryKeys: recoveredLocalToolCallsRef.current,
-					executeToolCall: ({ localCapabilitySession, toolCall }) =>
-						executeDesktopLocalToolCall({
-							fetchImpl: fetch,
-							fileStorage: localFileStorage,
-							localCapabilitySession,
-							toolCall,
-						}),
-					onExecutionError: (error) => {
-						logError({
-							event: "client.error",
-							error,
-							message: "Failed to recover a local capability tool call",
-						});
-					},
-					run: activeRun,
-					submitToolOutput: addToolOutput,
-				});
-			} catch (error) {
+		if (isChatRequestPending || isPersistedMessagesSyncing) return;
+		void recoverLocalToolCalls({
+			buildRequestBody: buildContinuationRequestBody,
+			onExecutionError: (error) => {
 				logError({
 					event: "client.error",
 					error,
-					message: "Failed to continue a recovered local capability run",
+					message: "Failed to recover a local capability tool call",
 				});
-			}
-		};
-
-		void recoverPendingLocalCapabilityCalls();
+			},
+			run: activeRun,
+		}).catch((error: unknown) => {
+			logError({
+				event: "client.error",
+				error,
+				message: "Failed to continue a recovered local capability run",
+			});
+		});
 	}, [
-		addToolOutput,
 		activeRun,
 		buildContinuationRequestBody,
-		localFileStorage,
+		isChatRequestPending,
+		isPersistedMessagesSyncing,
+		recoverLocalToolCalls,
 	]);
 
 	// Commands report their own failures, once for every surface, the way Stop

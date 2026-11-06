@@ -2759,7 +2759,7 @@ test("a tool answer resolves the question without appending a user message", asy
 		workspaceId,
 		chatId: "chat-append-decision",
 		runId: run._id,
-		nextAssistantMessageId: "chat-append-decision-assistant-2",
+		nextAssistantMessageId: run.assistantMessageId,
 		answer: "> Which scope should I use?\nUse all notes.",
 	});
 
@@ -2770,7 +2770,7 @@ test("a tool answer resolves the question without appending a user message", asy
 
 	expect(resumedRun).toMatchObject({
 		status: "running",
-		assistantMessageId: "chat-append-decision-assistant-2",
+		assistantMessageId: run.assistantMessageId,
 	});
 	if (!resumedRun) {
 		throw new Error("Expected the answered assistant run to remain active.");

@@ -182,6 +182,9 @@ describe("app-owned queue execution", () => {
 			_id: "successor",
 			status: "running",
 			assistantMessageId: "assistant",
+			pendingLocalCapabilityToolCalls: [
+				{ toolCallId: "local-call", toolName: "list_local_directory" },
+			],
 			localCapabilitySession: capability,
 		});
 		let release: (response: Response) => void = () => {};

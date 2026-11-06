@@ -3,7 +3,10 @@ import {
 	isNoteChatSettings,
 	selectChatSettings,
 } from "@workspace/ai/chat-settings";
-import { createCanonicalLocalFolderToolContinuation } from "@workspace/ai/local-folder-tool-contract";
+import {
+	createCanonicalLocalFolderToolContinuation,
+	hasPendingLocalFolderToolCalls,
+} from "@workspace/ai/local-folder-tool-contract";
 import {
 	normalizeStoredUiMessage,
 	parseUiMessagePartsJson,
@@ -30,6 +33,7 @@ import {
 } from "./assistantRunGenerationBoundaryState";
 import { deleteAssistantRunJob } from "./assistantRunJobState";
 import {
+	getActiveRunForChat,
 	getOwnedActiveChatById,
 	requireOwnedActiveChatAndRun,
 } from "./assistantRunLifecycle";
@@ -45,6 +49,7 @@ import {
 	getActiveStreamRowForChat,
 	hydrateActiveStream,
 	releaseActiveStreamContent,
+	replaceAssistantRunStream,
 } from "./assistantRunStreamState";
 import {
 	moveLinkedAutomationToFreshChat,
@@ -70,6 +75,7 @@ import {
 	chatSettingsFields,
 	chatSettingsValidator,
 } from "./chatSettingsModel";
+import { syncAssistantRunToolCalls } from "./chatToolCalls";
 import { clearUnreadAssistantCompletion } from "./chatUnreadState";
 import {
 	clampWhitespace,
@@ -1170,6 +1176,19 @@ export const completeLocalFolderToolMessage = mutation({
 			});
 		}
 
+		const run = await getActiveRunForChat(ctx, chat._id);
+		if (
+			run?.producer !== "web" ||
+			!run.localCapabilitySession ||
+			(run.status !== "running" && run.status !== "waiting_for_user") ||
+			run.assistantMessageId !== args.message.id
+		) {
+			throw new ConvexError({
+				code: "INVALID_LOCAL_FOLDER_TOOL_MESSAGE",
+				message: "Local folder tool output requires its current assistant run.",
+			});
+		}
+
 		const existingMessage = await ctx.db
 			.query("chatMessages")
 			.withIndex("by_chatId_and_messageId", (q) =>
@@ -1207,6 +1226,19 @@ export const completeLocalFolderToolMessage = mutation({
 			}
 		})();
 
+		if (
+			run.status === "running" &&
+			!hasPendingLocalFolderToolCalls({
+				role: existingMessage.role,
+				parts: parseUiMessagePartsJson(existingContent.partsJson),
+			})
+		) {
+			throw new ConvexError({
+				code: "INVALID_LOCAL_FOLDER_TOOL_MESSAGE",
+				message: "Local folder tool output was already accepted.",
+			});
+		}
+
 		const normalizedMessage = await normalizeStoredUiMessage({
 			id: existingMessage.messageId,
 			role: canonicalMessage.role,
@@ -1226,6 +1258,14 @@ export const completeLocalFolderToolMessage = mutation({
 			createdAt: normalizedMessage.createdAt,
 		};
 		await writeChatMessage(ctx, replacement);
+		await syncAssistantRunToolCalls(ctx, run, normalizedMessage.partsJson);
+		if (run.status === "running") {
+			await replaceAssistantRunStream(ctx, run, {
+				text: normalizedMessage.text,
+				partsJson: normalizedMessage.partsJson,
+			});
+		}
+
 		await clearChatContextState(ctx, chat._id);
 
 		const completedMessage = await ctx.db.get(existingMessage._id);
@@ -1271,6 +1311,18 @@ export const startActiveStream = mutation({
 			});
 		}
 
+		// Desktop tools return to the same running generation after its HTTP
+		// stream detaches. Its durable snapshot already exists and must survive
+		// that handoff, including the text emitted before the tool call.
+		if (run.localCapabilitySession) {
+			const existingStream = await getActiveStreamRowForChat(ctx, run.chatId);
+			if (
+				existingStream?.runId === run._id &&
+				existingStream.assistantMessageId === run.assistantMessageId
+			) {
+				return await hydrateActiveStream(ctx, existingStream);
+			}
+		}
 		return await createAssistantRunStream(ctx, run);
 	},
 });

@@ -46,7 +46,10 @@ vi.mock("convex/browser", () => ({
 			...args: OptionalRestArgs<Query>
 		) => {
 			const functionName = getFunctionName(functionReference);
-			if (functionName === "appConnections:listSources") {
+			if (
+				functionName === "appConnections:listSources" ||
+				functionName === "assistantRuns:listPendingSteerInputs"
+			) {
 				return Promise.resolve([]);
 			}
 			return functionName === "chatContextCompactions:getPreparationState"
@@ -576,12 +579,22 @@ describe("chat handler persistence failures", () => {
 		expect(convexMock.mutation).not.toHaveBeenCalled();
 	});
 
-	it("accepts and persists a completed desktop-local tool continuation", async () => {
+	it.each([
+		false,
+		true,
+	])("persists desktop-local output on the current run segment (rotated=%s)", async (rotated) => {
+		const currentId = rotated ? "assistant_rotated" : "assistant_1";
 		convexMock.query.mockResolvedValueOnce({
 			model: defaultChatModelId,
 			title: "Existing chat",
 		});
-		convexMock.query.mockResolvedValueOnce(null);
+		convexMock.query.mockResolvedValueOnce({
+			_id: "run_1",
+			assistantMessageId: currentId,
+			producer: "web",
+			status: "running",
+			localCapabilitySession: { id: "capability_1", label: "Project" },
+		});
 		convexMock.query.mockResolvedValueOnce([]);
 		convexMock.query.mockResolvedValueOnce(null);
 		convexMock.contextState.mockResolvedValueOnce({
@@ -597,7 +610,7 @@ describe("chat handler persistence failures", () => {
 					createdAt: 1,
 				},
 				{
-					id: "assistant_1",
+					id: currentId,
 					role: "assistant",
 					partsJson: JSON.stringify([
 						{
@@ -612,11 +625,6 @@ describe("chat handler persistence failures", () => {
 			],
 		});
 		convexMock.mutation.mockResolvedValueOnce({ ok: true });
-		convexMock.mutation.mockResolvedValueOnce({
-			_id: "run_2",
-			assistantMessageId: "assistant_2",
-			status: "running",
-		});
 		convexMock.mutation.mockRejectedValueOnce(
 			new Error("active stream failed"),
 		);
@@ -633,6 +641,7 @@ describe("chat handler persistence failures", () => {
 					label: "Project",
 				},
 				trigger: "submit-message",
+				continueRunId: "run_1",
 				messageId: "assistant_1",
 				message: {
 					id: "assistant_1",
@@ -665,27 +674,30 @@ describe("chat handler persistence failures", () => {
 			),
 		).toEqual([
 			"chats:completeLocalFolderToolMessage",
-			"assistantRuns:startAssistantRun",
 			"chats:startActiveStream",
 			"assistantRuns:failAssistantRun",
 		]);
 		expect(convexMock.mutation.mock.calls[0]?.[1]).toMatchObject({
 			chatId: "chat_1",
 			message: {
-				id: "assistant_1",
+				id: currentId,
 				role: "assistant",
 			},
 			workspaceId: "workspace_1",
 		});
 		expect(convexMock.mutation.mock.calls[0]?.[1]).not.toHaveProperty("noteId");
 		expect(convexMock.mutation.mock.calls[1]?.[1]).toMatchObject({
-			assistantMessageId: "assistant_1",
+			assistantMessageId: currentId,
+			runId: "run_1",
 			chatId: "chat_1",
 			workspaceId: "workspace_1",
 		});
 	});
 
-	it("admits a questionnaire tool output before generic input validation", async () => {
+	it.each([
+		"convex",
+		"web",
+	] as const)("admits a %s questionnaire continuation using the durable identity", async (producer) => {
 		const questions = [
 			{
 				id: "sources",
@@ -718,7 +730,7 @@ describe("chat handler persistence failures", () => {
 				toolCallId: "question_1",
 				questions,
 			},
-			producer: "convex",
+			producer,
 			status: "waiting_for_user",
 		});
 		convexMock.query.mockResolvedValueOnce([]);
@@ -751,9 +763,9 @@ describe("chat handler persistence failures", () => {
 				model: defaultChatModelId,
 				continueRunId: "run_1",
 				trigger: "submit-message",
-				messageId: "assistant_1",
+				messageId: producer === "web" ? "stale-renderer" : "assistant_1",
 				message: {
-					id: "assistant_1",
+					id: producer === "web" ? "stale-renderer" : "assistant_1",
 					role: "assistant",
 					parts: [
 						{

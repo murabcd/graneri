@@ -7,6 +7,11 @@ type CompletedAssistantRunTerminalization = {
 	status: "completed";
 };
 
+type LocalToolAssistantRunTerminalization = {
+	responseMessage: UIMessage;
+	status: "waiting_for_local_tools";
+};
+
 type FailedAssistantRunTerminalization = {
 	errorText: string;
 	status: "failed";
@@ -20,6 +25,7 @@ type WaitingAssistantRunTerminalization = {
 
 export type HostedAssistantRunTerminalization =
 	| CompletedAssistantRunTerminalization
+	| LocalToolAssistantRunTerminalization
 	| WaitingAssistantRunTerminalization
 	| FailedAssistantRunTerminalization;
 
@@ -79,6 +85,7 @@ export declare const createHostedAssistantRunFinalizer: <
 		terminalization: HostedAssistantRunTerminalization;
 	}) => void;
 	onWaitingForUser?: () => void;
+	onWaitingForLocalTools?: () => void;
 	onTitleGenerationError?: (args: {
 		error: unknown;
 		responseMessage: UIMessage;

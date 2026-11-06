@@ -1,6 +1,9 @@
 import { projectUiMessagesForAssistantGeneration } from "./assistant-generation-context.mjs";
 import { pipeHostedActiveStreamEvents } from "./hosted-chat-active-stream.mjs";
-import { startHostedAssistantExecution } from "./hosted-chat-execution.mjs";
+import {
+	getHostedContinuedAssistantMessage,
+	startHostedAssistantExecution,
+} from "./hosted-chat-execution.mjs";
 import { createHostedAssistantRunFinalizationQueue } from "./hosted-chat-run-finalization-queue.mjs";
 import { hasUiMessageContent } from "./ui-message-codec.mjs";
 
@@ -104,6 +107,37 @@ export const projectHostedSteeredGenerationBoundary = ({
 	};
 };
 
+// Statuses at which a generation ends cleanly enough to settle accepted steer.
+const hostedSteerSettlingStatuses = new Set([
+	"completed",
+	"waiting_for_local_tools",
+	"waiting_for_user",
+]);
+
+// How a finished generation settles accepted steer input. A completed one
+// commits all of it and continues pending input in a replacement generation. A
+// parked one, waiting on desktop tools or a decision, commits only what its
+// steps consumed; pending input stays durable for the continuation.
+export const selectHostedSteerBoundaryCommit = ({ boundary, status }) => {
+	const { consumed, pending, steerAcceptances } = boundary;
+	const completes = status === "completed";
+	const consumedIds = new Set(
+		consumed.flatMap((batch) => batch.input.map((message) => message.id)),
+	);
+	const committedPending = completes ? pending : [];
+	return {
+		commits: consumedIds.size > 0 || committedPending.length > 0,
+		consumed,
+		pending: committedPending,
+		startsReplacement: completes && pending.length > 0,
+		steerAcceptances: completes
+			? steerAcceptances
+			: steerAcceptances.filter((acceptance) =>
+					consumedIds.has(acceptance.messageId),
+				),
+	};
+};
+
 export const createHostedChatRunResponseStream = async ({
 	activeStreamSession,
 	agent,
@@ -127,6 +161,15 @@ export const createHostedChatRunResponseStream = async ({
 	let currentAssistantMessageId = assistantMessageId;
 	const startExecution = async (messages) => {
 		try {
+			const continuedMessage = getHostedContinuedAssistantMessage({
+				assistantMessageId: currentAssistantMessageId,
+				messages,
+			});
+			activeStreamSession.turnInput.beginGeneration(
+				continuedMessage
+					? groupResponsePartsByStep(continuedMessage.parts).length
+					: 0,
+			);
 			return await startHostedAssistantExecution({
 				agent,
 				messages,
@@ -194,33 +237,29 @@ export const createHostedChatRunResponseStream = async ({
 						? terminalization.responseMessage
 						: null;
 				let responseMessage = generationResponseMessage;
-				const canContinueFromSteer =
-					terminalization.status === "completed" ||
-					terminalization.status === "waiting_for_user";
-				if (canContinueFromSteer) {
+				const settlesSteer = hostedSteerSettlingStatuses.has(
+					terminalization.status,
+				);
+				if (settlesSteer) {
 					activeStreamSession.closeSteeredUserMessageAcceptance();
 					await activeStreamSession.waitForSteeredUserMessageReservations();
 				}
-				const steerBoundary = canContinueFromSteer
-					? activeStreamSession.takeSteeredUserMessageGenerationBoundary()
-					: { consumed: [], pending: [], steerAcceptances: [] };
+				const steerCommit = selectHostedSteerBoundaryCommit({
+					boundary: settlesSteer
+						? activeStreamSession.takeSteeredUserMessageGenerationBoundary()
+						: { consumed: [], pending: [], steerAcceptances: [] },
+					status: terminalization.status,
+				});
 				const steeredGeneration = generationResponseMessage
 					? projectHostedSteeredGenerationBoundary({
-							consumed: steerBoundary.consumed,
+							consumed: steerCommit.consumed,
 							continuesGeneration: true,
-							pending: steerBoundary.pending,
+							pending: steerCommit.pending,
 							responseMessage: generationResponseMessage,
 						})
 					: null;
-				const consumedSteerCount = steerBoundary.consumed.reduce(
-					(count, batch) => count + batch.input.length,
-					0,
-				);
 				const shouldCommitSteeredGeneration =
-					steeredGeneration &&
-					(consumedSteerCount > 0 || steerBoundary.pending.length > 0) &&
-					(terminalization.status === "completed" ||
-						steerBoundary.pending.length === 0);
+					steeredGeneration && steerCommit.commits;
 				if (shouldCommitSteeredGeneration) {
 					const { liveAssistantMessage } = steeredGeneration;
 					const nextAssistantMessageId =
@@ -231,18 +270,14 @@ export const createHostedChatRunResponseStream = async ({
 							steeredGeneration.completedAssistantMessages,
 						nextAssistantMessageId,
 						orderedMessageIds: steeredGeneration.orderedMessageIds,
-						steerAcceptances: steerBoundary.steerAcceptances,
+						steerAcceptances: steerCommit.steerAcceptances,
 					});
 					currentAssistantMessageId = nextAssistantMessageId;
 					if (liveAssistantMessage) {
 						responseMessage = liveAssistantMessage;
 					}
 				}
-				if (
-					terminalization.status === "completed" &&
-					steeredGeneration &&
-					steerBoundary.pending.length > 0
-				) {
+				if (steeredGeneration && steerCommit.startsReplacement) {
 					messages = projectUiMessagesForAssistantGeneration([
 						...messages,
 						...steeredGeneration.transcript,

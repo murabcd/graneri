@@ -25,6 +25,7 @@ export const createHostedAssistantRunFinalizer = ({
 	onFailed,
 	onFinalizeError,
 	onWaitingForUser,
+	onWaitingForLocalTools,
 	onTitleGenerationError,
 	safetyIdentifier,
 	saveAssistantMessageForRun,
@@ -131,6 +132,7 @@ export const createHostedAssistantRunFinalizer = ({
 		try {
 			if (
 				terminalization.status === "completed" ||
+				terminalization.status === "waiting_for_local_tools" ||
 				terminalization.status === "waiting_for_user"
 			) {
 				const shouldFinalizeRun = await saveRunResponseMessage(terminalization);
@@ -151,6 +153,16 @@ export const createHostedAssistantRunFinalizer = ({
 			logLatency("stream.persistence_closed", {
 				runId: assistantRunId,
 			});
+
+			if (terminalization.status === "waiting_for_local_tools") {
+				// The HTTP generation ended, but Electron still owes this run a
+				// tool result. Keep its durable identity active for continuation.
+				logLatency("stream.detached_for_local_tools", {
+					runId: assistantRunId,
+				});
+				onWaitingForLocalTools?.();
+				return;
+			}
 
 			if (terminalization.status === "completed") {
 				await finishAssistantRun({

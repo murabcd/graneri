@@ -113,7 +113,6 @@ const accepted = (id: string, type: "replay" | "steer", status = 200) =>
 					},
 	});
 
-const localMessageIds = new Set<string>();
 const onEditMessage = vi.fn();
 type HarnessState = {
 	activeRun: AttachableAssistantRunQueryResult;
@@ -166,7 +165,6 @@ const mount = (
 			error: state.error,
 			isChatRequestPending: state.isChatRequestPending,
 			isReplayPending: snapshot.isReplayPending,
-			localMessageIds,
 			onEditMessage,
 			sendMessage,
 			workspaceId,

@@ -135,7 +135,7 @@ export type HostedChatTurnPreparedPersistence = Pick<
 	ServerAssistantRunContext,
 	"chatMessages" | "instructions" | "localFolderRoots"
 > & {
-	assistantContinuationMessageId?: string;
+	continuationAssistantMessageId: string | null;
 	lastUserMessage?: UIMessage;
 	localFolderContinuationMessage: UIMessage | null;
 	shouldGenerateChatTitle: boolean;
@@ -246,8 +246,8 @@ export const acceptHostedChatTurn = async ({
 		workspaceId,
 	} = policy;
 	const {
-		assistantContinuationMessageId,
 		chatMessages,
+		continuationAssistantMessageId,
 		instructions,
 		lastUserMessage,
 		localFolderContinuationMessage,
@@ -312,9 +312,9 @@ export const acceptHostedChatTurn = async ({
 	}
 
 	const assistantMessageId =
-		turnIntent.type === "steer" && attachableRun
+		attachableRun && turnIntent.type === "steer"
 			? attachableRun.assistantMessageId
-			: (assistantContinuationMessageId ?? `stream-${crypto.randomUUID()}`);
+			: (continuationAssistantMessageId ?? `stream-${crypto.randomUUID()}`);
 	const backgroundRunJob = {
 		messagesJson: JSON.stringify(chatMessages),
 		instructions,

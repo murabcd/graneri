@@ -37,10 +37,19 @@ export const resendChatMessage = (
 // Queue failures belong to the recoverable row, not to the current assistant
 // reply, so any failure is taken off the chat and reported to the row.
 export const sendQueuedChatMessage = async (
-	chat: Pick<Chat<UIMessage>, "sendMessage" | "error" | "clearError">,
-	...args: Parameters<Chat<UIMessage>["sendMessage"]>
+	chat: Pick<
+		Chat<UIMessage>,
+		"messages" | "sendMessage" | "error" | "clearError"
+	>,
+	message: UIMessage,
+	options?: Parameters<Chat<UIMessage>["sendMessage"]>[1],
 ) => {
-	await chat.sendMessage(...args);
+	await resendChatMessage(
+		chat,
+		message,
+		{ ...message, messageId: message.id },
+		options,
+	);
 	const { error } = chat;
 	if (!error) return;
 	chat.clearError();

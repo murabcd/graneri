@@ -162,6 +162,29 @@ orphan cleanup while a pending local call is waiting for its desktop executor.
 Every continuation must present exactly the descriptor bound at run creation;
 neither adding a capability to a capability-free run nor omitting a run-bound
 capability is allowed.
+An execution ending with unresolved local tool calls has the shared
+`waiting_for_local_tools` outcome. This is an execution outcome, not a new
+Convex run status: the run stays `running`, preserving its pending calls and
+same-run continuation identity. The web producer saves the canonical assistant
+message and closes persistence before ending the HTTP response, so an immediate
+desktop continuation cannot race an older save. It starts no replacement model
+generation until those local tool results are supplied. Human decisions take
+precedence when the same step also requires approval or a user answer.
+Tool-output persistence requires the current web run and its bound local
+capability. It atomically updates the canonical message, tool-call status, and
+running snapshot. Starting the next HTTP generation reuses that exact run and
+assistant snapshot without emitting another message-start event. Other runs
+and stale assistant identities retain the existing rejection behavior.
+When consumed steering has split that response, request preparation selects
+the current run-owned assistant segment. Only matching pending tool calls can
+receive outputs; completed calls from earlier stored segments may be carried
+by the SDK but cannot overwrite their saved outputs. Unknown calls are rejected.
+[[apps/web/src/lib/local-capability-continuation.ts]] aligns the SDK with the
+durable segments before an automatic continuation snapshots its response;
+history is reloaded when the SDK's last message is not the current assistant
+segment. Stream observation
+also seeds a copy of the continued message, preserving prior tool steps in
+mid-stream recovery and Stop snapshots.
 Durable queued follow-ups may retain the opaque descriptor because it carries no
 path and Electron revalidates the capability at execution time.
 The shared local-folder tool contract owns tool names and completed-output
@@ -170,13 +193,27 @@ continuation is an assistant message, not an empty user input or an edited
 branch: the hosted route reconstructs it against the stored pending assistant
 message, Convex atomically replaces only the matching tool output fields, and
 the next hosted turn must not persist the preceding user message again. Every
-model step in that AI SDK client-tool loop reuses the same assistant message id,
+model step in that AI SDK client-tool loop reuses the current assistant segment id,
 so accumulated tool parts replace one canonical Convex message instead of
 creating overlapping assistant-message copies.
 If one AI SDK step contains both a completed desktop-local tool and a tool
 approval response, request preparation must compose both strict canonicalizers
 against the same stored assistant message so neither client-controlled copy of
 the original tool input is trusted and neither continuation result is dropped.
+The server derives every web continuation identity from its owned run before
+validating local outputs or human decisions. Renderer history alignment keeps
+older loaded messages and replaces only the segmented response tail.
+Automatic local continuation requires a matching durable pending call. Queue
+identifiers belong only to user submissions and are removed from every assistant
+continuation, including approval replies. Recovered tool outputs install their
+request context before the SDK evaluates automatic continuation.
+The workspace chat client owns local-call claims shared by live execution and
+recovery. Recovery reseeds from durable history through that same alignment
+module and rechecks the current run after loading it. New sends and Stop
+invalidate older recovery work before it can replace messages or submit output.
+Web approval and questionnaire continuations keep that current segment ID,
+including when local-tool output accompanies the decision. The renderer seeds
+either decision from the durable displayed message before applying its answer.
 The local-folder tool definition catalog is authoritative for each tool's name,
 input validation, model-facing description, multimodal output conversion, and
 UI metadata. Hosted declarations, continuation recognition, desktop executor
