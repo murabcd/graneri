@@ -132,6 +132,48 @@ describe("renderer chat session", () => {
 		expect(state).toBe("streaming-assistant");
 	});
 
+	it("orders a steer before its successor reply within the same uninterrupted run", () => {
+		const originalUser = {
+			...message("user-1", "user", "Start"),
+			createdAt: 100,
+		};
+		const originalReply = {
+			...message("assistant-1", "assistant", "First answer"),
+			createdAt: 200,
+		};
+		const steer = {
+			...message("queued-user-2", "user", "Change direction"),
+			createdAt: 300,
+		};
+		const nextReply = {
+			...message("assistant-2", "assistant", "Second answer"),
+			createdAt: 400,
+		};
+		const nextSteer = {
+			...message("queued-user-3", "user", "Another direction"),
+			createdAt: 500,
+		};
+		const merged = mergeRendererChatSessionMessages({
+			activeAssistantMessageId: nextReply.id,
+			activeRun: { assistantMessageId: nextReply.id, startedAt: 150 },
+			controllerMessages: [originalUser, originalReply, steer],
+			persistedMessages: [
+				originalUser,
+				originalReply,
+				steer,
+				nextSteer,
+				nextReply,
+			],
+		});
+		expect(merged.map(({ id }) => id)).toEqual([
+			originalUser.id,
+			originalReply.id,
+			steer.id,
+			nextReply.id,
+			nextSteer.id,
+		]);
+	});
+
 	it("places queued persisted input before the replacement assistant after steer", () => {
 		const persistedUser = message("queued-user", "user", "Steer");
 		const activeAssistant = message(
@@ -142,7 +184,7 @@ describe("renderer chat session", () => {
 
 		const mergedMessages = mergeRendererChatSessionMessages({
 			activeAssistantMessageId: activeAssistant.id,
-			controllerMessages: [activeAssistant],
+			controllerMessages: [persistedUser, activeAssistant],
 			activeRun: {
 				assistantMessageId: "run-assistant",
 				interruptedAssistantMessageIds: ["interrupted-assistant"],

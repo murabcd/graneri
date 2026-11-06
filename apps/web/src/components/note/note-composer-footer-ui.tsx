@@ -1,12 +1,8 @@
 import type { Editor } from "@tiptap/core";
 import { Tiptap } from "@tiptap/react";
-import {
-	InputGroupAddon,
-	InputGroupButton,
-} from "@workspace/ui/components/input-group";
+import { InputGroupAddon } from "@workspace/ui/components/input-group";
 import type { FileUIPart } from "ai";
 import { cn } from "cn";
-import { ArrowUp, Play, Square } from "lucide-react";
 import type * as React from "react";
 import {
 	FileAttachmentButton,
@@ -14,6 +10,7 @@ import {
 } from "@/components/ai-elements/file-attachment-controls";
 import type { ChatAttachment } from "@/components/ai-elements/file-attachment-utils";
 import type { ChatComposerPrimaryAction } from "@/components/chat/chat-composer-primary-action";
+import { ChatPrimaryActionButton } from "@/components/chat/chat-primary-action-button";
 import {
 	type ChatModel,
 	ChatModelPicker,
@@ -148,35 +145,16 @@ function ChatInlinePrimaryActionButton({
 	submitDisabled: boolean;
 }) {
 	return (
-		<InputGroupButton
+		<ChatPrimaryActionButton
+			action={primaryAction}
 			type={primaryAction === "send" ? "submit" : "button"}
-			variant="default"
-			size="icon-sm"
-			className={cn("rounded-full", !showModelPicker && "ml-auto")}
-			aria-label={
-				primaryAction === "stop"
-					? "Stop streaming"
-					: primaryAction === "resume"
-						? "Resume"
-						: "Send message"
-			}
+			className={!showModelPicker ? "ml-auto" : undefined}
+			aria-label={primaryAction === "send" ? "Send message" : undefined}
 			disabled={submitDisabled}
 			onClick={
-				primaryAction === "stop"
-					? onStop
-					: primaryAction === "resume"
-						? onResume
-						: undefined
+				{ stop: onStop, resume: onResume, send: undefined }[primaryAction]
 			}
-		>
-			{primaryAction === "stop" ? (
-				<Square className="size-3.5 fill-current" />
-			) : primaryAction === "resume" ? (
-				<Play className="size-4 fill-current" />
-			) : (
-				<ArrowUp className="size-4" />
-			)}
-		</InputGroupButton>
+		/>
 	);
 }
 

@@ -22,6 +22,7 @@ import { loadWorkspaceToolConnections } from "@workspace/ai/workspace-tool-catal
 import type { ConvexHttpClient } from "convex/browser";
 import { api } from "../../../convex/_generated/api.js";
 import type { Id } from "../../../convex/_generated/dataModel.js";
+import { isRunNoLongerSteerable } from "./chat-accepted-turn-transaction.js";
 import { createCanonicalChatAssistantContinuation } from "./chat-assistant-continuation.js";
 import {
 	prepareServerAssistantRunInput,
@@ -255,13 +256,27 @@ export const executeHostedChatTurn = async ({
 			turnIntent,
 		});
 	} catch (error) {
-		if (!turnRouteErrors.sendConvexError(error)) {
+		if (turnIntent.type === "steer" && isRunNoLongerSteerable(error)) {
+			// A failed claim is atomic: no lease was acquired or input accepted.
+			turnRouteErrors.sendAcceptanceFailure({
+				failure: { type: "steer_run_ended" },
+			});
+		} else if (!turnRouteErrors.sendConvexError(error)) {
 			throw error;
 		}
 		return;
 	}
 	if (!preparedTurnInput.ok) {
-		turnRouteErrors.sendTurnControllerError(preparedTurnInput);
+		if (
+			turnIntent.type === "steer" &&
+			preparedTurnInput.phase === "active_run_mismatch"
+		) {
+			turnRouteErrors.sendAcceptanceFailure({
+				failure: { type: "steer_run_ended" },
+			});
+		} else {
+			turnRouteErrors.sendTurnControllerError(preparedTurnInput);
+		}
 		return;
 	}
 	const { effectiveMessage } = preparedTurnInput;

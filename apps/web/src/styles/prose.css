@@ -93,6 +93,7 @@
 }
 
 :where(.graneri-markdown, .note-tiptap.ProseMirror) :where(ol) {
+	padding-inline-start: max(var(--markdown-line-height), calc(4ch + 0.5em));
 	list-style-type: decimal;
 }
 

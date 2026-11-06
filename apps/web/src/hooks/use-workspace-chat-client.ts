@@ -3,10 +3,18 @@ import { isLocalFolderToolContinuationMessage } from "@workspace/ai/local-folder
 import type { ChatAddToolOutputFunction, UIMessage } from "ai";
 import { useConvex } from "convex/react";
 import * as React from "react";
+import { stopChatRun } from "@/lib/chat-active-stream";
+import { createChatRequestCoordinator } from "@/lib/chat-request-coordinator";
 import type { ChatRequestContext } from "@/lib/chat-request-preparation";
+import {
+	resendChatMessage,
+	sendChatMessage,
+	sendQueuedChatMessage,
+} from "@/lib/chat-send";
 import { createDesktopLocalToolCallHandler } from "@/lib/desktop-local-tool-call";
 import type { QueuedChatAcceptance } from "@/lib/queued-chat-session";
 import { shouldAutomaticallyContinueRendererChat } from "@/lib/renderer-chat-session";
+import type { ChatStreamReconnectProgress } from "@/lib/resumable-chat-transport";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useLocalFileStorage } from "./use-local-file-storage";
@@ -23,32 +31,81 @@ export const useWorkspaceChatClient = ({
 }) => {
 	const convex = useConvex();
 	const fileStorage = useLocalFileStorage({ chatId, workspaceId });
-	const transport = useWorkspaceChatTransport(workspaceId, onQueuedAcceptance);
-	return React.useMemo(() => {
+	// The transport is shared per workspace, so progress is kept per chat.
+	const [reconnectingChats, setReconnectingChats] = React.useState(
+		() => new Map<string, ChatStreamReconnectProgress>(),
+	);
+	const onReconnectChange = React.useCallback(
+		(id: string, progress: ChatStreamReconnectProgress | null) => {
+			setReconnectingChats((current) => {
+				if (!progress && !current.has(id)) return current;
+				const next = new Map(current);
+				if (progress) next.set(id, progress);
+				else next.delete(id);
+				return next;
+			});
+		},
+		[],
+	);
+	// The run each accepted request started, keyed by the request's own signal.
+	const [acceptedRuns] = React.useState(() => {
+		const runIds = new WeakMap<AbortSignal, Id<"assistantRuns">>();
+		return {
+			read: (signal: AbortSignal | undefined) =>
+				(signal && runIds.get(signal)) ?? null,
+			record: (signal: AbortSignal, runId: Id<"assistantRuns">) => {
+				runIds.set(signal, runId);
+			},
+		};
+	});
+	const transport = useWorkspaceChatTransport(
+		workspaceId,
+		onQueuedAcceptance,
+		onReconnectChange,
+		acceptedRuns.record,
+	);
+	const client = React.useMemo(() => {
 		const latestRequestBodyRef: { current: ChatRequestContext | null } = {
 			current: null,
 		};
 		const addToolOutputRef: {
 			current: ChatAddToolOutputFunction<UIMessage> | null;
 		} = { current: null };
+		const requests = createChatRequestCoordinator({
+			stopRun: async (runId) => {
+				if (!workspaceId) {
+					throw new Error("Cannot stop a chat run without a workspace.");
+				}
+				await stopChatRun({ chatId, runId, workspaceId });
+			},
+		});
 		const chat: Chat<UIMessage> = new Chat({
 			id: chatId,
 			transport: {
-				sendMessages: (request) => {
-					const requestBody: ChatRequestContext | undefined = request.body;
-					if (
-						(requestBody?.continueRunId && !requestBody.steerQueuedMessageId) ||
-						!isLocalFolderToolContinuationMessage(request.messages.at(-1))
-					)
-						return transport.sendMessages(request);
-					const body = latestRequestBodyRef.current;
-					if (!body?.continueRunId)
-						throw new Error(
-							"Local tool output is missing its continuation run.",
-						);
-					return transport.sendMessages({ ...request, body });
+				sendMessages: (request) =>
+					requests.trackSend(
+						() => {
+							const requestBody: ChatRequestContext | undefined = request.body;
+							if (
+								(requestBody?.continueRunId &&
+									!requestBody.steerQueuedMessageId) ||
+								!isLocalFolderToolContinuationMessage(request.messages.at(-1))
+							)
+								return transport.sendMessages(request);
+							const body = latestRequestBodyRef.current;
+							if (!body?.continueRunId)
+								throw new Error(
+									"Local tool output is missing its continuation run.",
+								);
+							return transport.sendMessages({ ...request, body });
+						},
+						() => acceptedRuns.read(request.abortSignal),
+					),
+				reconnectToStream: (request) => {
+					requests.beginRequest();
+					return transport.reconnectToStream(request);
 				},
-				reconnectToStream: (request) => transport.reconnectToStream(request),
+				resumeStreamIsReplay: transport.resumeStreamIsReplay,
 			},
 			sendAutomaticallyWhen: shouldAutomaticallyContinueRendererChat,
 			onToolCall: createDesktopLocalToolCallHandler({
@@ -88,6 +145,30 @@ export const useWorkspaceChatClient = ({
 		});
 		// A request retains its own output callback even after its view unmounts.
 		addToolOutputRef.current = chat.addToolOutput;
-		return { chat, latestRequestBodyRef, fileStorage };
-	}, [chatId, convex, fileStorage, transport, workspaceId]);
+		const sendMessage = (...args: Parameters<typeof chat.sendMessage>) =>
+			sendChatMessage(chat, ...args);
+		const sendQueuedMessage = (...args: Parameters<typeof chat.sendMessage>) =>
+			sendQueuedChatMessage(chat, ...args);
+		const resendMessage = (
+			message: UIMessage,
+			...args: Parameters<typeof chat.sendMessage>
+		) => resendChatMessage(chat, message, ...args);
+		return {
+			// Returns a stop for the current request only; a newer send or
+			// reconnect makes it a no-op.
+			captureLocalStop: () => requests.captureLocalStop(() => chat.stop()),
+			chat,
+			resendMessage,
+			sendMessage,
+			sendQueuedMessage,
+			// Stops `activeRunId` and the runs of sends dispatched before this call.
+			stopRequests: requests.stopRequests,
+			latestRequestBodyRef,
+			fileStorage,
+		};
+	}, [acceptedRuns, chatId, convex, fileStorage, transport, workspaceId]);
+	return {
+		...client,
+		reconnectProgress: reconnectingChats.get(chatId) ?? null,
+	};
 };

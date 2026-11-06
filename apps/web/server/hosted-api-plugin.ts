@@ -54,9 +54,15 @@ const createHostedApiMiddleware = (): Connect.NextHandleFunction => {
 		}
 
 		const handler = hostedRouteHandlers[route.id];
+		const startedAt = Date.now();
 		void handler(request as IncomingMessage, response as ServerResponse).catch(
 			(error: unknown) => {
-				sendHostedRouteError(response as ServerResponse, error);
+				sendHostedRouteError({
+					error,
+					request: request as IncomingMessage,
+					response: response as ServerResponse,
+					startedAt,
+				});
 			},
 		);
 	};

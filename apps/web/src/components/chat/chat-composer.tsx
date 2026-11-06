@@ -10,12 +10,11 @@ import type { LocalCapabilitySession } from "@workspace/ai/local-capability-sess
 import {
 	InputGroup,
 	InputGroupAddon,
-	InputGroupButton,
 } from "@workspace/ui/components/input-group";
 import { Kbd } from "@workspace/ui/components/kbd";
 import type { FileUIPart } from "ai";
 import { cn } from "cn";
-import { ArrowUp, type LucideIcon, Play, Square } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import * as React from "react";
 import type { ComposerProjectOption } from "@/components/ai-elements/composer-project-picker";
 import {
@@ -32,6 +31,7 @@ import { AppSourceIcon } from "@/components/app-source-icon";
 import { ChatComposerOptions } from "@/components/chat/chat-composer-options";
 import { resolveChatComposerPrimaryAction } from "@/components/chat/chat-composer-primary-action";
 import { ChatHumanDecisionBar } from "@/components/chat/chat-human-decision-bar";
+import { ChatPrimaryActionButton } from "@/components/chat/chat-primary-action-button";
 import {
 	ChatQueuedFollowUpBar,
 	type QueuedFollowUpBarItem,
@@ -42,6 +42,7 @@ import {
 	type ReasoningEffort,
 	type ServiceTier,
 } from "@/components/chat/model-picker";
+import { useKeyboardStop } from "@/components/chat/use-keyboard-stop";
 import {
 	COMPOSER_MENTION_PICKER_ICON_CLASS,
 	COMPOSER_MENTION_PICKER_ITEM_CLASS,
@@ -64,6 +65,7 @@ import {
 	getAppSourceDescription,
 	getAppSourceLabel,
 } from "@/lib/chat-source-display";
+import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 import { createPlainTextEditorExtensions } from "@/lib/plain-text-editor";
 import { getRecipeIcon } from "@/lib/recipes";
 import {
@@ -155,6 +157,8 @@ const filterMentionableTools = (
 
 type ChatComposerProps = {
 	activity: ChatComposerActivity;
+	// What a message sent during an active reply does.
+	followUpBehavior: FollowUpBehavior;
 	useCompactLayout: boolean;
 	draft: string;
 	editingMessageId?: string | null;
@@ -207,6 +211,7 @@ const EMPTY_QUEUED_FOLLOW_UPS: NonNullable<
 
 export function ChatComposer({
 	activity,
+	followUpBehavior,
 	useCompactLayout,
 	draft,
 	editingMessageId,
@@ -259,6 +264,14 @@ export function ChatComposer({
 	const isResumingQueuedFollowUps = activity.queuedFollowUps === "resuming";
 	const isSettingsLoading = activity.settings === "loading";
 	const canStop = activity.turn === "active";
+	const keyboardStop = useKeyboardStop({ canStop, onStop });
+	const handleDraftKeyDown = React.useCallback(
+		(event: KeyboardEvent) => {
+			onDraftKeyDown(event);
+			keyboardStop.onKeyDown(event);
+		},
+		[onDraftKeyDown, keyboardStop.onKeyDown],
+	);
 	const handleAttachmentUploadFailed = React.useCallback(
 		(id: string) => {
 			onAttachedFilesChange((files) => files.filter((file) => file.id !== id));
@@ -313,7 +326,9 @@ export function ChatComposer({
 							onReorder={onQueuedFollowUpsReorder}
 						/>
 					) : null}
+					{keyboardStop.confirmDialog}
 					<InputGroup
+						onKeyDown={(event) => keyboardStop.onKeyDown(event.nativeEvent)}
 						data-drag-over={attachmentDropzone.isDragOver ? "true" : undefined}
 						className={cn(
 							"min-h-[132px] max-h-[32rem] max-w-full overflow-hidden border-input/30 bg-background bg-clip-padding shadow-sm has-disabled:bg-background has-disabled:opacity-100 data-[drag-over=true]:border-ring data-[drag-over=true]:ring-3 data-[drag-over=true]:ring-ring/50 dark:bg-input/30 dark:has-disabled:bg-input/30",
@@ -339,7 +354,7 @@ export function ChatComposer({
 							placeholder={placeholder}
 							onCancelEdit={onCancelEdit}
 							onDraftChange={onDraftChange}
-							onDraftKeyDown={onDraftKeyDown}
+							onDraftKeyDown={handleDraftKeyDown}
 							mentions={mentions}
 							noteMentions={noteMentions}
 							recipeMentions={recipeMentions}
@@ -352,6 +367,7 @@ export function ChatComposer({
 							attachedFiles={attachedFiles}
 							canStop={canStop}
 							disabled={isSettingsLoading}
+							followUpBehavior={followUpBehavior}
 							hasInterruptedQueue={hasInterruptedQueue}
 							isResumingQueuedFollowUps={isResumingQueuedFollowUps}
 							onAttachmentUploadFailed={handleAttachmentUploadFailed}
@@ -1392,6 +1408,7 @@ function ChatComposerFooter({
 	attachedFiles,
 	canStop,
 	disabled,
+	followUpBehavior,
 	hasInterruptedQueue,
 	isResumingQueuedFollowUps,
 	onAttachmentUploadFailed,
@@ -1407,6 +1424,7 @@ function ChatComposerFooter({
 	attachedFiles: ChatAttachment[];
 	canStop: boolean;
 	disabled: boolean;
+	followUpBehavior: FollowUpBehavior;
 	hasInterruptedQueue: boolean;
 	isResumingQueuedFollowUps: boolean;
 	onAttachmentUploadFailed: (id: string) => void;
@@ -1446,39 +1464,20 @@ function ChatComposerFooter({
 			<div className="ml-auto flex min-w-0 items-center gap-1">
 				{modelPicker}
 			</div>
-			<InputGroupButton
+			<ChatPrimaryActionButton
+				action={primaryAction}
 				aria-label={
-					primaryAction === "stop"
-						? "Stop streaming"
-						: primaryAction === "resume"
-							? "Resume"
-							: "Send"
+					primaryAction === "send" && canStop
+						? followUpBehavior === "steer"
+							? "Steer"
+							: "Queue"
+						: undefined
 				}
-				className="rounded-full"
-				variant="default"
-				size="icon-sm"
 				disabled={isPrimaryActionDisabled}
-				onClick={() => {
-					if (primaryAction === "stop") {
-						onStop();
-						return;
-					}
-					if (primaryAction === "resume") {
-						onResume();
-						return;
-					}
-
-					void onSubmit();
-				}}
-			>
-				{primaryAction === "stop" ? (
-					<Square className="size-3.5 fill-current" />
-				) : primaryAction === "resume" ? (
-					<Play className="size-4 fill-current" />
-				) : (
-					<ArrowUp className="size-4" />
-				)}
-			</InputGroupButton>
+				onClick={
+					{ stop: onStop, resume: onResume, send: onSubmit }[primaryAction]
+				}
+			/>
 		</InputGroupAddon>
 	);
 }

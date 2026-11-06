@@ -19,8 +19,10 @@ export type ChatRecipeReceipt = {
 	slug: string;
 };
 
+export type ChatInterruptReason = "stopped" | "failed" | "expired";
+
 export type ChatMessageMetadata = {
-	interrupted?: boolean;
+	interruptReason?: ChatInterruptReason;
 	workDurationMs?: number;
 	mentionPositions?: ChatMessageMention[];
 } & (

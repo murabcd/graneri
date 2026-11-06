@@ -1,3 +1,5 @@
+import { hostedChatResponseHeaders } from "@workspace/ai/hosted-chat-response-headers";
+
 const TRAILING_SLASH_PATTERN = /\/$/;
 
 export const readJsonBody = async (request) => {
@@ -98,6 +100,10 @@ export const setCorsHeadersForLocalAppRequest = (
 	response.setHeader(
 		"Access-Control-Allow-Headers",
 		request.headers["access-control-request-headers"] ?? "content-type",
+	);
+	response.setHeader(
+		"Access-Control-Expose-Headers",
+		hostedChatResponseHeaders.join(", "),
 	);
 	return true;
 };

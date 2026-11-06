@@ -13,6 +13,7 @@ import {
 	syncQueuedMessageAttachments,
 } from "./assistantQueuedMessageAttachments";
 import {
+	type AssistantQueuedMessagePauseReason,
 	assistantQueuedMessageReplayClaimAttemptValidator,
 	type ClaimedAssistantQueuedMessage,
 	claimedAssistantQueuedMessageValidator,
@@ -109,7 +110,15 @@ const scheduleClaimRecovery = async (
 	);
 };
 
-const insertQueuedMessage = async (
+type QueuedMessageTarget = {
+	chatId: Id<"chats">;
+	message: QueuedMessageInput;
+	ownerTokenIdentifier: string;
+	runId: Id<"assistantRuns">;
+	workspaceId: Id<"workspaces">;
+};
+
+const insertQueuedMessageDocument = async (
 	ctx: MutationCtx,
 	{
 		chatId,
@@ -117,13 +126,10 @@ const insertQueuedMessage = async (
 		ownerTokenIdentifier,
 		runId,
 		workspaceId,
-	}: {
-		chatId: Id<"chats">;
-		message: QueuedMessageInput;
-		ownerTokenIdentifier: string;
-		runId: Id<"assistantRuns">;
-		workspaceId: Id<"workspaces">;
-	},
+	}: QueuedMessageTarget,
+	state:
+		| { status: "queued" }
+		| { status: "paused"; pauseReason: AssistantQueuedMessagePauseReason },
 ) => {
 	requireValidQueuedMessageInput(message);
 	const existingMessages = await ctx.db
@@ -148,7 +154,7 @@ const insertQueuedMessage = async (
 		text: message.text,
 		filesJson: message.filesJson,
 		requestBodyJson: message.requestBodyJson,
-		status: "queued",
+		...state,
 		createdAt: Math.max(
 			now,
 			(existingMessages.at(-1)?.createdAt ?? now - 1) + 1,
@@ -162,7 +168,16 @@ const insertQueuedMessage = async (
 		queuedMessageDocument,
 	);
 	await syncQueuedMessageAttachments(ctx, queuedMessageId, message.filesJson);
-	const queuedMessage = await ctx.db.get(queuedMessageId);
+	return queuedMessageId;
+};
+
+const insertQueuedMessage = async (
+	ctx: MutationCtx,
+	target: QueuedMessageTarget,
+) => {
+	const queuedMessage = await ctx.db.get(
+		await insertQueuedMessageDocument(ctx, target, { status: "queued" }),
+	);
 
 	if (queuedMessage?.status !== "queued") {
 		throw new ConvexError({
@@ -257,6 +272,61 @@ export const enqueueForCurrentRun = mutation({
 				message: args.message,
 			}),
 		} as const;
+	},
+});
+
+// A follow-up submitted before the reader pressed Stop, and not sent. It
+// waits behind the run Stop stopped: queued while that run is still finishing
+// (its stop then pauses the queue), paused once it ended. Behind any other
+// run, such as one started after the click, it is not kept.
+export const enqueueStoppedFollowUp = mutation({
+	args: {
+		workspaceId: v.id("workspaces"),
+		chatId: v.string(),
+		message: queuedMessageInputValidator,
+		stoppedRunIds: v.array(v.id("assistantRuns")),
+	},
+	returns: v.boolean(),
+	handler: async (ctx, args) => {
+		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
+		const chat = await getOwnedActiveChatById(
+			ctx,
+			ownerTokenIdentifier,
+			args.workspaceId,
+			args.chatId,
+		);
+		if (!chat) return false;
+		const latestRun = await ctx.db
+			.query("assistantRuns")
+			.withIndex("by_chatId", (q) => q.eq("chatId", chat._id))
+			.order("desc")
+			.first();
+		if (!latestRun || !args.stoppedRunIds.includes(latestRun._id)) {
+			return false;
+		}
+		if (
+			latestRun.ownerTokenIdentifier !== ownerTokenIdentifier ||
+			latestRun.workspaceId !== args.workspaceId
+		) {
+			throw new ConvexError({
+				code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
+				message: "Stopped assistant run is outside the chat scope.",
+			});
+		}
+		await insertQueuedMessageDocument(
+			ctx,
+			{
+				chatId: chat._id,
+				message: args.message,
+				ownerTokenIdentifier,
+				runId: latestRun._id,
+				workspaceId: args.workspaceId,
+			},
+			isNonTerminalRun(latestRun)
+				? { status: "queued" }
+				: { status: "paused", pauseReason: "interrupted" },
+		);
+		return true;
 	},
 });
 

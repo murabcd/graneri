@@ -46,6 +46,15 @@ export type QueueableChatRequestBody = DurableQueuedChatRequest & {
 	localCapabilitySession: LocalCapabilitySession | null;
 };
 
+// A turn's request: a prepared one, or a stored durable one (as queued
+// replay sends it) with fresh credentials.
+export type TurnRequestBody =
+	| ChatRequestBody
+	| (QueueableChatRequestBody & {
+			convexToken: string | null;
+			workspaceId: string | null;
+	  });
+
 type ChatRequestLocalCapability =
 	| {
 			source: "message";

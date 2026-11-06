@@ -110,10 +110,12 @@ import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
 import { ActiveWorkspaceProvider } from "@/hooks/active-workspace-provider";
 import { useAutomationActions } from "@/hooks/use-automation-actions";
 import { useAutomationNotifications } from "@/hooks/use-automation-notifications";
+import { useChatDraftId } from "@/hooks/use-chat-draft-id";
 import { useDropdownPopoverHandoff } from "@/hooks/use-dropdown-popover-handoff";
 import { useMarkAssistantCompletionRead } from "@/hooks/use-mark-assistant-completion-read";
 import { useNoteNavigationPreparation } from "@/hooks/use-note-navigation-preparation";
 import { usePaginatedNotes } from "@/hooks/use-paginated-notes";
+import { useUnconfirmedChatIds } from "@/hooks/use-unconfirmed-chat-submissions";
 import { applyDesktopAppearancePreferenceAttributes } from "@/lib/appearance-preferences";
 import { type AuthSession, authClient } from "@/lib/auth-client";
 import {
@@ -284,9 +286,7 @@ const useAppShellState = ({
 		// Workspace resolution is pure render derivation; no event handler owns these query inputs.
 		workspaces,
 	});
-	const [draftChatComposerId, setDraftChatComposerId] = React.useState(() =>
-		crypto.randomUUID(),
-	);
+	const [draftChatComposerId, setDraftChatComposerId] = useChatDraftId();
 	const [chatPluginPrefill, setChatPluginPrefill] =
 		React.useState<ChatPluginPrefill | null>(null);
 	const [currentNoteTitleOverride, setCurrentNoteTitleOverride] =
@@ -407,9 +407,14 @@ const useAppShellState = ({
 		pendingPersistedChatRouteIds,
 		removePendingPersistedChatRouteId,
 	} = usePendingPersistedChatRoutes();
+	const unconfirmedChatIds = useUnconfirmedChatIds(resolvedActiveWorkspaceId);
+	const pendingChatRouteIds = React.useMemo(
+		() => [...pendingPersistedChatRouteIds, ...unconfirmedChatIds],
+		[pendingPersistedChatRouteIds, unconfirmedChatIds],
+	);
 	const resolvingPersistedChatIds = getResolvingPersistedChatIds({
 		chats,
-		pendingPersistedChatRouteIds,
+		pendingPersistedChatRouteIds: pendingChatRouteIds,
 	});
 	const activeRunChatIds = useQuery(
 		api.assistantRuns.listActiveChatIds,
@@ -603,7 +608,7 @@ const useAppShellState = ({
 				}
 			});
 		},
-		[navigateChat, setCurrentNoteEditorActions],
+		[navigateChat, setCurrentNoteEditorActions, setDraftChatComposerId],
 	);
 
 	const openFreshChat = React.useCallback(() => {
@@ -1057,8 +1062,13 @@ const useAppShellState = ({
 			);
 
 			navigateChat(chatId, "replace");
+			// The draft became a saved chat, so the next landing starts empty
+			// instead of showing this chat without its address.
+			setDraftChatComposerId((draftId) =>
+				draftId === chatId ? crypto.randomUUID() : draftId,
+			);
 		},
-		[addPendingPersistedChatRouteId, navigateChat],
+		[addPendingPersistedChatRouteId, navigateChat, setDraftChatComposerId],
 	);
 	const handleChatRemoved = React.useCallback(
 		(chatId: string) => {
@@ -1072,7 +1082,12 @@ const useAppShellState = ({
 			setDraftChatComposerId(nextChatId);
 			navigateChat(null, "replace");
 		},
-		[currentChatId, navigateChat, removePendingPersistedChatRouteId],
+		[
+			currentChatId,
+			navigateChat,
+			removePendingPersistedChatRouteId,
+			setDraftChatComposerId,
+		],
 	);
 	const {
 		automationChatTitle,

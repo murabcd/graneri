@@ -7,6 +7,7 @@ import {
 	clampHostedNoteContext,
 } from "@workspace/ai/hosted-chat-runtime";
 import {
+	hasQueuedChatMessageContent,
 	parseQueuedChatFiles,
 	parseQueuedChatFilesJson,
 } from "@workspace/ai/queued-chat-files";
@@ -107,33 +108,66 @@ const sanitizeQueuedRequestBody = (
 	};
 };
 
-export const toQueuedUserMessageInput = ({
+type DurableUserMessageSource = {
+	files?: FileUIPart[];
+	metadata?: ChatMessageMetadata;
+	requestBody: QueueableChatRequestBody;
+	text: string;
+};
+
+// The durable form of a user message and the request it is sent with: no
+// token, a sanitized body, and serialized files and metadata.
+export const toDurableUserMessageInput = ({
 	files = [],
 	messageId,
 	metadata,
 	requestBody,
 	text,
-}: {
-	files?: FileUIPart[];
-	messageId?: string;
-	metadata?: ChatMessageMetadata;
-	requestBody: QueueableChatRequestBody;
-	text: string;
-}) => {
-	const canonicalText = clampHostedChatWhitespace(text);
-	if (!canonicalText) {
+}: DurableUserMessageSource & { messageId: string }) => ({
+	messageId,
+	filesJson: JSON.stringify(parseQueuedChatFiles(files)),
+	metadataJson: metadata === undefined ? undefined : JSON.stringify(metadata),
+	text: clampHostedChatWhitespace(text),
+	requestBodyJson: JSON.stringify(sanitizeQueuedRequestBody(requestBody)),
+});
+
+export type DurableUserMessageInput = ReturnType<
+	typeof toDurableUserMessageInput
+>;
+
+// Queued messages carry text, files, or both.
+export const toQueuedUserMessageInput = ({
+	messageId,
+	...source
+}: DurableUserMessageSource & { messageId?: string }) => {
+	const input = toDurableUserMessageInput({
+		...source,
+		messageId: messageId ?? createQueuedUserMessageId(),
+	});
+	if (
+		!hasQueuedChatMessageContent({
+			files: source.files ?? [],
+			text: input.text,
+		})
+	) {
 		throw new Error("Queued chat message cannot be empty.");
 	}
-	const resolvedMessageId = messageId ?? createQueuedUserMessageId();
-
-	return {
-		messageId: resolvedMessageId,
-		filesJson: JSON.stringify(parseQueuedChatFiles(files)),
-		metadataJson: metadata === undefined ? undefined : JSON.stringify(metadata),
-		text: canonicalText,
-		requestBodyJson: JSON.stringify(sanitizeQueuedRequestBody(requestBody)),
-	};
+	return input;
 };
+
+// Reads back a user message saved in the durable queue format: its text,
+// files, metadata, and the request body it was sent with (never a token).
+export const readDurableUserMessage = (
+	input: Pick<
+		QueuedFollowUpMessage,
+		"filesJson" | "metadataJson" | "requestBodyJson" | "text"
+	>,
+) => ({
+	files: parseQueuedChatFilesJson(input.filesJson),
+	metadata: parseQueuedMessageMetadata(input.metadataJson),
+	requestBody: parseQueuedRequestBody(input.requestBodyJson),
+	text: input.text,
+});
 
 export const fromQueuedUserMessage = async ({
 	hasMessageId,
@@ -147,12 +181,12 @@ export const fromQueuedUserMessage = async ({
 	if (!queuedMessage._id.trim()) {
 		throw new Error("Queued chat message requires a durable queue id.");
 	}
-	const requestBody = parseQueuedRequestBody(queuedMessage.requestBodyJson);
+	const { files, metadata, requestBody, text } =
+		readDurableUserMessage(queuedMessage);
 	const convexToken = await resolveConvexToken();
 	if (!convexToken) {
 		throw new Error("Cannot send queued chat message without a Convex token.");
 	}
-	const metadata = parseQueuedMessageMetadata(queuedMessage.metadataJson);
 
 	return {
 		body: {
@@ -168,8 +202,8 @@ export const fromQueuedUserMessage = async ({
 				hasMessageId?.(queuedMessage.messageId)
 					? queuedMessage.messageId
 					: undefined,
-			text: queuedMessage.text,
-			files: parseQueuedChatFilesJson(queuedMessage.filesJson),
+			text,
+			files,
 			metadata,
 		},
 	};

@@ -19,8 +19,8 @@ type FollowUpInput = Pick<
 	| "latestRequestBodyRef"
 	| "localMessageIds"
 	| "onEditMessage"
+	| "removeSentMessage"
 	| "sendMessage"
-	| "steerMessageIds"
 	| "workspaceId"
 > & {
 	activeRun: AttachableAssistantRunQueryResult;

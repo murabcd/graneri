@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createChatTextPresentation } from "../src/lib/chat-text-presentation";
 
-const createHarness = (initial = "", streaming = true) => {
+const createHarness = (initial = "") => {
 	const callbacks = new Set<() => void>();
 	let hidden = false;
-	const presentation = createChatTextPresentation(initial, streaming, {
+	const presentation = createChatTextPresentation(initial, {
 		scheduleFrame: (callback) => {
 			callbacks.add(callback);
 			return () => callbacks.delete(callback);
@@ -28,7 +28,20 @@ const createHarness = (initial = "", streaming = true) => {
 };
 
 describe("chat text presentation", () => {
-	it("batches both tiny SSE deltas and whole Convex snapshots into character frames", () => {
+	it("does not accumulate a reveal backlog behind incoming snapshots", () => {
+		const h = createHarness();
+		for (let frame = 1; frame <= 60; frame++) {
+			const latest = "x".repeat(frame * 100);
+			h.presentation.update(latest, true);
+			h.frame();
+			expect(h.presentation.getSnapshot().text).toBe(latest);
+		}
+		h.presentation.update(`${"x".repeat(6000)}FINAL`, false);
+		h.frame();
+		expect(h.presentation.getSnapshot().isPending).toBe(false);
+	});
+
+	it("batches both tiny SSE deltas and whole Convex snapshots into the latest frame", () => {
 		const deltas = createHarness();
 		const snapshots = createHarness();
 		const full = "abcdefghij".repeat(20);
@@ -38,33 +51,21 @@ describe("chat text presentation", () => {
 		snapshots.presentation.update(full, true);
 		expect(deltas.pending()).toBe(1);
 		expect(snapshots.pending()).toBe(1);
-		for (let frame = 1; frame <= 9; frame++) {
-			deltas.frame();
-			snapshots.frame();
-			expect(deltas.presentation.getSnapshot()).toEqual(
-				snapshots.presentation.getSnapshot(),
-			);
-			expect(deltas.presentation.getSnapshot().text).toBe(
-				full.slice(0, frame * 24),
-			);
-		}
+		deltas.frame();
+		snapshots.frame();
+		expect(deltas.presentation.getSnapshot()).toEqual(
+			snapshots.presentation.getSnapshot(),
+		);
+		expect(deltas.presentation.getSnapshot().text).toBe(full);
 		expect(deltas.pending()).toBe(0);
 	});
 
-	it("drains a large completed response in at most eight frames without dropping its tail", () => {
+	it("flushes completion immediately without leaving a stale unfinished answer", () => {
 		const h = createHarness();
 		const full = `${"x".repeat(100_000)}FINAL`;
 		h.presentation.update(full, true);
-		h.frame();
-		expect(h.presentation.getSnapshot().text.length).toBe(24);
+		expect(h.pending()).toBe(1);
 		h.presentation.update(full, false);
-		let previous = h.presentation.getSnapshot().text;
-		for (let frame = 0; frame < 8; frame++) {
-			h.frame();
-			const current = h.presentation.getSnapshot().text;
-			expect(current.startsWith(previous)).toBe(true);
-			previous = current;
-		}
 		expect(h.presentation.getSnapshot()).toEqual({
 			text: full,
 			isPending: false,
@@ -95,7 +96,7 @@ describe("chat text presentation", () => {
 		const text = `${"a".repeat(23)}🌳${"b".repeat(50)}`;
 		h.presentation.update(text, true);
 		h.frame();
-		expect(h.presentation.getSnapshot().text).toBe(`${"a".repeat(23)}🌳`);
+		expect(h.presentation.getSnapshot().text).toBe(text);
 		h.presentation.update("replacement", false);
 		expect(h.presentation.getSnapshot()).toEqual({
 			text: "replacement",
@@ -105,7 +106,7 @@ describe("chat text presentation", () => {
 	});
 
 	it("shows loaded history immediately and does not create frame work for static edits", () => {
-		const h = createHarness("saved history", false);
+		const h = createHarness("saved history");
 		expect(h.presentation.getSnapshot().text).toBe("saved history");
 		h.presentation.update("saved history corrected", false);
 		expect(h.presentation.getSnapshot().text).toBe("saved history corrected");

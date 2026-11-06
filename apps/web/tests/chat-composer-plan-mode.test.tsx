@@ -31,6 +31,7 @@ function ActiveOptionComposer({
 	isSettingsLoading = false,
 	onQueuedFollowUpsResume = vi.fn(),
 	onSubmit = vi.fn(),
+	onStop = vi.fn(),
 	queuedFollowUps = [],
 }: {
 	draft?: string;
@@ -40,6 +41,7 @@ function ActiveOptionComposer({
 	isSettingsLoading?: boolean;
 	onQueuedFollowUpsResume?: () => void;
 	onSubmit?: () => void;
+	onStop?: () => void;
 	queuedFollowUps?: Array<QueuedFollowUpBarItem>;
 }) {
 	const [attachedFiles, setAttachedFiles] =
@@ -70,6 +72,7 @@ function ActiveOptionComposer({
 		<ConvexProvider client={convexClient}>
 			<TooltipProvider>
 				<ChatComposer
+					followUpBehavior="queue"
 					activity={{
 						humanDecision: "idle",
 						queuedFollowUps: "idle",
@@ -87,7 +90,7 @@ function ActiveOptionComposer({
 					onDraftKeyDown={vi.fn()}
 					mentions={[]}
 					onSubmit={onSubmit}
-					onStop={vi.fn()}
+					onStop={onStop}
 					attachedFiles={attachedFiles}
 					onAttachedFilesChange={setAttachedFiles}
 					selectedModel={null}
@@ -132,6 +135,17 @@ function ActiveOptionComposer({
 }
 
 describe("chat composer active options", () => {
+	it("handles Escape inside the real editor before ProseMirror consumes it", () => {
+		const onStop = vi.fn();
+		const { container } = render(
+			<ActiveOptionComposer turn="active" onStop={onStop} />,
+		);
+		const editor = container.querySelector('[data-chat-prompt="true"]');
+		if (!editor) throw new Error("Chat editor did not mount");
+		fireEvent.keyDown(editor, { key: "Escape", code: "Escape", keyCode: 27 });
+		expect(onStop).toHaveBeenCalledOnce();
+	});
+
 	const uploadedFile: ChatAttachment = {
 		id: "uploaded-notes",
 		type: "file",
@@ -148,7 +162,7 @@ describe("chat composer active options", () => {
 				.getByRole("button", { name: "Attach files" })
 				.hasAttribute("disabled"),
 		).toBe(false);
-		expect(screen.getByRole("button", { name: "Stop streaming" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
 	});
 
 	it.each([
@@ -164,7 +178,7 @@ describe("chat composer active options", () => {
 				onSubmit={onSubmit}
 			/>,
 		);
-		await userEvent.click(screen.getByRole("button", { name: "Send" }));
+		await userEvent.click(screen.getByRole("button", { name: "Queue" }));
 		expect(onSubmit).toHaveBeenCalledOnce();
 	});
 
@@ -176,11 +190,9 @@ describe("chat composer active options", () => {
 				initialAttachedFiles={[{ ...uploadedFile, uploadStatus: "uploading" }]}
 			/>,
 		);
-		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
 		expect(
-			screen
-				.getByRole("button", { name: "Stop streaming" })
-				.hasAttribute("disabled"),
+			screen.getByRole("button", { name: "Stop" }).hasAttribute("disabled"),
 		).toBe(false);
 	});
 

@@ -1,53 +1,19 @@
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { getCachedConvexToken } from "./convex-token";
+import { readHostedApiError } from "./hosted-api-error";
 import { getHostedApiUrl } from "./runtime-config";
 
-const readChatActionErrorMessage = async (
-	response: Response,
-	messagePrefix: string,
-) => {
-	const text = await response.text().catch(() => "");
-
-	if (text) {
-		try {
-			const payload = JSON.parse(text) as { error?: unknown };
-			if (typeof payload.error === "string" && payload.error.length > 0) {
-				return payload.error;
-			}
-		} catch {
-			return text;
-		}
-	}
-
-	return `${messagePrefix} (${response.status}).`;
-};
-
-export const stopActiveChatStream = async ({
+// Stops exactly `runId`. The server leaves any other run in the chat alone, so
+// a stop that arrives after its run ended cannot stop a newer one.
+export const stopChatRun = async ({
 	chatId,
-	interruptActiveRun = false,
+	fetchChatStop = fetch,
+	runId,
 	workspaceId,
 }: {
 	chatId: string;
-	interruptActiveRun?: boolean;
-	workspaceId: Id<"workspaces">;
-}) => {
-	await stopActiveChatStreamWithTransport({
-		chatId,
-		fetchChatStop: fetch,
-		interruptActiveRun,
-		workspaceId,
-	});
-};
-
-export const stopActiveChatStreamWithTransport = async ({
-	chatId,
-	fetchChatStop,
-	interruptActiveRun = false,
-	workspaceId,
-}: {
-	chatId: string;
-	fetchChatStop: typeof fetch;
-	interruptActiveRun?: boolean;
+	fetchChatStop?: typeof fetch;
+	runId: Id<"assistantRuns">;
 	workspaceId: Id<"workspaces">;
 }) => {
 	const convexToken = await getCachedConvexToken();
@@ -59,16 +25,19 @@ export const stopActiveChatStreamWithTransport = async ({
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
-			id: chatId,
-			interruptActiveRun,
-			workspaceId,
 			convexToken,
+			id: chatId,
+			runId,
+			workspaceId,
 		}),
 	});
 
 	if (!response.ok) {
 		throw new Error(
-			await readChatActionErrorMessage(response, "Failed to stop chat stream"),
+			readHostedApiError(
+				await response.text(),
+				`Failed to stop chat stream (${response.status}).`,
+			).message,
 		);
 	}
 };

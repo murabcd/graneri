@@ -13,7 +13,7 @@ import {
 	RotateCcw,
 	Trash2,
 } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
 import { toast } from "sonner";
 import { CHAT_ACTIONS_VISIBILITY_CLASS } from "@/components/chat/message-layout";
 
@@ -85,19 +85,19 @@ export function AssistantMessageActions({
 		>
 			<MessageActionButton
 				disabled={!onRegenerateMessage}
-				label="Regenerate"
+				label="Try again"
 				onClick={() => onRegenerateMessage?.(messageId)}
 			>
 				<RotateCcw />
 			</MessageActionButton>
 			<MessageActionButton
 				disabled={!onForkMessage || isStreaming}
-				label="Fork chat"
+				label="Branch in new chat"
 				onClick={() => onForkMessage?.(messageId)}
 			>
 				<GitBranch />
 			</MessageActionButton>
-			<CopyMessageButton text={text} />
+			<CopyMessageButton label="Copy response" text={text} />
 			{additionalAction}
 			{timestamp ? (
 				<span className="px-1 text-xs text-muted-foreground/70">
@@ -141,7 +141,9 @@ export function UserMessageActions({
 					<PenLine className="size-3.5" />
 				</MessageActionButton>
 			) : null}
-			{copyText ? <CopyMessageButton text={copyText} /> : null}
+			{copyText ? (
+				<CopyMessageButton label="Copy message" text={copyText} />
+			) : null}
 			<MessageActionButton
 				className={
 					isPendingDelete
@@ -160,18 +162,27 @@ export function UserMessageActions({
 	);
 }
 
-function CopyMessageButton({ text }: { text: string }) {
+const COPIED_FEEDBACK_MS = 2_000;
+
+// Confirms a copy in place by swapping the icon for a check.
+function CopyMessageButton({ label, text }: { label: string; text: string }) {
+	const [isCopied, setIsCopied] = React.useState(false);
+	React.useEffect(() => {
+		if (!isCopied) return;
+		const timer = setTimeout(() => setIsCopied(false), COPIED_FEEDBACK_MS);
+		return () => clearTimeout(timer);
+	}, [isCopied]);
 	return (
 		<MessageActionButton
-			label="Copy"
+			label={isCopied ? "Copied" : label}
 			onClick={() => {
 				void navigator.clipboard
 					.writeText(text)
-					.then(() => toast.success("Copied"))
+					.then(() => setIsCopied(true))
 					.catch(() => toast.error("Failed to copy"));
 			}}
 		>
-			<Copy />
+			{isCopied ? <Check /> : <Copy />}
 		</MessageActionButton>
 	);
 }

@@ -1,9 +1,4 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import {
-	MessageScroller,
-	MessageScrollerProvider,
-	MessageScrollerViewport,
-} from "@workspace/ui/components/message-scroller";
 import { TooltipProvider } from "@workspace/ui/components/tooltip";
 import type { UIMessage } from "ai";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,6 +6,7 @@ import { ChatNoteCard } from "../src/components/chat/chat-note-reference";
 import { ChatMessageListContent } from "../src/components/chat/message-list";
 import { extractReadNoteReferences } from "../src/lib/chat-note-references";
 import { collectChatSummaryContent } from "../src/lib/chat-summary-content";
+import { ChatThreadTestFrame } from "./helpers/chat-thread-test-frame";
 
 afterEach(cleanup);
 
@@ -98,16 +94,12 @@ it("opens read notes alongside the answer through the same action as mentions", 
 	};
 	render(
 		<TooltipProvider>
-			<MessageScrollerProvider>
-				<MessageScroller>
-					<MessageScrollerViewport>
-						<ChatMessageListContent
-							messages={[user, message]}
-							onOpenNote={onOpenNote}
-						/>
-					</MessageScrollerViewport>
-				</MessageScroller>
-			</MessageScrollerProvider>
+			<ChatThreadTestFrame>
+				<ChatMessageListContent
+					messages={[user, message]}
+					onOpenNote={onOpenNote}
+				/>
+			</ChatThreadTestFrame>
 		</TooltipProvider>,
 	);
 	const references = screen.getAllByRole("button", {

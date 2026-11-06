@@ -128,7 +128,10 @@ test("note catalog returns stable cursor pages in descending update order", asyn
 		workspaceId,
 		paginationOpts: { cursor: null, numItems: 2 },
 	});
-	expect(firstPage.page.map((note) => note.title)).toEqual(["Newest", "Middle"]);
+	expect(firstPage.page.map((note) => note.title)).toEqual([
+		"Newest",
+		"Middle",
+	]);
 	expect(firstPage.isDone).toBe(false);
 
 	const secondPage = await asOwner.query(api.notes.list, {

@@ -1,21 +1,30 @@
 import {
+	hostedChatAssistantRunIdHeader,
 	hostedChatReplayAcceptedHeader,
 	hostedChatReplayQueuedMessageIdHeader,
 	hostedChatSteerAcceptedHeader,
 	hostedChatSteerQueuedMessageIdHeader,
 	hostedChatSteerTurnIdHeader,
-} from "@workspace/ai/hosted-chat-runtime";
-import { DefaultChatTransport } from "ai";
+} from "@workspace/ai/hosted-chat-response-headers";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import * as React from "react";
 import type { QueuedReplayOrigin } from "@/lib/chat-request-preparation";
-import { prepareChatReconnectToStreamRequest } from "@/lib/chat-resume";
+import { connectChatStream } from "@/lib/chat-resume";
 import { FrameBudgetedChatTransport } from "@/lib/frame-budgeted-chat-transport";
+import { readHostedApiError } from "@/lib/hosted-api-error";
 import type { QueuedChatAcceptance } from "@/lib/queued-chat-session";
 import {
-	getChatApiUrl,
-	getChatStreamApiUrl,
-	getHostedApiUrl,
-} from "@/lib/runtime-config";
+	ResumableChatTransport,
+	type ResumableChatTransportOptions,
+} from "@/lib/resumable-chat-transport";
+import { getChatApiUrl, getHostedApiUrl } from "@/lib/runtime-config";
+import type { Id } from "../../../../convex/_generated/dataModel";
+
+// Records the run a request's acceptance names, keyed by that request's signal.
+export type OnRunAccepted = (
+	signal: AbortSignal,
+	runId: Id<"assistantRuns">,
+) => void;
 
 type ChatTransportRoutingBody = {
 	replayQueuedMessageId?: string;
@@ -83,23 +92,6 @@ const parseQueuedReplayRequestBody = (
 	};
 };
 
-const getHostedChatResponseErrorCode = async (response: Response) => {
-	try {
-		const payload: unknown = await response.clone().json();
-		if (
-			typeof payload !== "object" ||
-			payload === null ||
-			!("errorCode" in payload) ||
-			typeof payload.errorCode !== "string"
-		) {
-			return null;
-		}
-		return payload.errorCode;
-	} catch {
-		return null;
-	}
-};
-
 const isStaleAutomaticQueuedReplay = async ({
 	queuedReplay,
 	response,
@@ -117,16 +109,15 @@ const isStaleAutomaticQueuedReplay = async ({
 		return false;
 	}
 
-	return (
-		(await getHostedChatResponseErrorCode(response)) ===
-		"QUEUED_MESSAGE_NOT_FOUND"
-	);
+	const { errorCode } = readHostedApiError(await response.clone().text(), "");
+	return errorCode === "QUEUED_MESSAGE_NOT_FOUND";
 };
 
 export const createWorkspaceChatFetch =
 	(
 		baseFetch: typeof fetch = globalThis.fetch,
 		onQueuedAcceptance?: (acceptance: QueuedChatAcceptance) => void,
+		onRunAccepted?: OnRunAccepted,
 	): typeof fetch =>
 	async (input, init) => {
 		const queuedReplay = parseQueuedReplayRequestBody(init?.body);
@@ -134,6 +125,10 @@ export const createWorkspaceChatFetch =
 			input,
 			queuedReplay ? { ...init, body: queuedReplay.serverRequestBody } : init,
 		);
+		const acceptedRunId = response.headers.get(hostedChatAssistantRunIdHeader);
+		if (acceptedRunId && init?.signal) {
+			onRunAccepted?.(init.signal, acceptedRunId as Id<"assistantRuns">);
+		}
 		if (
 			await isStaleAutomaticQueuedReplay({
 				queuedReplay,
@@ -242,6 +237,8 @@ export const prepareWorkspaceChatSendBody = ({
 export const useWorkspaceChatTransport = (
 	workspaceId: string | null,
 	onQueuedAcceptance?: (acceptance: QueuedChatAcceptance) => void,
+	onReconnectChange?: ResumableChatTransportOptions<UIMessage>["onReconnectChange"],
+	onRunAccepted?: OnRunAccepted,
 ) =>
 	React.useMemo(() => {
 		const chatApiUrl = getChatApiUrl();
@@ -249,7 +246,11 @@ export const useWorkspaceChatTransport = (
 
 		const transport = new DefaultChatTransport({
 			api: chatApiUrl,
-			fetch: createWorkspaceChatFetch(globalThis.fetch, onQueuedAcceptance),
+			fetch: createWorkspaceChatFetch(
+				globalThis.fetch,
+				onQueuedAcceptance,
+				onRunAccepted,
+			),
 			prepareSendMessagesRequest: ({
 				id,
 				messages,
@@ -275,23 +276,13 @@ export const useWorkspaceChatTransport = (
 					workspaceId,
 				}),
 			}),
-			prepareReconnectToStreamRequest: async ({ id, headers, credentials }) => {
-				const request = await prepareChatReconnectToStreamRequest({
-					streamApiUrl: getChatStreamApiUrl(id),
-					workspaceId,
-				});
-				const reconnectHeaders = new Headers(headers);
-				for (const [key, value] of Object.entries(request.headers ?? {})) {
-					reconnectHeaders.set(key, value);
-				}
-
-				return {
-					...request,
-					headers: reconnectHeaders,
-					credentials,
-				};
-			},
 		});
 
-		return new FrameBudgetedChatTransport(transport);
-	}, [onQueuedAcceptance, workspaceId]);
+		return new FrameBudgetedChatTransport(
+			new ResumableChatTransport({
+				transport,
+				connect: (request) => connectChatStream({ ...request, workspaceId }),
+				onReconnectChange,
+			}),
+		);
+	}, [onQueuedAcceptance, onReconnectChange, onRunAccepted, workspaceId]);

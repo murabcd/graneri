@@ -79,6 +79,7 @@ import type {
 	ServiceTier,
 } from "@/components/chat/model-picker";
 import { RunPlanProgress } from "@/components/chat/run-plan-progress";
+import { useKeyboardStop } from "@/components/chat/use-keyboard-stop";
 import {
 	COMPOSER_MENTION_PICKER_ICON_CLASS,
 	COMPOSER_MENTION_PICKER_ITEM_CLASS,
@@ -122,13 +123,13 @@ import {
 	claimChatComposerTurnIntent,
 	commitChatComposerTurnIntent,
 } from "@/lib/chat-composer-turn-intent";
+import { getChatErrorDisplayMessage } from "@/lib/chat-error-message";
 import {
 	getActiveEditingMessageId,
 	getChatMessageEditDraft,
 } from "@/lib/chat-message-edit";
 import { getQueuedChatAttachments } from "@/lib/chat-queue";
 import { buildNoteChatRequestBody } from "@/lib/chat-request-preparation";
-import { toStoredChatMessages } from "@/lib/chat-snapshot";
 import { getNoteComposerDraftScope } from "@/lib/composer-draft";
 import { getCachedConvexToken, prefetchConvexToken } from "@/lib/convex-token";
 import {
@@ -235,10 +236,7 @@ type NoteComposerProps = {
 	) => Promise<void>;
 };
 
-type ComposerKeyboardEvent = Parameters<
-	typeof resolveComposerKeyboardSubmit
->[0] &
-	Pick<KeyboardEvent, "preventDefault">;
+type ComposerKeyboardEvent = KeyboardEvent;
 
 type NoteComposerDraftMetadata = {
 	selectedRecipeSlug: RecipeSlug;
@@ -507,28 +505,21 @@ const useNoteComposerController = ({
 		activeRun: persistedActiveRun,
 		chatSettings,
 		chatTitle,
-		compactionActivity,
 		currentChatId,
 		groupedNoteChats,
 		handleReasoningEffortChange,
 		handleServiceTierChange,
 		handleSelectedModelChange,
 		hasStoredCurrentChat,
-		hasEarlierMessages,
 		historyMarkerState,
-		isLoadingEarlierMessages,
 		isSettingsLoading,
-		isSyncingBodies,
 		latestNoteChat,
-		loadEarlierMessages,
 		noteChats,
 		openDraftChat: startDraftChat,
 		selectChat: selectNoteChat,
 		selectedModel,
 		selectedReasoningEffort,
 		selectedServiceTier,
-		setLiveMessageId,
-		storedMessages,
 	} = useNoteDiscussionSession({
 		activeWorkspaceId,
 		noteId,
@@ -626,10 +617,6 @@ const useNoteComposerController = ({
 		transcriptionSessionState.scopeKey,
 	]);
 
-	const initialMessages = React.useMemo(
-		() => toStoredChatMessages(storedMessages ?? []),
-		[storedMessages],
-	);
 	const buildContinuationRequestBody = React.useCallback(
 		async (session: typeof localCapabilitySession) => {
 			const currentNoteContext = readNoteContext();
@@ -648,11 +635,17 @@ const useNoteComposerController = ({
 		[chatSettings, readNoteContext, selectedRecipe?.slug],
 	);
 	const {
+		compactionActivity,
+		hasEarlierMessages,
+		isLoadingEarlierMessages,
+		loadEarlierMessages,
 		canStop,
 		deleteMessage,
 		activeRun,
 		displayMessages: displayChatMessages,
 		error: chatError,
+		latestSentMessageId,
+		reconnectState,
 		handleStop,
 		isPreparingRequest,
 		isQueuedMessageEditCurrent,
@@ -663,6 +656,7 @@ const useNoteComposerController = ({
 		queuedFollowUps,
 		runPlan,
 		regenerateTurn,
+		retryFailedTurn,
 		restoreEditedQueuedMessage,
 		setMessages,
 		streamingMessageIds,
@@ -675,9 +669,7 @@ const useNoteComposerController = ({
 		buildContinuationRequestBody,
 		chatId: currentChatId,
 		contextLabel: "note chat",
-		isPersistedMessagesSyncing: isSyncingBodies,
 		localCapabilitySession,
-		onLiveAssistantMessageIdChange: setLiveMessageId,
 		onEditQueuedMessage: (queuedMessage) => {
 			setEditingMessageId(queuedMessage._id);
 			setMessage(queuedMessage.text);
@@ -685,7 +677,7 @@ const useNoteComposerController = ({
 			setAttachedFiles(getQueuedChatAttachments(queuedMessage));
 			pendingComposerFocusRef.current = true;
 		},
-		persistedMessages: initialMessages,
+		historyEnabled: hasStoredCurrentChat,
 		resumeEnabled: hasStoredCurrentChat,
 		workspaceId: activeWorkspaceId,
 	});
@@ -1336,6 +1328,9 @@ const useNoteComposerController = ({
 		setMessage(nextValue);
 	};
 
+	const keyboardStop = useKeyboardStop({ canStop, onStop: handleStop });
+	// The recipe picker handles its keys before this runs; Escape while editing
+	// a sent message cancels the edit (window listener) instead of stopping.
 	const handleComposerKeyDown = (event: ComposerKeyboardEvent) => {
 		const behavior = resolveComposerKeyboardSubmit(event, {
 			shortcut: userPreferences?.sendShortcut ?? DEFAULT_SEND_SHORTCUT,
@@ -1343,9 +1338,12 @@ const useNoteComposerController = ({
 				userPreferences?.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR,
 			isFollowUp: canStop && !queuedMessageEditDraft,
 		});
-		if (!behavior) return;
-		event.preventDefault();
-		void handleSend(behavior);
+		if (behavior) {
+			event.preventDefault();
+			void handleSend(behavior);
+			return;
+		}
+		if (!editingMessageId) keyboardStop.onKeyDown(event);
 	};
 
 	const handleEditMessage = React.useCallback(
@@ -1468,6 +1466,22 @@ const useNoteComposerController = ({
 		},
 		[openRightSidebar, presentationMode, regenerateTurn, setPanelMode],
 	);
+	const handleRetryFailedTurn = React.useCallback(async () => {
+		try {
+			await retryFailedTurn();
+		} catch (error) {
+			logError({
+				event: "client.error",
+				error: error,
+				message: "Failed to retry note chat reply",
+			});
+			toast.error(
+				getChatErrorDisplayMessage(
+					error instanceof Error ? error : new Error(String(error)),
+				),
+			);
+		}
+	}, [retryFailedTurn]);
 	const handleForkMessage = useAssistantMessageFork({
 		workspaceId: activeWorkspaceId,
 		chatId: currentChatId,
@@ -1591,6 +1605,8 @@ const useNoteComposerController = ({
 		canGenerateNotes,
 		chatError,
 		chatMessages: displayChatMessages,
+		latestSentMessageId,
+		reconnectState,
 		chatTitle,
 		compactionActivity,
 		closeRightSidebar,
@@ -1613,6 +1629,7 @@ const useNoteComposerController = ({
 		composerEditorRef,
 		handleComposerKeyDown,
 		handleComposerValueChange,
+		keyboardStopDialog: keyboardStop.confirmDialog,
 		getFloatingPanelMaxHeight,
 		getInlinePanelMaxHeight,
 		handleFloatingPanelResizeKeyDown: handleFloatingPanelResizeKeyDownInternal,
@@ -1621,6 +1638,7 @@ const useNoteComposerController = ({
 		handleSelectInlinePresentation,
 		handleSelectRightPresentation,
 		handleRegenerateMessage,
+		handleRetryFailedTurn,
 		handleSidebarResizeKeyDown,
 		handleSidebarResizeStart,
 		handleSubmit,
@@ -2846,6 +2864,7 @@ function ChatComposerForm({
 					<div className="pointer-events-auto">{activeTopAccessory}</div>
 				</div>
 			) : null}
+			{controller.keyboardStopDialog}
 			{controller.pendingHumanDecision ? (
 				<ChatHumanDecisionBar
 					decision={controller.pendingHumanDecision}
@@ -3223,6 +3242,9 @@ function NoteComposerPanels({
 	const chatPanelBody = (
 		<NoteChatMessagesEntry
 			chatError={controller.chatError}
+			chatId={controller.currentChatId}
+			latestSentMessageId={controller.latestSentMessageId}
+			reconnectState={controller.reconnectState}
 			chatMessages={controller.chatMessages}
 			compactionActivity={controller.compactionActivity}
 			disableAddToNote={!onAddMessageToNote}
@@ -3235,6 +3257,7 @@ function NoteComposerPanels({
 			onEditMessage={controller.handleEditMessage}
 			onForkMessage={controller.handleForkMessage}
 			onRegenerateMessage={controller.handleRegenerateMessage}
+			onRetry={controller.handleRetryFailedTurn}
 			streamingMessageIds={controller.streamingMessageIds}
 		/>
 	);

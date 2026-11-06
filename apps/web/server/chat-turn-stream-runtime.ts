@@ -3,10 +3,16 @@ import {
 	type ChatLatencyLogger,
 	createChatStreamLatencyTracker,
 } from "@workspace/ai/chat-latency-logger";
+import { hostedChatAssistantRunIdHeader } from "@workspace/ai/hosted-chat-response-headers";
 import {
 	buildHostedSteeredGenerationTranscript,
 	toHostedStoredMessage,
 } from "@workspace/ai/hosted-chat-runtime";
+import {
+	HOSTED_STREAM_START_CURSOR,
+	type HostedStreamResumePoint,
+	withHostedStreamIdentity,
+} from "@workspace/ai/hosted-chat-stream-resume";
 import {
 	createHostedActiveStreamKey,
 	createHostedAssistantRunFinalizer,
@@ -52,16 +58,102 @@ export type HostedChatTurnStreamRuntimeResult =
 			ok: false;
 	  };
 
-export const pipeHostedActiveStreamSessionToResponse = ({
-	activeStreamSession,
+const pipeHostedActiveStreamToResponse = ({
 	response,
+	stream,
+	streamId,
 }: {
-	activeStreamSession: HostedActiveStreamSession;
 	response: ServerResponse;
+	stream: ReadableStream<UIMessageChunk>;
+	streamId: string;
 }) => {
 	void pipeUiMessageStreamToServerResponse({
 		response,
-		stream: activeStreamSession.subscribe<UIMessageChunk>(),
+		stream: withHostedStreamIdentity(streamId, stream),
+	});
+};
+
+// Every accepted turn names its run; queued acceptances add their receipts.
+const setAcceptedTurnHeaders = (
+	response: ServerResponse,
+	{
+		assistantRunId,
+		pendingQueuedAcceptanceHeaders,
+	}: {
+		assistantRunId: Id<"assistantRuns">;
+		pendingQueuedAcceptanceHeaders: Record<string, string> | null;
+	},
+) => {
+	response.setHeader(hostedChatAssistantRunIdHeader, assistantRunId);
+	for (const [header, value] of Object.entries(
+		pendingQueuedAcceptanceHeaders ?? {},
+	)) {
+		response.setHeader(header, value);
+	}
+};
+
+type HostedStreamSubscribeFailureReason = Extract<
+	ReturnType<HostedActiveStreamSession["subscribe"]>,
+	{ ok: false }
+>["reason"];
+
+const unavailableReplayResponses: Record<
+	Exclude<HostedStreamSubscribeFailureReason, "stream_failed">,
+	{ error: string; statusCode: number }
+> = {
+	invalid_position: {
+		error: "Active stream resume position does not match this stream.",
+		statusCode: 409,
+	},
+	replay_trimmed: {
+		error:
+			"Active stream replay no longer reaches this position. Wait for the persisted response to finish.",
+		statusCode: 409,
+	},
+	subscriber_limit: {
+		error: "Active stream subscriber capacity was exceeded.",
+		statusCode: 503,
+	},
+};
+
+// Attaches a reconnecting client to the live broadcast. A resume point for a
+// different broadcast means the client's stream already ended: 204 tells it to
+// rely on the persisted messages.
+export const attachHostedActiveStreamSessionToResponse = ({
+	activeStreamSession,
+	resumeFrom,
+	response,
+	sendJson,
+}: {
+	activeStreamSession: HostedActiveStreamSession;
+	resumeFrom: HostedStreamResumePoint | null;
+	response: ServerResponse;
+	sendJson: SendJson;
+}) => {
+	if (resumeFrom && resumeFrom.streamId !== activeStreamSession.streamId) {
+		response.statusCode = 204;
+		response.end();
+		return;
+	}
+	const subscription = activeStreamSession.subscribe<UIMessageChunk>(
+		resumeFrom ?? HOSTED_STREAM_START_CURSOR,
+	);
+	if (!subscription.ok) {
+		if (subscription.reason === "stream_failed") {
+			response.statusCode = 204;
+			response.end();
+			return;
+		}
+		const { error, statusCode } =
+			unavailableReplayResponses[subscription.reason];
+		// The code tells the client whether to wait for the persisted reply.
+		sendJson(response, statusCode, { error, errorCode: subscription.reason });
+		return;
+	}
+	pipeHostedActiveStreamToResponse({
+		response,
+		stream: subscription.stream,
+		streamId: activeStreamSession.streamId,
 	});
 };
 
@@ -408,13 +500,10 @@ export const runHostedChatTurnStreamRuntime = async ({
 		wideEvent.assistant_message_id = assistantMessageId;
 		wideEvent.outcome = "success";
 		wideEvent.status_code = 200;
-		if (pendingQueuedAcceptanceHeaders) {
-			for (const [header, value] of Object.entries(
-				pendingQueuedAcceptanceHeaders,
-			)) {
-				response.setHeader(header, value);
-			}
-		}
+		setAcceptedTurnHeaders(response, {
+			assistantRunId: attachableRun._id,
+			pendingQueuedAcceptanceHeaders,
+		});
 		response.statusCode = 200;
 		response.setHeader("Content-Type", "text/event-stream");
 		response.end();
@@ -435,13 +524,10 @@ export const runHostedChatTurnStreamRuntime = async ({
 		wideEvent.app_connection_count = appConnections.length;
 		wideEvent.outcome = "success";
 		wideEvent.status_code = 200;
-		if (pendingQueuedAcceptanceHeaders) {
-			for (const [header, value] of Object.entries(
-				pendingQueuedAcceptanceHeaders,
-			)) {
-				response.setHeader(header, value);
-			}
-		}
+		setAcceptedTurnHeaders(response, {
+			assistantRunId: producer.assistantRun._id,
+			pendingQueuedAcceptanceHeaders,
+		});
 		response.statusCode = 200;
 		response.setHeader("Content-Type", "text/event-stream");
 		response.end();
@@ -652,17 +738,15 @@ export const runHostedChatTurnStreamRuntime = async ({
 	wideEvent.deferred_tool_count = finalizedToolSet.deferredToolCount;
 	wideEvent.local_folder_root_count = localFolderRoots.length;
 	wideEvent.app_connection_count = appConnections.length;
-	if (pendingQueuedAcceptanceHeaders) {
-		for (const [header, value] of Object.entries(
-			pendingQueuedAcceptanceHeaders,
-		)) {
-			response.setHeader(header, value);
-		}
-	}
+	setAcceptedTurnHeaders(response, {
+		assistantRunId: assistantRun._id,
+		pendingQueuedAcceptanceHeaders,
+	});
 
-	void pipeUiMessageStreamToServerResponse({
+	pipeHostedActiveStreamToResponse({
 		response,
 		stream: responseStreamResult.responseStream,
+		streamId: activeStreamSession.streamId,
 	});
 
 	return {

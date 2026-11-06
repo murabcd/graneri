@@ -30,9 +30,10 @@ export const handleHostedApiRoute = async ({
 		return;
 	}
 
+	const startedAt = Date.now();
 	try {
 		await handler(request, response);
 	} catch (error) {
-		sendHostedRouteError(response, error);
+		sendHostedRouteError({ error, request, response, startedAt });
 	}
 };

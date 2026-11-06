@@ -1,13 +1,16 @@
 import type { UIMessage } from "ai";
 import * as React from "react";
 import { normalizeChatMessages } from "@/lib/chat-message-state";
+import type { ChatStopFence } from "@/lib/chat-request-coordinator";
 import { removeChatMessageById } from "@/lib/chat-submit-session";
 import { getMessagesBefore } from "@/lib/chat-thread";
 
-export type ScopedLocalOptimisticMessages = {
+type ScopedLocalOptimisticMessages = {
 	chatId: string;
 	messages: UIMessage[];
 };
+
+const EMPTY_MESSAGES: UIMessage[] = [];
 
 export const useChatInteractionSession = ({
 	chatId,
@@ -22,30 +25,30 @@ export const useChatInteractionSession = ({
 		React.useState<ScopedLocalOptimisticMessages | null>(null);
 	const [preparingRequestCount, setPreparingRequestCount] = React.useState(0);
 
-	const beginRequestPreparation = React.useCallback(() => {
-		let isFinished = false;
-		setPreparingRequestCount((count) => count + 1);
-
-		return () => {
-			if (isFinished) {
-				return;
-			}
-
-			isFinished = true;
-			setPreparingRequestCount((count) => Math.max(0, count - 1));
-		};
-	}, []);
+	const preparations = React.useRef(new Map<AbortController, () => void>());
 	const runPreparedRequest = React.useCallback(
-		async <Result>(operation: () => Promise<Result>) => {
-			const finishRequestPreparation = beginRequestPreparation();
+		async <Result>(operation: (signal: AbortSignal) => Promise<Result>) => {
+			const controller = new AbortController();
+			const finish = () => {
+				if (!preparations.current.delete(controller)) return;
+				setPreparingRequestCount((count) => count - 1);
+			};
+			preparations.current.set(controller, finish);
+			setPreparingRequestCount((count) => count + 1);
 			try {
-				return await operation();
+				return await operation(controller.signal);
 			} finally {
-				finishRequestPreparation();
+				finish();
 			}
 		},
-		[beginRequestPreparation],
+		[],
 	);
+	const cancelPreparedRequests = React.useCallback((fence: ChatStopFence) => {
+		for (const [controller, finish] of preparations.current) {
+			controller.abort(fence);
+			finish();
+		}
+	}, []);
 
 	const commitOptimisticMessage = React.useCallback(
 		({ message }: { message: UIMessage }) => {
@@ -99,10 +102,18 @@ export const useChatInteractionSession = ({
 		[chatId, setMessages],
 	);
 
+	const currentOptimisticMessages =
+		localOptimisticMessages?.chatId === chatId
+			? localOptimisticMessages.messages
+			: EMPTY_MESSAGES;
 	return {
+		cancelPreparedRequests,
 		commitOptimisticMessage,
 		isPreparingRequest: preparingRequestCount > 0,
-		localOptimisticMessages,
+		localOptimisticMessages: currentOptimisticMessages,
+		latestSentMessageId:
+			currentOptimisticMessages.findLast((message) => message.role === "user")
+				?.id ?? null,
 		rollbackOptimisticMessage,
 		runPreparedRequest,
 		branchMessagesFrom,

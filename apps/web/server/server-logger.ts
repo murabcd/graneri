@@ -72,14 +72,32 @@ export type ServerWideEvent = {
 
 export type ServerWideEventLevel = "error" | "info";
 
-const serializeError = (error: unknown) => {
+type SerializedError = {
+	cause?: SerializedError;
+	code?: string;
+	message: string;
+	type: string;
+};
+
+const MAX_ERROR_CAUSE_DEPTH = 3;
+
+// Keeps the cause chain: wrappers like Node's "fetch failed" carry the actual
+// reason (ECONNRESET, ENOTFOUND, a timeout) only on `cause`.
+const serializeError = (error: unknown, depth = 0): SerializedError => {
 	if (!(error instanceof Error)) {
 		return { message: String(error), type: "UnknownError" };
 	}
 
+	const code =
+		"code" in error && typeof error.code === "string" ? error.code : undefined;
 	return {
 		message: error.message,
 		type: error.name,
+		...(code && { code }),
+		...(error.cause !== undefined &&
+			depth < MAX_ERROR_CAUSE_DEPTH && {
+				cause: serializeError(error.cause, depth + 1),
+			}),
 	};
 };
 

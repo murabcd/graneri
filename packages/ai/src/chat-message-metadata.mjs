@@ -26,7 +26,8 @@ const chatRecipeReceiptSchema = z.strictObject({
 
 const chatMessageMetadataSchema = z
 	.strictObject({
-		interrupted: z.boolean().optional(),
+		// Present only on a reply cut off before it finished, and says why.
+		interruptReason: z.enum(["stopped", "failed", "expired"]).optional(),
 		workDurationMs: z.number().finite().nonnegative().optional(),
 		mentionPositions: z
 			.array(z.union([noteMentionSchema, toolMentionSchema]))

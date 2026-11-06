@@ -3145,7 +3145,12 @@ for (const transition of ["stop", "fail", "expire"] as const) {
 			),
 		).toBe(partsJson);
 		expect(JSON.parse(messages[0]?.metadataJson ?? "{}")).toEqual({
-			interrupted: true,
+			interruptReason:
+				transition === "stop"
+					? "stopped"
+					: transition === "fail"
+						? "failed"
+						: "expired",
 			workDurationMs: expect.any(Number),
 		});
 	});

@@ -1,10 +1,11 @@
 import {
+	hostedChatAssistantRunIdHeader,
 	hostedChatReplayAcceptedHeader,
 	hostedChatReplayQueuedMessageIdHeader,
 	hostedChatSteerAcceptedHeader,
 	hostedChatSteerQueuedMessageIdHeader,
 	hostedChatSteerTurnIdHeader,
-} from "@workspace/ai/hosted-chat-runtime";
+} from "@workspace/ai/hosted-chat-response-headers";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createWorkspaceChatFetch,
@@ -430,5 +431,44 @@ describe("createWorkspaceChatFetch", () => {
 			queuedMessageId: "queued-1",
 			type: "replay",
 		});
+	});
+});
+
+describe("createWorkspaceChatFetch run acceptance", () => {
+	it("reports the run an accepted request started, for that request only", async () => {
+		const onRunAccepted = vi.fn();
+		const fetch = createWorkspaceChatFetch(
+			async () =>
+				new Response("", {
+					status: 200,
+					headers: { [hostedChatAssistantRunIdHeader]: "run_1" },
+				}),
+			undefined,
+			onRunAccepted,
+		);
+		const request = new AbortController();
+
+		await fetch("/api/chat", { method: "POST", signal: request.signal });
+
+		expect(onRunAccepted).toHaveBeenCalledExactlyOnceWith(
+			request.signal,
+			"run_1",
+		);
+	});
+
+	it("reports nothing when the response started no run", async () => {
+		const onRunAccepted = vi.fn();
+		const fetch = createWorkspaceChatFetch(
+			async () => new Response("", { status: 200 }),
+			undefined,
+			onRunAccepted,
+		);
+
+		await fetch("/api/chat", {
+			method: "POST",
+			signal: new AbortController().signal,
+		});
+
+		expect(onRunAccepted).not.toHaveBeenCalled();
 	});
 });

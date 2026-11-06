@@ -5,17 +5,13 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import {
-	MessageScroller,
-	MessageScrollerProvider,
-	MessageScrollerViewport,
-} from "@workspace/ui/components/message-scroller";
 import { TooltipProvider } from "@workspace/ui/components/tooltip";
 import type { UIMessage } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatMessageListContent } from "../src/components/chat/message-list";
 import ChatMessages from "../src/components/chat/messages";
 import NoteChatMessages from "../src/components/note/note-chat-messages";
+import { ChatThreadTestFrame } from "./helpers/chat-thread-test-frame";
 
 const streamdownRenderCounts = new Map<string, number>();
 
@@ -66,28 +62,13 @@ const createTextMessage = ({
 	parts: [{ type: "text", text }],
 });
 
-function TestMessageScroller({ children }: { children: React.ReactNode }) {
-	return (
-		<MessageScrollerProvider autoScroll>
-			<MessageScroller>
-				<MessageScrollerViewport>{children}</MessageScrollerViewport>
-			</MessageScroller>
-		</MessageScrollerProvider>
-	);
-}
-
-const expectCanonicalMessageScrollerRows = () => {
-	const contents = document.querySelectorAll(
-		'[data-slot="message-scroller-content"]',
-	);
-	expect(contents.length).toBeGreaterThan(0);
-	for (const content of contents) {
-		const applicationRows = Array.from(content.children).filter(
-			(child) => !child.hasAttribute("data-message-scroller-spacer"),
-		);
-		expect(applicationRows.length).toBeGreaterThan(0);
-		for (const child of applicationRows) {
-			expect(child.getAttribute("data-slot")).toBe("message-scroller-item");
+const expectCanonicalChatThreadRows = () => {
+	const lists = document.querySelectorAll('[data-slot="chat-message-list"]');
+	expect(lists.length).toBeGreaterThan(0);
+	for (const list of lists) {
+		expect(list.children.length).toBeGreaterThan(0);
+		for (const child of list.children) {
+			expect(child.getAttribute("data-slot")).toBe("chat-thread-item");
 		}
 	}
 };
@@ -127,7 +108,7 @@ describe("ChatMessageListContent performance", () => {
 		const renderUserActions = () => null;
 
 		const { rerender } = render(
-			<TestMessageScroller>
+			<ChatThreadTestFrame>
 				<ChatMessageListContent
 					messages={[
 						userMessage,
@@ -138,14 +119,14 @@ describe("ChatMessageListContent performance", () => {
 					renderAssistantActions={renderAssistantActions}
 					renderUserActions={renderUserActions}
 				/>
-			</TestMessageScroller>,
+			</ChatThreadTestFrame>,
 		);
 
 		expect(streamdownRenderCounts.get(longHistoricalText)).toBe(1);
 		expect(streamdownRenderCounts.get("The morning starts softly.")).toBe(1);
 
 		rerender(
-			<TestMessageScroller>
+			<ChatThreadTestFrame>
 				<ChatMessageListContent
 					messages={[
 						userMessage,
@@ -160,7 +141,7 @@ describe("ChatMessageListContent performance", () => {
 					renderAssistantActions={renderAssistantActions}
 					renderUserActions={renderUserActions}
 				/>
-			</TestMessageScroller>,
+			</ChatThreadTestFrame>,
 		);
 
 		await waitFor(() => {
@@ -182,20 +163,20 @@ describe("ChatMessageListContent performance", () => {
 		].join("\n");
 		const interruptedAssistantMessage = createTextMessage({
 			id: "assistant-1",
-			metadata: { interrupted: true },
+			metadata: { interruptReason: "failed" },
 			role: "assistant",
 			text: interruptedText,
 		});
 
 		render(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					<ChatMessageListContent
 						messages={[interruptedAssistantMessage]}
 						isLoading={false}
 						renderAssistantActions={() => null}
 					/>
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 
@@ -209,9 +190,57 @@ describe("ChatMessageListContent performance", () => {
 		expect(document.body.textContent).toContain("Response interrupted");
 	});
 
-	it("marks steer handoff assistant text as a completed steered conversation", () => {
-		const assistantText =
-			"The original answer was interrupted midway through a paragraph.";
+	it("shows a failed send under the user message, with Retry", () => {
+		const onRetry = vi.fn(async () => undefined);
+		render(
+			<TooltipProvider>
+				<ChatThreadTestFrame>
+					<ChatMessageListContent
+						messages={[
+							createTextMessage({ id: "sent", role: "user", text: "Earlier" }),
+							createTextMessage({ id: "failed", role: "user", text: "Latest" }),
+						]}
+						error={new Error("fetch failed")}
+						onRetry={onRetry}
+					/>
+				</ChatThreadTestFrame>
+			</TooltipProvider>,
+		);
+
+		const failure = screen.getByRole("alert");
+		expect(failure.textContent).toBe("Failed to send");
+		expect(failure.closest('[data-chat-message-id="failed"]')).not.toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("shows a failed reply's reason under the reply", () => {
+		render(
+			<TooltipProvider>
+				<ChatThreadTestFrame>
+					<ChatMessageListContent
+						messages={[
+							createTextMessage({ id: "question", role: "user", text: "Q" }),
+							createTextMessage({
+								id: "reply",
+								role: "assistant",
+								text: "Partial",
+							}),
+						]}
+						error={new Error("The response failed to finish.")}
+						renderAssistantActions={() => null}
+					/>
+				</ChatThreadTestFrame>
+			</TooltipProvider>,
+		);
+
+		const failure = screen.getByRole("alert");
+		expect(failure.textContent).toBe("The response failed to finish.");
+		expect(failure.closest('[data-chat-message-id="reply"]')).not.toBeNull();
+	});
+
+	it("keeps the current reply streaming above a pending steer without an interruption marker", () => {
+		const assistantText = "The original answer is still being generated.";
 		const handoffAssistantMessage = createTextMessage({
 			id: "assistant-handoff",
 			role: "assistant",
@@ -220,14 +249,21 @@ describe("ChatMessageListContent performance", () => {
 
 		render(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					<ChatMessageListContent
-						messages={[handoffAssistantMessage]}
+						messages={[
+							handoffAssistantMessage,
+							createTextMessage({
+								id: "queued-user",
+								role: "user",
+								text: "Change direction",
+							}),
+						]}
 						isLoading={true}
 						streamingMessageIds={new Set(["assistant-handoff"])}
 						renderAssistantActions={() => null}
 					/>
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 
@@ -235,8 +271,8 @@ describe("ChatMessageListContent performance", () => {
 
 		expect(streamdownRenderCounts.get(assistantText)).toBe(1);
 		expect(markdown?.getAttribute("data-mode")).toBe("streaming");
-		expect(markdown?.getAttribute("data-animating")).toBe("false");
-		expect(document.body.textContent).toContain("Response interrupted");
+		expect(markdown?.getAttribute("data-animating")).toBe("true");
+		expect(document.body.textContent).not.toContain("Response interrupted");
 	});
 
 	it("keeps historical markdown stable through the production chat message wrapper", async () => {
@@ -266,7 +302,7 @@ describe("ChatMessageListContent performance", () => {
 
 		const { rerender } = render(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					<ChatMessages
 						messages={[
 							userMessage,
@@ -283,7 +319,7 @@ describe("ChatMessageListContent performance", () => {
 						onPlusAction={onPlusAction}
 						onRegenerateMessage={onRegenerateMessage}
 					/>
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 
@@ -292,7 +328,7 @@ describe("ChatMessageListContent performance", () => {
 
 		rerender(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					<ChatMessages
 						messages={[
 							userMessage,
@@ -309,7 +345,7 @@ describe("ChatMessageListContent performance", () => {
 						onPlusAction={onPlusAction}
 						onRegenerateMessage={onRegenerateMessage}
 					/>
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 
@@ -339,6 +375,8 @@ describe("ChatMessageListContent performance", () => {
 			<TooltipProvider>
 				<NoteChatMessages
 					chatError={undefined}
+					chatId={null}
+					latestSentMessageId={null}
 					chatMessages={[userMessage, assistantMessage]}
 					compactionActivity={{
 						anchorMessageId: "user-1",
@@ -369,7 +407,7 @@ describe("ChatMessageListContent performance", () => {
 		const onLoadEarlierMessages = vi.fn();
 		render(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					<ChatMessages
 						compactionActivity={{
 							anchorMessageId: "assistant-1",
@@ -386,7 +424,7 @@ describe("ChatMessageListContent performance", () => {
 						onForkMessage={onForkMessage}
 						onLoadEarlierMessages={onLoadEarlierMessages}
 					/>
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 
@@ -398,16 +436,16 @@ describe("ChatMessageListContent performance", () => {
 			screen.queryByRole("button", { name: "Load earlier messages" }),
 		).toBeNull();
 		await waitFor(() => expect(onLoadEarlierMessages).toHaveBeenCalledOnce());
-		fireEvent.click(screen.getByRole("button", { name: "Fork chat" }));
+		fireEvent.click(screen.getByRole("button", { name: "Branch in new chat" }));
 
 		expect(onForkMessage).toHaveBeenCalledWith("assistant-1");
 		expect(screen.getByText("Conversation compacted")).toBeTruthy();
-		expectCanonicalMessageScrollerRows();
+		expectCanonicalChatThreadRows();
 	});
 
 	it("transitions the anchored compaction activity from shimmer to completed", () => {
 		const { rerender } = render(
-			<TestMessageScroller>
+			<ChatThreadTestFrame>
 				<ChatMessageListContent
 					compactionActivity={{
 						anchorMessageId: "user-2",
@@ -431,7 +469,7 @@ describe("ChatMessageListContent performance", () => {
 						}),
 					]}
 				/>
-			</TestMessageScroller>,
+			</ChatThreadTestFrame>,
 		);
 
 		const anchorMessage = document.querySelector('[data-message-id="user-2"]');
@@ -442,7 +480,7 @@ describe("ChatMessageListContent performance", () => {
 		).toBeTruthy();
 
 		rerender(
-			<TestMessageScroller>
+			<ChatThreadTestFrame>
 				<ChatMessageListContent
 					compactionActivity={{
 						anchorMessageId: "user-2",
@@ -466,7 +504,7 @@ describe("ChatMessageListContent performance", () => {
 						}),
 					]}
 				/>
-			</TestMessageScroller>,
+			</ChatThreadTestFrame>,
 		);
 
 		expect(screen.queryByText("Conversation compacting")).toBeNull();

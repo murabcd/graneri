@@ -35,10 +35,10 @@ export const useQueuedFollowUpControls = ({
 	isUpdatingFollowUpBehavior,
 	latestRequestBodyRef,
 	localMessageIds,
-	steerMessageIds,
 	onEditMessage,
 	onFollowUpBehaviorChange,
 	queuedMessages,
+	removeSentMessage,
 	sendMessage,
 	changeQueuedMessages,
 	workspaceId,
@@ -52,10 +52,10 @@ export const useQueuedFollowUpControls = ({
 	isUpdatingFollowUpBehavior: boolean;
 	latestRequestBodyRef: React.MutableRefObject<ChatRequestContext | null>;
 	localMessageIds: ReadonlySet<string>;
-	steerMessageIds: readonly string[];
 	onEditMessage: (message: QueuedFollowUpMessage) => void;
 	onFollowUpBehaviorChange: (behavior: FollowUpBehavior) => void;
 	queuedMessages: Array<QueuedFollowUpMessage>;
+	removeSentMessage: (messageId: string) => void;
 	sendMessage: QueuedChatSendMessage;
 	changeQueuedMessages: (change: QueuedFollowUpChange) => void;
 	workspaceId: Id<"workspaces"> | null | undefined;
@@ -106,11 +106,11 @@ export const useQueuedFollowUpControls = ({
 			const result = await session.send(intent, {
 				hasMessageId: (messageId) => localMessageIds.has(messageId),
 				resolveConvexToken: getCachedConvexToken,
+				removeSentMessage,
 				sendMessage,
 				setLatestRequestBody: (body) => {
 					latestRequestBodyRef.current = body;
 				},
-				steerMessageIds,
 			});
 			if (result.status === "failed") {
 				logError({
@@ -135,7 +135,7 @@ export const useQueuedFollowUpControls = ({
 			isQueueHandoffPending,
 			latestRequestBodyRef,
 			localMessageIds,
-			steerMessageIds,
+			removeSentMessage,
 			sendMessage,
 			workspaceId,
 		],
@@ -351,7 +351,9 @@ export const useQueuedFollowUpControls = ({
 							? null
 							: isSteer
 								? "Steer"
-								: "Retry",
+								: isFailed
+									? "Retry"
+									: "Send now",
 					helpText: isFailed
 						? "Retry, edit, or delete it to continue the queue"
 						: undefined,
@@ -374,12 +376,12 @@ export const useQueuedFollowUpControls = ({
 					onSendNow: () => {
 						void handleSendNow(queuedMessage._id);
 					},
+					statusLabel: queuedMessage.status === "paused" ? "Paused" : "Queued",
 					pauseReason:
 						queuedMessage.status === "paused"
 							? queuedMessage.pauseReason
 							: undefined,
 					text: queuedMessage.text,
-					statusLabel: queuedMessage.status === "paused" ? "Paused" : "Queued",
 				};
 			}),
 		[

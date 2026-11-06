@@ -1,31 +1,17 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import {
-	MessageScroller,
-	MessageScrollerProvider,
-	MessageScrollerViewport,
-} from "@workspace/ui/components/message-scroller";
 import { TooltipProvider } from "@workspace/ui/components/tooltip";
 import type { UIMessage } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ChatMessages from "../src/components/chat/messages";
 import NoteChatMessages from "../src/components/note/note-chat-messages";
+import { ChatThreadTestFrame } from "./helpers/chat-thread-test-frame";
 
 const assistantMessage: UIMessage = {
 	id: "assistant-1",
 	role: "assistant",
 	parts: [{ type: "text", text: "A completed response." }],
 };
-
-function TestMessageScroller({ children }: { children: React.ReactNode }) {
-	return (
-		<MessageScrollerProvider autoScroll>
-			<MessageScroller>
-				<MessageScrollerViewport>{children}</MessageScrollerViewport>
-			</MessageScroller>
-		</MessageScrollerProvider>
-	);
-}
 
 describe("chat message actions", () => {
 	afterEach(cleanup);
@@ -49,11 +35,14 @@ describe("chat message actions", () => {
 		const onEditMessage = vi.fn();
 		render(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					{surface === "chat" ? (
 						<ChatMessages messages={[message]} onEditMessage={onEditMessage} />
 					) : (
 						<NoteChatMessages
+							chatError={undefined}
+							chatId={null}
+							latestSentMessageId={null}
 							chatMessages={[message]}
 							onEditMessage={onEditMessage}
 							disableAddToNote={false}
@@ -61,7 +50,7 @@ describe("chat message actions", () => {
 							isChatLoading={false}
 						/>
 					)}
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 		await userEvent.setup().click(screen.getByRole("button", { name: "Edit" }));
@@ -90,6 +79,8 @@ describe("chat message actions", () => {
 			<TooltipProvider>
 				<NoteChatMessages
 					chatError={undefined}
+					chatId={null}
+					latestSentMessageId={null}
 					chatMessages={[codeMessage]}
 					disableAddToNote={false}
 					disablePadding={false}
@@ -107,12 +98,12 @@ describe("chat message actions", () => {
 		const onPlusAction = vi.fn(async () => "created" as const);
 		const { rerender } = render(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					<ChatMessages
 						messages={[assistantMessage]}
 						onPlusAction={onPlusAction}
 					/>
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 
@@ -121,13 +112,13 @@ describe("chat message actions", () => {
 
 		rerender(
 			<TooltipProvider>
-				<TestMessageScroller>
+				<ChatThreadTestFrame>
 					<ChatMessages
 						isLoading
 						messages={[assistantMessage]}
 						onPlusAction={onPlusAction}
 					/>
-				</TestMessageScroller>
+				</ChatThreadTestFrame>
 			</TooltipProvider>,
 		);
 		expect(

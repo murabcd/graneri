@@ -26,7 +26,10 @@ import {
 	deleteRunEventsBatch,
 } from "./assistantRunEvents";
 import { commitAssistantRunGenerationBoundary } from "./assistantRunGenerationBoundaryState";
-import { preserveInterruptedAssistantMessage } from "./assistantRunInterruptedMessage";
+import {
+	getStoppedRunInterruptReason,
+	preserveInterruptedAssistantMessage,
+} from "./assistantRunInterruptedMessage";
 import { deleteAssistantRunJob } from "./assistantRunJobState";
 import {
 	getOwnedActiveChatById,
@@ -1618,6 +1621,7 @@ export const stopActiveStream = mutation({
 				mode: {
 					type: "interrupt",
 					assistantMessages: steeredBoundary.assistantMessages,
+					interruptReason: getStoppedRunInterruptReason(run),
 				},
 				saveAssistantMessage: async (message) =>
 					await saveMessageForOwnerInternal(ctx, {
@@ -1630,7 +1634,11 @@ export const stopActiveStream = mutation({
 			return null;
 		}
 
-		await preserveInterruptedAssistantMessage(ctx, run);
+		await preserveInterruptedAssistantMessage(
+			ctx,
+			run,
+			getStoppedRunInterruptReason(run),
+		);
 
 		await cleanupAssistantRunSnapshots(ctx, args.runId);
 

@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { parseChatMessageMetadata } from "../src/chat-message-metadata.mjs";
 
 describe("chat message metadata", () => {
+	it("has one interrupted field, the reason", () => {
+		expect(parseChatMessageMetadata({ interrupted: true })).toBeNull();
+	});
+
 	it("parses the canonical metadata shape", () => {
 		expect(
 			parseChatMessageMetadata({
-				interrupted: false,
+				interruptReason: "stopped",
 				mentionPositions: [
 					{ from: 0, id: "note-1", label: "Plan", to: 5, type: "note" },
 					{
@@ -21,7 +25,7 @@ describe("chat message metadata", () => {
 				recipeOnly: false,
 			}),
 		).toEqual({
-			interrupted: false,
+			interruptReason: "stopped",
 			mentionPositions: [
 				{ from: 0, id: "note-1", label: "Plan", to: 5, type: "note" },
 				{

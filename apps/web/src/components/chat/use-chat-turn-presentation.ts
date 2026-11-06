@@ -1,21 +1,13 @@
 import type { UIMessage } from "ai";
 import * as React from "react";
-import { isRenderableAssistantWorkPart } from "@/components/ai-elements/tools/tool-part-like";
 import {
 	type AssistantActivityUnit,
 	getAssistantTurnSequence,
 } from "@/lib/assistant-turn-sequence";
-import {
-	extractFileParts,
-	getChatMessageMetadata,
-	getChatText,
-} from "@/lib/chat-message";
+import { getChatMessageMetadata } from "@/lib/chat-message";
 import { normalizeChatMessages } from "@/lib/chat-message-state";
 import { getChatMessageTimestampMs } from "@/lib/chat-timestamp";
-import {
-	getLastAssistantHasRenderableContent,
-	groupMessagesIntoTurns,
-} from "@/lib/chat-turns";
+import { groupMessagesIntoTurns } from "@/lib/chat-turns";
 
 const EMPTY_MESSAGE_IDS = new Set<string>();
 const EMPTY_TURN: UIMessage[] = [];
@@ -97,11 +89,6 @@ const getAssistantTurnActivitySnapshot = (messages: UIMessage[]) => {
 		assistantMessages,
 	};
 };
-
-const hasRenderableAssistantOutput = (message: UIMessage) =>
-	getChatText(message).length > 0 ||
-	extractFileParts(message).length > 0 ||
-	message.parts.some((part) => isRenderableAssistantWorkPart(part, false));
 
 const EMPTY_ASSISTANT_TURN_ACTIVITY_SNAPSHOT =
 	getAssistantTurnActivitySnapshot(EMPTY_TURN);
@@ -237,18 +224,19 @@ export const useChatTurnPresentation = ({
 			const firstAssistantMetadata = firstAssistantMessage
 				? getChatMessageMetadata(firstAssistantMessage)
 				: null;
-			const isAssistantTurnInterrupted = Boolean(
-				firstAssistantMessage &&
-					(firstAssistantMetadata?.interrupted === true ||
-						forcedStreamingMessageIds.has(firstAssistantMessage.id)),
-			);
+			const isAssistantTurnInterrupted =
+				firstAssistantMetadata?.interruptReason !== undefined;
+			const hasExplicitStream =
+				latestAssistantMessage &&
+				forcedStreamingMessageIds.has(latestAssistantMessage.id);
 			const isAssistantTurnStreaming = Boolean(
-				isLastTurn &&
-					(isLoading || activeTurnState.isActive) &&
-					(!latestAssistantMessage ||
-						(latestAssistantMessage.id === lastMessage?.id &&
-							latestAssistantMetadata?.interrupted !== true &&
-							!forcedStreamingMessageIds.has(latestAssistantMessage.id))),
+				latestAssistantMetadata?.interruptReason === undefined &&
+					(hasExplicitStream ||
+						(isLastTurn &&
+							forcedStreamingMessageIds.size === 0 &&
+							(isLoading || activeTurnState.isActive) &&
+							(!latestAssistantMessage ||
+								latestAssistantMessage.id === lastMessage?.id))),
 			);
 			const assistantTurnDurationMs = !isAssistantTurnStreaming
 				? latestAssistantMetadata?.workDurationMs
@@ -268,22 +256,13 @@ export const useChatTurnPresentation = ({
 					scrollAnchorUserMessages && turnMessages[0].role === "user",
 				showAssistantWorkGroup:
 					currentAssistantSequence.assistantMessages.length > 0 ||
-					(isLastTurn && (isLoading || activeTurnState.isActive)),
+					(isLastTurn && isAssistantTurnStreaming),
 			};
 		},
 	);
-	const showAssistantBreathingSpace =
-		isLoading ||
-		(lastMessage?.role === "assistant" &&
-			getLastAssistantHasRenderableContent(
-				normalizedMessages,
-				hasRenderableAssistantOutput,
-			));
-
 	return {
 		forcedStreamingMessageIds,
 		lastMessageId: lastMessage?.id,
-		showAssistantBreathingSpace,
 		turns,
 	};
 };

@@ -1,12 +1,12 @@
 import { isDesktopRuntime } from "@workspace/platform/desktop";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
-import { useMessageScroller } from "@workspace/ui/components/message-scroller";
 import type { UIMessage } from "ai";
 import { cn } from "cn";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import * as React from "react";
 import { getChatSearchMatches } from "@/components/chat/chat-message-search-matches";
+import { useChatThreadScroller } from "@/components/chat/chat-thread-scroller";
 import { ensureCssHighlightStyles } from "@/lib/css-highlight-styles";
 import { getCssHighlightApi } from "@/lib/css-highlights";
 import { createTextMatchRanges } from "@/lib/text-search-ranges";
@@ -298,7 +298,7 @@ export function ChatMessageSearchNavigator({
 }: {
 	scrollerId: string | null;
 }) {
-	const { scrollToMessage } = useMessageScroller();
+	const { scrollToMessage } = useChatThreadScroller();
 	React.useEffect(() => {
 		if (!scrollerId) return;
 		scrollToMessage(scrollerId, {

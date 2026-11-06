@@ -3,13 +3,13 @@ import type { HostedHumanDecisionResponse } from "@workspace/ai/hosted-human-dec
 import { HOSTED_REQUEST_USER_INPUT_TOOL_NAME } from "@workspace/ai/hosted-user-question";
 import type { LocalCapabilitySession } from "@workspace/ai/local-capability-session";
 import type { UIMessage } from "ai";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import * as React from "react";
-import { toast } from "sonner";
-import { getReadyFileParts } from "@/components/ai-elements/file-attachment-utils";
+import {
+	getReadyFileParts,
+	restoreChatAttachments,
+} from "@/components/ai-elements/file-attachment-utils";
 import type { AttachableAssistantRunQueryResult } from "@/lib/attachable-assistant-run";
-import { stopActiveChatStream } from "@/lib/chat-active-stream";
-import { stopChatInteraction } from "@/lib/chat-interaction-session";
 import { normalizeChatMessages } from "@/lib/chat-message-state";
 import { toQueuedUserMessageInput } from "@/lib/chat-queue";
 import type { QueuedFollowUpMessage } from "@/lib/chat-queued-followups";
@@ -19,25 +19,30 @@ import type {
 } from "@/lib/chat-request-preparation";
 import { getUIMessageSeedKey } from "@/lib/chat-snapshot";
 import {
+	holdBackOnFailure,
 	removeChatMessageById,
+	type SendChatTurn,
 	submitChatTurn,
 } from "@/lib/chat-submit-session";
 import { applyPendingBranchReplacement } from "@/lib/chat-thread";
+import { getCachedConvexToken } from "@/lib/convex-token";
 import { executeDesktopLocalToolCall } from "@/lib/desktop-local-tool-call";
 import { recoverPendingLocalCapabilityToolCalls } from "@/lib/local-capability-run-recovery";
 import { logError } from "@/lib/logger";
-import {
-	prepareRendererUserQuestionMessages,
-	resolveLiveAssistantMessageId,
-} from "@/lib/renderer-chat-session";
+import { prepareRendererUserQuestionMessages } from "@/lib/renderer-chat-session";
+import { ChatSendUnconfirmedError } from "@/lib/resumable-chat-transport";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useChatInteractionSession } from "./use-chat-interaction-session";
+import { useChatStop } from "./use-chat-stop";
 import { useChatTurnAdmission } from "./use-chat-turn-admission";
+import { useChatTurnFailure } from "./use-chat-turn-failure";
 import { useQueuedChatSession } from "./use-queued-chat-session";
 import { useQueuedFollowUps } from "./use-queued-follow-ups";
+import { useRendererChatHistory } from "./use-renderer-chat-history";
 import { useRendererChatPresentation } from "./use-renderer-chat-presentation";
 import { useResumeActiveChatRun } from "./use-resume-active-chat-run";
+import { useUnconfirmedChatSubmissionOwner } from "./use-unconfirmed-chat-submission-owner";
 import { useWorkspaceChatClient } from "./use-workspace-chat-client";
 
 type SubmitRendererChatTurnInput = Omit<
@@ -46,9 +51,12 @@ type SubmitRendererChatTurnInput = Omit<
 	| "currentRunAdmission"
 	| "activeRun"
 	| "enqueueQueuedMessage"
+	| "enqueueStoppedFollowUp"
+	| "keepUnsentTurn"
 	| "onOptimisticMessage"
 	| "onQueuedMessageSaved"
 	| "sendMessage"
+	| "signal"
 	| "workspaceId"
 >;
 
@@ -98,10 +106,8 @@ export const useRendererChatSession = ({
 	contextLabel,
 	isExternallyBlocked = false,
 	localCapabilitySession,
-	isPersistedMessagesSyncing = false,
+	historyEnabled = true,
 	onEditQueuedMessage,
-	onLiveAssistantMessageIdChange,
-	persistedMessages,
 	resumeEnabled = true,
 	stopExternalRun,
 	workspaceId,
@@ -115,11 +121,7 @@ export const useRendererChatSession = ({
 	isExternallyBlocked?: boolean;
 	localCapabilitySession: LocalCapabilitySession | null;
 	onEditQueuedMessage: (message: QueuedFollowUpMessage) => void;
-	/** Saved bodies are still loading, so `persistedMessages` is incomplete. */
-	isPersistedMessagesSyncing?: boolean;
-	/** Receives the reply rendered from this session's live stream. */
-	onLiveAssistantMessageIdChange?: (messageId: string | null) => void;
-	persistedMessages: UIMessage[];
+	historyEnabled?: boolean;
 	resumeEnabled?: boolean;
 	stopExternalRun?: () => Promise<boolean>;
 	workspaceId: Id<"workspaces"> | null;
@@ -136,23 +138,11 @@ export const useRendererChatSession = ({
 	const admitQueuedMessage = useMutation(
 		api.assistantQueuedMessages.enqueueForCurrentRun,
 	);
+	const enqueueStoppedFollowUp = useMutation(
+		api.assistantQueuedMessages.enqueueStoppedFollowUp,
+	);
 	const updateQueuedMessage = useMutation(
 		api.assistantQueuedMessages.updateQueued,
-	);
-	const [pendingBranchMessageId, setPendingBranchMessageId] = React.useState<
-		string | null
-	>(null);
-	const activePendingBranchMessageId = getActivePendingBranchMessageId({
-		messageId: pendingBranchMessageId,
-		persistedMessages,
-	});
-	const sessionPersistedMessages = React.useMemo(
-		() =>
-			applyPendingBranchReplacement(
-				persistedMessages,
-				activePendingBranchMessageId,
-			),
-		[activePendingBranchMessageId, persistedMessages],
 	);
 	const { session: queueSession, snapshot: queueSnapshot } =
 		useQueuedChatSession({
@@ -161,8 +151,14 @@ export const useRendererChatSession = ({
 		});
 	const {
 		chat,
+		resendMessage,
+		sendMessage,
+		sendQueuedMessage,
 		fileStorage: localFileStorage,
 		latestRequestBodyRef,
+		reconnectProgress,
+		captureLocalStop,
+		stopRequests,
 	} = useWorkspaceChatClient({
 		chatId,
 		workspaceId,
@@ -178,11 +174,9 @@ export const useRendererChatSession = ({
 	const {
 		messages,
 		setMessages,
-		sendMessage,
 		regenerate,
 		error,
 		status,
-		stop,
 		resumeStream,
 		addToolOutput,
 		addToolApprovalResponse,
@@ -191,9 +185,11 @@ export const useRendererChatSession = ({
 		chat,
 	});
 	const {
+		cancelPreparedRequests,
 		commitOptimisticMessage,
 		isPreparingRequest,
 		localOptimisticMessages,
+		latestSentMessageId,
 		rollbackOptimisticMessage,
 		runPreparedRequest,
 		branchMessagesFrom,
@@ -204,26 +200,53 @@ export const useRendererChatSession = ({
 		[messages],
 	);
 	const isAiRequestPending = isAiChatRequestPending(status);
-	const isChatRequestPending = isAiRequestPending || isPreparingRequest;
-	const persistedRunError = useQuery(
-		api.assistantRuns.getLatestRunError,
-		workspaceId ? { workspaceId, chatId } : "skip",
-	);
-	const runError = React.useMemo(
+	const {
+		persistedMessages,
+		isSyncingBodies: isPersistedMessagesSyncing,
+		compactionActivity,
+		hasEarlierMessages,
+		isLoadingEarlierMessages,
+		loadEarlierMessages,
+	} = useRendererChatHistory({
+		activeRun,
+		chatId: historyEnabled ? chatId : null,
+		controllerMessages,
+		isStreaming: isAiRequestPending,
+		workspaceId,
+	});
+	const [pendingBranchMessageId, setPendingBranchMessageId] = React.useState<
+		string | null
+	>(null);
+	const activePendingBranchMessageId = getActivePendingBranchMessageId({
+		messageId: pendingBranchMessageId,
+		persistedMessages,
+	});
+	const sessionPersistedMessages = React.useMemo(
 		() =>
-			persistedRunError &&
-			!activeRun &&
-			!isChatRequestPending &&
-			!activePendingBranchMessageId
-				? new Error(persistedRunError)
-				: undefined,
-		[
-			persistedRunError,
-			activeRun,
-			isChatRequestPending,
-			activePendingBranchMessageId,
-		],
+			applyPendingBranchReplacement(
+				persistedMessages,
+				activePendingBranchMessageId,
+			),
+		[activePendingBranchMessageId, persistedMessages],
 	);
+	const isChatRequestPending = isAiRequestPending || isPreparingRequest;
+	const unconfirmed = useUnconfirmedChatSubmissionOwner({
+		chatId,
+		persistedMessages: sessionPersistedMessages,
+		resendMessage,
+		rollbackOptimisticMessage,
+		workspaceId,
+	});
+	// Sends in flight in this tab, plus stored unconfirmed sends not shown yet.
+	const optimisticMessages = React.useMemo(() => {
+		const shownIds = new Set(
+			localOptimisticMessages.map((message) => message.id),
+		);
+		return [
+			...localOptimisticMessages,
+			...unconfirmed.messages.filter((message) => !shownIds.has(message.id)),
+		];
+	}, [localOptimisticMessages, unconfirmed.messages]);
 	const {
 		activeAssistantMessageId,
 		displayMessages,
@@ -233,13 +256,14 @@ export const useRendererChatSession = ({
 		streamingMessageIds,
 	} = useRendererChatPresentation({
 		activeRun,
-		chatId,
 		controllerMessages,
-		isChatRequestPending,
-		localOptimisticMessages,
+		localOptimisticMessages: optimisticMessages,
 		persistedMessages: sessionPersistedMessages,
-		steerHandoffStreamingMessageIds: queueSnapshot.steerMessageIds,
+		pendingQueuedMessages: queueSnapshot.pendingMessages,
 	});
+	React.useEffect(() => {
+		queueSession.reconcilePersistedMessages(sessionPersistedMessages);
+	}, [queueSession, sessionPersistedMessages]);
 	const { runTurnAdmission } = useChatTurnAdmission({
 		activeRun,
 		isAiRequestPending,
@@ -331,31 +355,11 @@ export const useRendererChatSession = ({
 		persistedMessagesSeedKey,
 		setMessages,
 	]);
-	const liveAssistantMessageId = React.useMemo(
-		() =>
-			resolveLiveAssistantMessageId({
-				activeAssistantMessageId,
-				activeRun,
-				controllerMessages,
-				isStreaming: isAiRequestPending,
-			}),
-		[
-			activeAssistantMessageId,
-			activeRun,
-			controllerMessages,
-			isAiRequestPending,
-		],
-	);
-	React.useEffect(() => {
-		onLiveAssistantMessageIdChange?.(liveAssistantMessageId);
-	}, [liveAssistantMessageId, onLiveAssistantMessageIdChange]);
 
-	const steerMessageIds = React.useMemo(
-		() => [
-			...(activeAssistantMessageId ? [activeAssistantMessageId] : []),
-			...(activeRun?.assistantMessageId ? [activeRun.assistantMessageId] : []),
-		],
-		[activeAssistantMessageId, activeRun?.assistantMessageId],
+	const removeSentMessage = React.useCallback(
+		(messageId: string) =>
+			setMessages((messages) => removeChatMessageById(messages, messageId)),
+		[setMessages],
 	);
 	const queuedFollowUpControls = useQueuedFollowUps({
 		activeRun,
@@ -367,50 +371,54 @@ export const useRendererChatSession = ({
 		latestRequestBodyRef,
 		localMessageIds,
 		onEditMessage: onEditQueuedMessage,
-		sendMessage,
-		steerMessageIds,
+		removeSentMessage,
+		sendMessage: sendQueuedMessage,
 		workspaceId,
 	});
 	const isPersistedChatStreaming = Boolean(activeRun);
 	const isChatUiPending =
 		isChatRequestPending || isPersistedChatStreaming || isExternallyBlocked;
-	const stopCurrentStream = React.useCallback(
-		async ({ interruptActiveRun = false } = {}) => {
-			await stopChatInteraction({
-				chatId,
-				contextLabel,
-				hasActiveRun: Boolean(activeRun),
-				interruptActiveRun,
-				stopActiveRun: stopActiveChatStream,
-				stopExternalRun,
-				stopLocalStream: stop,
-				workspaceId,
-			});
-		},
-		[chatId, contextLabel, activeRun, stop, stopExternalRun, workspaceId],
-	);
-	const handleStop = React.useCallback(() => {
-		void stopCurrentStream().catch((error) => {
-			logError({
-				event: "client.error",
-				error,
-				message: `Failed to stop ${contextLabel} stream`,
-			});
-			toast.error(
-				error instanceof Error
-					? error.message
-					: `Failed to stop ${contextLabel} stream`,
-			);
-		});
-	}, [contextLabel, stopCurrentStream]);
-	const submitTurn = React.useCallback(
-		(input: SubmitRendererChatTurnInput) =>
-			runTurnAdmission((admission) =>
-				runPreparedRequest(async () => {
+	const failure = useChatTurnFailure({
+		activeRun,
+		chatId,
+		clearError,
+		displayMessages,
+		error,
+		hasActiveReply: isChatUiPending,
+		hidesRunError:
+			isChatRequestPending || Boolean(activePendingBranchMessageId),
+		progress: reconnectProgress,
+		unconfirmedSubmissions: unconfirmed.unconfirmedSubmissions,
+		workspaceId,
+	});
+	const { recordRequest } = failure;
+	const { handleStop, stopCurrentStream } = useChatStop({
+		activeRunId: activeRun?._id ?? null,
+		cancelPreparedRequests,
+		captureLocalStop,
+		contextLabel,
+		stopExternalRun,
+		stopRequests,
+	});
+	// A send the server did not confirm keeps its message in the transcript
+	// under its own id, with the error and Retry below it; the composer draft
+	// is left alone. The failure still releases the admission boundary. A
+	// resubmission takes the same path with its own send and hold-back signal.
+	const admitTurn = React.useCallback(
+		(
+			input: SubmitRendererChatTurnInput,
+			send: SendChatTurn,
+			holdBack?: AbortController,
+		) =>
+			runPreparedRequest((preparation) =>
+				runTurnAdmission(async (admission) => {
 					let optimisticMessageId: string | null = null;
-					try {
-						return await submitChatTurn({
+					const turn = () =>
+						submitChatTurn({
 							...input,
+							signal: holdBack
+								? AbortSignal.any([preparation, holdBack.signal])
+								: preparation,
 							chatId,
 							currentRunAdmission:
 								admission.status === "current_run"
@@ -424,35 +432,81 @@ export const useRendererChatSession = ({
 									: admission,
 							activeRun,
 							enqueueQueuedMessage,
+							enqueueStoppedFollowUp,
+							keepUnsentTurn: unconfirmed.keepUnsent,
 							onOptimisticMessage: (message) => {
 								optimisticMessageId = message.id;
 								commitOptimisticMessage({ message });
 							},
 							onQueuedMessageSaved: queuedFollowUpControls.onQueuedMessageSaved,
-							sendMessage,
+							sendMessage: send,
 							workspaceId,
 						});
+					try {
+						return await (holdBack
+							? holdBackOnFailure(holdBack, turn)
+							: turn());
 					} catch (error) {
-						if (optimisticMessageId) {
+						if (
+							optimisticMessageId &&
+							!(error instanceof ChatSendUnconfirmedError)
+						) {
 							rollbackOptimisticMessage(optimisticMessageId);
 						}
 						throw error;
 					}
 				}),
-			),
+			).catch((error: unknown) => {
+				if (error instanceof ChatSendUnconfirmedError) {
+					return { status: "sent" } as const;
+				}
+				throw error;
+			}),
 		[
 			admitQueuedMessage,
 			chatId,
 			commitOptimisticMessage,
 			activeRun,
 			enqueueQueuedMessage,
+			enqueueStoppedFollowUp,
 			queuedFollowUpControls.onQueuedMessageSaved,
 			rollbackOptimisticMessage,
 			runPreparedRequest,
 			runTurnAdmission,
-			sendMessage,
+			unconfirmed.keepUnsent,
 			workspaceId,
 		],
+	);
+	const submitTurn = React.useCallback(
+		(input: SubmitRendererChatTurnInput) =>
+			admitTurn(input, unconfirmed.trackSubmission(sendMessage)),
+		[admitTurn, sendMessage, unconfirmed.trackSubmission],
+	);
+	// Retry for unconfirmed submissions: each is a turn again, with a fresh
+	// token, under its own id and request.
+	const resubmitUnconfirmed = React.useCallback(
+		() =>
+			unconfirmed.resubmitAll((submission, { holdBack, send }) => {
+				const { files, metadata, requestBody, text } = submission.message;
+				return admitTurn(
+					{
+						attachedFiles: restoreChatAttachments(files),
+						buildRequestBody: async () => ({
+							...requestBody,
+							convexToken: await getCachedConvexToken(),
+							workspaceId,
+						}),
+						editingMessageId: null,
+						messageId: submission.input.messageId,
+						metadata,
+						onRequestPrepared: () => undefined,
+						text,
+					},
+					send,
+					holdBack,
+				);
+			}),
+		[admitTurn, unconfirmed.resubmitAll, workspaceId],
 	);
 	const submitUserQuestionAnswer = React.useCallback(
 		({ answer, onRequestPrepared }: SubmitUserQuestionAnswerInput) => {
@@ -468,8 +522,9 @@ export const useRendererChatSession = ({
 				);
 			}
 
-			return runPreparedRequest(async () => {
+			return runPreparedRequest(async (signal) => {
 				const requestBody = await buildCurrentRequestBody();
+				if (signal.aborted) return false;
 				latestRequestBodyRef.current = requestBody;
 				onRequestPrepared?.(requestBody);
 				const pendingMessages = prepareRendererUserQuestionMessages({
@@ -490,6 +545,7 @@ export const useRendererChatSession = ({
 						toolCallId: pendingHumanDecision.toolCallId,
 						output: { answer },
 					});
+					if (signal.aborted) return false;
 					await sendMessage(undefined, {
 						body: {
 							...requestBody,
@@ -521,13 +577,14 @@ export const useRendererChatSession = ({
 	);
 	const updateQueuedTurn = React.useCallback(
 		(input: UpdateQueuedRendererChatTurnInput) =>
-			runPreparedRequest(async () => {
+			runPreparedRequest(async (signal) => {
 				const editDraft = queuedFollowUpControls.editDraft;
 				if (!editDraft || !workspaceId) {
 					throw new Error("Cannot edit queued message without a workspace.");
 				}
 
 				const requestBody = await input.buildRequestBody();
+				if (signal.aborted) return false;
 				const updatedQueuedMessage = await updateQueuedMessage({
 					workspaceId,
 					chatId,
@@ -584,8 +641,9 @@ export const useRendererChatSession = ({
 				);
 			}
 
-			return runPreparedRequest(async () => {
+			return runPreparedRequest(async (signal) => {
 				const requestBody = await buildCurrentRequestBody();
+				if (signal.aborted) return false;
 				latestRequestBodyRef.current = requestBody;
 				onRequestPrepared?.(requestBody);
 				await addToolApprovalResponse({
@@ -627,6 +685,8 @@ export const useRendererChatSession = ({
 	);
 	const deleteMessage = React.useCallback(
 		async (messageId: string) => {
+			// A message the server never confirmed is discarded locally.
+			if (unconfirmed.discard(messageId)) return;
 			if (isChatUiPending) {
 				await stopCurrentStream();
 			}
@@ -650,6 +710,7 @@ export const useRendererChatSession = ({
 			chatId,
 			isChatUiPending,
 			stopCurrentStream,
+			unconfirmed.discard,
 			workspaceId,
 		],
 	);
@@ -659,9 +720,14 @@ export const useRendererChatSession = ({
 				await stopCurrentStream();
 			}
 
-			await runPreparedRequest(async () => {
+			await runPreparedRequest(async (signal) => {
 				const requestBody = await buildCurrentRequestBody();
+				if (signal.aborted) return false;
 				latestRequestBodyRef.current = requestBody;
+				recordRequest({
+					kind: "regenerate",
+					assistantMessageId: input.assistantMessageId,
+				});
 				await Promise.resolve(
 					regenerate({
 						body: requestBody,
@@ -673,11 +739,39 @@ export const useRendererChatSession = ({
 		[
 			buildCurrentRequestBody,
 			isChatUiPending,
+			recordRequest,
 			regenerate,
 			runPreparedRequest,
 			stopCurrentStream,
 			latestRequestBodyRef,
 		],
+	);
+	// Re-sends the chat's last user message when its turn saved no answer. The
+	// server stores an unsaved message once and reuses a saved one.
+	const resendLastMessage = React.useCallback(async () => {
+		await runPreparedRequest(async (signal) => {
+			const requestBody = await buildCurrentRequestBody();
+			if (signal.aborted) return;
+			latestRequestBodyRef.current = requestBody;
+			recordRequest({ kind: "resend" });
+			await regenerate({ body: requestBody });
+		});
+	}, [
+		buildCurrentRequestBody,
+		latestRequestBodyRef,
+		recordRequest,
+		regenerate,
+		runPreparedRequest,
+	]);
+	const { retryFailedTurn: retryFailure } = failure;
+	const retryFailedTurn = React.useCallback(
+		() =>
+			retryFailure({
+				regenerate: regenerateTurn,
+				resend: resendLastMessage,
+				resubmit: resubmitUnconfirmed,
+			}),
+		[regenerateTurn, resendLastMessage, retryFailure, resubmitUnconfirmed],
 	);
 	React.useEffect(() => {
 		const recoverPendingLocalCapabilityCalls = async () => {
@@ -724,12 +818,18 @@ export const useRendererChatSession = ({
 	]);
 
 	return {
+		compactionActivity,
+		hasEarlierMessages,
+		isLoadingEarlierMessages,
+		loadEarlierMessages,
 		activeRun,
 		canStop: isChatUiPending,
+		latestSentMessageId,
 		deleteMessage,
 		displayMessages,
 		editDraft: queuedFollowUpControls.editDraft,
-		error: error ?? runError,
+		error: failure.error,
+		reconnectState: failure.reconnectState,
 		handleStop,
 		isChatRequestPending,
 		isPreparingRequest,
@@ -742,6 +842,7 @@ export const useRendererChatSession = ({
 		queuedFollowUps: queuedFollowUpControls.queuedFollowUps,
 		runPlan: runPlan ?? null,
 		regenerateTurn,
+		retryFailedTurn,
 		restoreEditedQueuedMessage:
 			queuedFollowUpControls.restoreEditedQueuedMessage,
 		setMessages,

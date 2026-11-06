@@ -1694,8 +1694,9 @@ test("stopActiveStream preserves a consumed steer generation boundary", async ()
 		]),
 		JSON.stringify([{ type: "text", text: "C" }]),
 	]);
+	// Stopping a steered generation is the reader's stop, not a failure.
 	expect(JSON.parse(messages[3]?.metadataJson ?? "{}")).toEqual({
-		interrupted: true,
+		interruptReason: "stopped",
 		workDurationMs: expect.any(Number),
 	});
 	const runtime = await t.run(async (ctx) => ({
@@ -2365,7 +2366,7 @@ test("Stop promotes an assistant snapshot larger than one document without trunc
 	expect(message?.text.length).toBe(text.length);
 	expect(message?.text === text).toBe(true);
 	expect(JSON.parse(message?.metadataJson ?? "{}")).toEqual({
-		interrupted: true,
+		interruptReason: "stopped",
 		workDurationMs: expect.any(Number),
 	});
 	await t.finishAllScheduledFunctions(vi.runAllTimers);

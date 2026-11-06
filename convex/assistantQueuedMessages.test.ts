@@ -2092,3 +2092,80 @@ test("completed assistant runs release claimed follow-ups for replay", async () 
 	const persistedClaim = await t.run((ctx) => ctx.db.get(firstClaim._id));
 	expect(persistedClaim?.status).toBe("claimed");
 });
+
+test("a follow-up Stop interrupted waits paused behind the stopped run, never behind a newer one", async () => {
+	const { asOwner, t, workspaceId } = await createWorkspace();
+	const chatId = "chat-stopped-follow-up";
+	await createChat({ asOwner, chatId, workspaceId });
+	const run = await startRun({ asOwner, chatId, workspaceId });
+
+	// Still finishing: queued, then paused by the stop itself.
+	expect(
+		await asOwner.mutation(api.assistantQueuedMessages.enqueueStoppedFollowUp, {
+			workspaceId,
+			chatId,
+			message: queuedMessageInput("stopped-b", "B"),
+			stoppedRunIds: [run._id],
+		}),
+	).toBe(true);
+	const stop = { runId: run._id, assistantMessageId: run.assistantMessageId };
+	await asOwner.mutation(api.assistantRuns.requestStopAssistantRun, stop);
+	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, stop);
+	// Ended: stored paused behind it.
+	expect(
+		await asOwner.mutation(api.assistantQueuedMessages.enqueueStoppedFollowUp, {
+			workspaceId,
+			chatId,
+			message: queuedMessageInput("stopped-c", "C"),
+			stoppedRunIds: [run._id],
+		}),
+	).toBe(true);
+	const rows = await t.run((ctx) =>
+		ctx.db
+			.query("assistantQueuedMessages")
+			.withIndex("by_chatId_and_createdAt", (q) => q.eq("chatId", run.chatId))
+			.collect(),
+	);
+	expect(
+		rows.map((row) => ({
+			messageId: row.messageId,
+			runId: row.runId,
+			status: row.status,
+			pauseReason: row.status === "paused" ? row.pauseReason : null,
+		})),
+	).toEqual([
+		{
+			messageId: "stopped-b",
+			runId: run._id,
+			status: "paused",
+			pauseReason: "interrupted",
+		},
+		{
+			messageId: "stopped-c",
+			runId: run._id,
+			status: "paused",
+			pauseReason: "interrupted",
+		},
+	]);
+
+	// A run started after the click is not the one Stop stopped.
+	await t.run(async (ctx) => {
+		for (const row of rows) await ctx.db.delete(row._id);
+	});
+	const newerRun = await startRun({ asOwner, chatId, workspaceId });
+	expect(
+		await asOwner.mutation(api.assistantQueuedMessages.enqueueStoppedFollowUp, {
+			workspaceId,
+			chatId,
+			message: queuedMessageInput("stopped-d", "D"),
+			stoppedRunIds: [run._id],
+		}),
+	).toBe(false);
+	expect(
+		await asOwner.query(api.assistantQueuedMessages.listQueuedForChat, {
+			workspaceId,
+			chatId,
+		}),
+	).toEqual([]);
+	expect(newerRun._id).not.toBe(run._id);
+});

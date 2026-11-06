@@ -15,7 +15,10 @@ import {
 	appendAssistantRunEvent,
 	deleteRunEventsBatch,
 } from "./assistantRunEvents";
-import { preserveInterruptedAssistantMessage } from "./assistantRunInterruptedMessage";
+import {
+	getStoppedRunInterruptReason,
+	preserveInterruptedAssistantMessage,
+} from "./assistantRunInterruptedMessage";
 import { deleteAssistantRunJob } from "./assistantRunJobState";
 import type {
 	AssistantRunPendingDecision,
@@ -366,7 +369,7 @@ export const transitionAssistantRun = async (
 				return run;
 			}
 			{
-				await preserveInterruptedAssistantMessage(ctx, run);
+				await preserveInterruptedAssistantMessage(ctx, run, "failed");
 				const shouldPauseQueue = await isCurrentNonTerminalRunForChat(ctx, run);
 				await ctx.db.patch(run._id, {
 					status: "failed",
@@ -414,7 +417,11 @@ export const transitionAssistantRun = async (
 				return invalidTransition("Assistant run stop has not been requested.");
 			}
 			{
-				await preserveInterruptedAssistantMessage(ctx, run);
+				await preserveInterruptedAssistantMessage(
+					ctx,
+					run,
+					getStoppedRunInterruptReason(run),
+				);
 				const shouldPauseQueue = await isCurrentNonTerminalRunForChat(ctx, run);
 				await ctx.db.patch(run._id, {
 					status: "stopped",
@@ -468,7 +475,7 @@ export const transitionAssistantRun = async (
 				return invalidTransition("Assistant run cannot expire.");
 			}
 			{
-				await preserveInterruptedAssistantMessage(ctx, run);
+				await preserveInterruptedAssistantMessage(ctx, run, "expired");
 				const shouldPauseQueue = await isCurrentNonTerminalRunForChat(ctx, run);
 				if (run.status === "stopping") {
 					const stopReason = run.stopReason ?? "cleanup_failed";

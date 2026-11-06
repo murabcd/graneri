@@ -21,15 +21,16 @@ const toChronologicalMessages = (messages: StoredChatMessage[]) => {
 
 export const usePaginatedChatMessages = ({
 	chatId,
+	liveMessageId,
 	workspaceId,
 }: {
 	chatId: string | null;
+	liveMessageId: string | null;
 	workspaceId: Id<"workspaces"> | null;
 }) => {
 	// A reply the caller already renders from its live stream. Its saved body
 	// changes on every stream flush, so subscribing would re-download the whole
 	// reply each time; it is skipped until the stream ends.
-	const [liveMessageId, setLiveMessageId] = React.useState<string | null>(null);
 	const pagination = usePaginatedQuery(
 		api.chatThreads.readPage,
 		chatId && workspaceId ? { chatId, workspaceId } : "skip",
@@ -96,6 +97,5 @@ export const usePaginatedChatMessages = ({
 			(isLoadingBodies && messages.length === 0),
 		loadEarlierMessages,
 		messages,
-		setLiveMessageId,
 	};
 };

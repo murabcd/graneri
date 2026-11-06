@@ -202,6 +202,10 @@ export class FrameBudgetedChatTransport<UI_MESSAGE extends UIMessage>
 		this.#options = options;
 	}
 
+	get resumeStreamIsReplay() {
+		return this.#transport.resumeStreamIsReplay;
+	}
+
 	async sendMessages(
 		options: Parameters<ChatTransport<UI_MESSAGE>["sendMessages"]>[0],
 	): Promise<ReadableStream<UIMessageChunk>> {

@@ -5,6 +5,22 @@ import {
 	HOSTED_STREAM_MAX_REPLAY_CHUNKS,
 	HOSTED_STREAM_MAX_SUBSCRIBERS,
 } from "../src/hosted-chat-stream-broadcast.mjs";
+import {
+	advanceHostedStreamCursor,
+	HOSTED_STREAM_START_CURSOR,
+	type HostedStreamChunk,
+	type HostedStreamCursor,
+	type HostedStreamPosition,
+} from "../src/hosted-chat-stream-resume.mjs";
+
+type TestChunk = HostedStreamChunk & {
+	id?: string;
+	toolCallId?: string;
+	delta?: string;
+	inputTextDelta?: string;
+	index?: number;
+	value?: string;
+};
 
 const collectStream = async <T>(stream: ReadableStream<T>) => {
 	const values: T[] = [];
@@ -19,6 +35,36 @@ const flushMicrotasks = async () => {
 		await Promise.resolve();
 	}
 };
+
+const streamOf = (chunks: TestChunk[]) =>
+	new ReadableStream<TestChunk>(
+		{
+			start(controller) {
+				for (const chunk of chunks) {
+					controller.enqueue(chunk);
+				}
+				controller.close();
+			},
+		},
+		{ highWaterMark: 0 },
+	);
+
+const subscribeOrThrow = (
+	broadcast: ReturnType<typeof createHostedChatStreamBroadcast>,
+	position: HostedStreamPosition,
+) => {
+	const subscription = broadcast.subscribe<TestChunk>(position);
+	if (!subscription.ok) {
+		throw new Error(`Subscription failed: ${subscription.reason}`);
+	}
+	return subscription.stream;
+};
+
+const cursorAfter = (chunks: TestChunk[]): HostedStreamCursor =>
+	chunks.reduce(advanceHostedStreamCursor, HOSTED_STREAM_START_CURSOR);
+
+const textOf = (chunks: TestChunk[]) =>
+	chunks.map((chunk) => chunk.delta ?? "").join("");
 
 describe("hosted chat stream broadcast", () => {
 	it("does not read another upstream chunk without subscriber demand", async () => {
@@ -50,60 +96,128 @@ describe("hosted chat stream broadcast", () => {
 		});
 	});
 
-	it("bounds replay chunk count without interrupting the live subscriber", async () => {
+	it("resumes a client cursor inside a coalesced delta without repeating text", async () => {
 		const broadcast = createHostedChatStreamBroadcast();
-		const chunkCount = HOSTED_STREAM_MAX_REPLAY_CHUNKS + 1;
-		const source = new ReadableStream(
-			{
-				start(controller) {
-					for (let index = 0; index < chunkCount; index += 1) {
-						controller.enqueue({ type: "data-event", index });
-					}
-					controller.close();
-				},
-			},
-			{ highWaterMark: 0 },
+		const chunks: TestChunk[] = [
+			{ type: "text-start", id: "text-1" },
+			{ type: "text-delta", id: "text-1", delta: "Hel" },
+			{ type: "text-delta", id: "text-1", delta: "lo" },
+			{ type: "text-delta", id: "text-1", delta: " world" },
+			{ type: "text-end", id: "text-1" },
+		];
+		await collectStream(broadcast.start(streamOf(chunks)));
+
+		const received = chunks.slice(0, 3);
+		const resumed = await collectStream(
+			subscribeOrThrow(broadcast, cursorAfter(received)),
 		);
 
-		await expect(collectStream(broadcast.start(source))).resolves.toHaveLength(
-			chunkCount,
-		);
-		await expect(collectStream(broadcast.subscribe())).rejects.toThrow(
-			"replay capacity was exceeded",
-		);
+		expect(resumed).toEqual([
+			{ type: "text-delta", id: "text-1", delta: " world" },
+			{ type: "text-end", id: "text-1" },
+		]);
+		expect(textOf([...received, ...resumed])).toBe("Hello world");
+		expect(cursorAfter([...received, ...resumed])).toEqual(cursorAfter(chunks));
 	});
 
-	it("bounds replay bytes without interrupting the live subscriber", async () => {
+	it("coalesces tool input deltas by their input text field", async () => {
 		const broadcast = createHostedChatStreamBroadcast();
-		const oversizedChunk = {
-			type: "data-event",
-			value: "x".repeat(HOSTED_STREAM_MAX_REPLAY_BYTES),
-		};
-		const source = new ReadableStream({
-			start(controller) {
-				controller.enqueue(oversizedChunk);
-				controller.close();
+		const chunks: TestChunk[] = [
+			{ type: "tool-input-start", toolCallId: "call-1" },
+			{
+				type: "tool-input-delta",
+				toolCallId: "call-1",
+				inputTextDelta: '{"a"',
 			},
-		});
+			{ type: "tool-input-delta", toolCallId: "call-1", inputTextDelta: ":1}" },
+		];
+		await collectStream(broadcast.start(streamOf(chunks)));
 
-		await expect(collectStream(broadcast.start(source))).resolves.toEqual([
-			oversizedChunk,
+		await expect(
+			collectStream(subscribeOrThrow(broadcast, HOSTED_STREAM_START_CURSOR)),
+		).resolves.toEqual([
+			{ type: "tool-input-start", toolCallId: "call-1" },
+			{
+				type: "tool-input-delta",
+				toolCallId: "call-1",
+				inputTextDelta: '{"a":1}',
+			},
 		]);
-		await expect(collectStream(broadcast.subscribe())).rejects.toThrow(
-			"replay capacity was exceeded",
+		await expect(
+			collectStream(
+				subscribeOrThrow(broadcast, cursorAfter(chunks.slice(0, 2))),
+			),
+		).resolves.toEqual([
+			{ type: "tool-input-delta", toolCallId: "call-1", inputTextDelta: ":1}" },
+		]);
+	});
+
+	it("keeps a recent replay window once history exceeds the chunk cap", async () => {
+		const broadcast = createHostedChatStreamBroadcast();
+		const chunks = Array.from(
+			{ length: HOSTED_STREAM_MAX_REPLAY_CHUNKS + 10 },
+			(_, index): TestChunk => ({ type: "data-event", index }),
 		);
+		await expect(
+			collectStream(broadcast.start(streamOf(chunks))),
+		).resolves.toHaveLength(chunks.length);
+
+		expect(broadcast.subscribe(HOSTED_STREAM_START_CURSOR)).toEqual({
+			ok: false,
+			reason: "replay_trimmed",
+		});
+		const resumed = await collectStream(
+			subscribeOrThrow(broadcast, cursorAfter(chunks.slice(0, -3))),
+		);
+		expect(resumed).toEqual(chunks.slice(-3));
+	});
+
+	it("keeps the newest entry even when it alone exceeds the byte cap", async () => {
+		const broadcast = createHostedChatStreamBroadcast();
+		const chunks: TestChunk[] = [
+			{ type: "data-event", value: "small" },
+			{ type: "data-event", value: "x".repeat(HOSTED_STREAM_MAX_REPLAY_BYTES) },
+		];
+		await collectStream(broadcast.start(streamOf(chunks)));
+
+		expect(broadcast.subscribe(HOSTED_STREAM_START_CURSOR)).toEqual({
+			ok: false,
+			reason: "replay_trimmed",
+		});
+		await expect(
+			collectStream(subscribeOrThrow(broadcast, cursorAfter(chunks))),
+		).resolves.toEqual([]);
+	});
+
+	it("rejects positions the stream never reached", async () => {
+		const broadcast = createHostedChatStreamBroadcast();
+		await collectStream(
+			broadcast.start(
+				streamOf([{ type: "text-delta", id: "text-1", delta: "hi" }]),
+			),
+		);
+
+		expect(broadcast.subscribe({ entryCount: 2, deltaLength: 0 })).toEqual({
+			ok: false,
+			reason: "invalid_position",
+		});
+		expect(broadcast.subscribe({ entryCount: 1, deltaLength: 3 })).toEqual({
+			ok: false,
+			reason: "invalid_position",
+		});
 	});
 
 	it("rejects excess subscribers without retaining another stream", async () => {
 		const broadcast = createHostedChatStreamBroadcast();
 		const retainedStreams = Array.from(
 			{ length: HOSTED_STREAM_MAX_SUBSCRIBERS },
-			() => broadcast.subscribe(),
+			() => subscribeOrThrow(broadcast, HOSTED_STREAM_START_CURSOR),
 		);
 
-		await expect(collectStream(broadcast.subscribe())).rejects.toThrow(
-			"subscriber capacity was exceeded",
-		);
+		expect(broadcast.subscribe(HOSTED_STREAM_START_CURSOR)).toEqual({
+			ok: false,
+			reason: "subscriber_limit",
+		});
 		broadcast.close();
 		await Promise.all(retainedStreams.map(collectStream));
 	});

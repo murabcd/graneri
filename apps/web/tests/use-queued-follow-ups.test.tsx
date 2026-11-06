@@ -115,7 +115,6 @@ const accepted = (id: string, type: "replay" | "steer", status = 200) =>
 	});
 
 const localMessageIds = new Set<string>();
-const steerMessageIds = ["assistant-run-1"];
 const onEditMessage = vi.fn();
 const latestRequestBodyRef: { current: ChatRequestContext | null } = {
 	current: null,
@@ -174,7 +173,6 @@ const mount = (
 			localMessageIds,
 			onEditMessage,
 			sendMessage,
-			steerMessageIds,
 			workspaceId,
 		});
 		return { ...controls, snapshot };
@@ -266,7 +264,15 @@ describe("renderer follow-up composition", () => {
 			sending = h.result.current.sendQueuedFollowUpNow("q2");
 		});
 		await waitFor(() => expect(h.fetchImpl).toHaveBeenCalledOnce());
-		expect(h.result.current.queuedFollowUps).toHaveLength(3);
+		expect(h.result.current.queuedFollowUps.map((item) => item.id)).toEqual([
+			"q1",
+			"q3",
+		]);
+		expect(
+			[...h.result.current.snapshot.pendingMessages.values()].map(
+				(message) => message.id,
+			),
+		).toEqual(["message-q2"]);
 		const body = JSON.parse(String(h.fetchImpl.mock.calls[0][1]?.body));
 		expect(body.steerQueuedMessageId).toBe("q2");
 		expect(body).not.toHaveProperty("replayQueuedMessageId");
@@ -278,9 +284,7 @@ describe("renderer follow-up composition", () => {
 			"q1",
 			"q3",
 		]);
-		expect(
-			h.result.current.snapshot.steerMessageIds.has("assistant-run-1"),
-		).toBe(true);
+		expect(h.result.current.snapshot.pendingMessages.size).toBe(1);
 	});
 
 	it("restores unaccepted steer presentation on rejection", async () => {
@@ -296,7 +300,7 @@ describe("renderer follow-up composition", () => {
 			await sending;
 		});
 		expect(h.result.current.queuedFollowUps).toHaveLength(1);
-		expect(h.result.current.snapshot.steerMessageIds.size).toBe(0);
+		expect(h.result.current.snapshot.pendingMessages.size).toBe(0);
 	});
 
 	it("uses the admitted row run for automatic Steer during subscription handoff", async () => {

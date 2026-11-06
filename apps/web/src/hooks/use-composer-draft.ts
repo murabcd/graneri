@@ -80,6 +80,11 @@ export const useComposerDraft = <TMetadata>(
 		},
 		[scopeKey],
 	);
+	const flushPendingPersist = React.useCallback(() => {
+		if (persistTimeoutRef.current === null) return;
+		cancelPendingPersist();
+		persistNow(draftRef.current);
+	}, [cancelPendingPersist, persistNow]);
 
 	React.useLayoutEffect(() => {
 		cancelPendingPersist();
@@ -91,7 +96,9 @@ export const useComposerDraft = <TMetadata>(
 		draftRef.current = nextDraft;
 		// Draft state hydrates from scope-keyed localStorage when the active composer changes.
 		setDraftState(nextDraft);
-	}, [cancelPendingPersist, initialDraft, scopeKey]);
+		// Layout cleanup saves the previous scope before the next scope hydrates.
+		return flushPendingPersist;
+	}, [cancelPendingPersist, flushPendingPersist, initialDraft, scopeKey]);
 
 	const persist = React.useCallback(
 		(nextDraft: ComposerDraftSnapshot<TMetadata>) => {
@@ -196,15 +203,11 @@ export const useComposerDraft = <TMetadata>(
 	);
 
 	React.useEffect(() => {
+		window.addEventListener("pagehide", flushPendingPersist);
 		return () => {
-			if (persistTimeoutRef.current === null || !scopeKey) {
-				return;
-			}
-
-			cancelPendingPersist();
-			persistNow(draftRef.current);
+			window.removeEventListener("pagehide", flushPendingPersist);
 		};
-	}, [cancelPendingPersist, persistNow, scopeKey]);
+	}, [flushPendingPersist]);
 
 	return {
 		text: draft.text,

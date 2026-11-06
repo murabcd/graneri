@@ -15,7 +15,7 @@ afterEach(() => {
 	frames.clear();
 });
 
-it("reveals committed updates, drains completion and cancels frames on unmount in StrictMode", () => {
+it("coalesces committed updates, flushes completion and cancels frames on unmount in StrictMode", () => {
 	const suspended = new Promise<void>(() => undefined);
 	function View({
 		text,
@@ -52,11 +52,12 @@ it("reveals committed updates, drains completion and cancels frames on unmount i
 			for (const callback of callbacks) callback();
 		});
 	frame();
-	expect(screen.getByRole("status").textContent).toBe(`saved${"x".repeat(24)}`);
-	rerender(ui(`saved${"x".repeat(5000)}`, false));
-	expect(screen.getByRole("status").dataset.pending).toBe("true");
-	for (let index = 0; index < 8; index++) frame();
-	expect(screen.getByRole("status").textContent).toHaveLength(5005);
+	expect(screen.getByRole("status").textContent).toBe(
+		`saved${"x".repeat(5000)}`,
+	);
+	rerender(ui(`saved${"x".repeat(5500)}`, false));
+	expect(screen.getByRole("status").textContent).toHaveLength(5505);
+	expect(frames.size).toBe(0);
 	expect(screen.getByRole("status").dataset.pending).toBe("false");
 	rerender(ui(`saved${"x".repeat(6000)}`, true));
 	expect(frames.size).toBe(1);

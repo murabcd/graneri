@@ -249,6 +249,17 @@ export const createHostedChatTurnRouteErrorResponder = ({
 				return;
 			case "claimed_queue_release_failed":
 				return;
+			case "steer_run_ended":
+				// Not an error: the follow-up stays queued. An empty stream without
+				// acceptance headers tells the client its steer was not taken.
+				environment.wideEvent.outcome = "success";
+				environment.wideEvent.status_code = 200;
+				environment.wideEvent.error_code = failure.type;
+				environment.emitWideEvent("info");
+				environment.response.statusCode = 200;
+				environment.response.setHeader("Content-Type", "text/event-stream");
+				environment.response.end();
+				return;
 			case "queued_acceptance_status_lookup":
 				send({
 					eventErrorCode: "queued_acceptance_status_lookup_failed",

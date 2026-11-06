@@ -30,20 +30,3 @@ export const groupMessagesIntoTurns = (messages: UIMessage[]) => {
 
 	return turns;
 };
-
-export const getLastAssistantHasRenderableContent = (
-	messages: UIMessage[],
-	hasRenderableContent: (message: UIMessage) => boolean,
-) => {
-	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		const message = messages[index];
-
-		if (message?.role !== "assistant") {
-			continue;
-		}
-
-		return hasRenderableContent(message);
-	}
-
-	return false;
-};

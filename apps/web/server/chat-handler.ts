@@ -9,6 +9,7 @@ import {
 	parseHostedChatTurnIntent,
 	validateHostedChatRequestInput,
 } from "@workspace/ai/hosted-chat-runtime";
+import { readHostedStreamResumeParams } from "@workspace/ai/hosted-chat-stream-resume";
 import {
 	createHostedActiveStreamKey,
 	type HostedActiveStreamSession,
@@ -16,6 +17,7 @@ import {
 } from "@workspace/ai/hosted-chat-turn";
 import { parseLocalCapabilitySession } from "@workspace/ai/local-capability-session";
 import { ConvexHttpClient } from "convex/browser";
+import { z } from "zod";
 import { api } from "../../../convex/_generated/api.js";
 import type { Id } from "../../../convex/_generated/dataModel.js";
 import {
@@ -29,8 +31,8 @@ import type {
 import { executeHostedChatTurn } from "./chat-turn-execution.js";
 import { createHostedChatRouteErrorResponder } from "./chat-turn-route-errors.js";
 import {
+	attachHostedActiveStreamSessionToResponse,
 	interruptHostedChatRun,
-	pipeHostedActiveStreamSessionToResponse,
 } from "./chat-turn-stream-runtime.js";
 import { admitHostedOpenAiRequest } from "./hosted-openai-admission.js";
 import { readJsonBody, sendJson } from "./http-utils.js";
@@ -408,25 +410,30 @@ export const handleChatRequest = async (
 	});
 };
 
+// A stop names the exact run it means. A run that already ended, or a newer
+// run in the same chat, is never stopped by an older request.
+const chatStopRequestSchema = z.object({
+	convexToken: z.string().min(1),
+	id: z.string().min(1),
+	runId: z.string().min(1),
+	workspaceId: z.string().min(1),
+});
+
 export const handleChatStopRequest = async (
 	request: IncomingMessage,
 	response: ServerResponse,
 ) => {
-	const {
-		id,
-		workspaceId,
-		convexToken,
-		interruptActiveRun = false,
-	} = await readJsonBody<ChatRequestBody>(request);
-	const resolvedWorkspaceId =
-		(workspaceId as Id<"workspaces"> | null | undefined) ?? null;
-
-	if (!id || !resolvedWorkspaceId || !convexToken) {
+	const body = chatStopRequestSchema.safeParse(
+		await readJsonBody<unknown>(request),
+	);
+	if (!body.success) {
 		sendJson(response, 400, {
-			error: "id, workspaceId, and convexToken are required.",
+			error: "id, workspaceId, convexToken, and runId are required.",
 		});
 		return;
 	}
+	const { convexToken, id, runId } = body.data;
+	const workspaceId = body.data.workspaceId as Id<"workspaces">;
 
 	const convexClient = new ConvexHttpClient(getConvexUrl(), {
 		auth: convexToken,
@@ -436,10 +443,7 @@ export const handleChatStopRequest = async (
 	try {
 		attachableRun = await convexClient.query(
 			api.assistantRuns.getAttachableRun,
-			{
-				workspaceId: resolvedWorkspaceId,
-				chatId: id,
-			},
+			{ workspaceId, chatId: id },
 		);
 	} catch (error) {
 		if (sendHostedChatConvexRouteError(response, error)) {
@@ -448,12 +452,12 @@ export const handleChatStopRequest = async (
 		throw error;
 	}
 
-	if (!attachableRun) {
+	if (attachableRun?._id !== runId) {
 		sendJson(response, 200, { ok: true });
 		return;
 	}
 
-	if (!interruptActiveRun && attachableRun.status !== "stopping") {
+	if (attachableRun.status !== "stopping") {
 		await convexClient.mutation(api.assistantRuns.requestStopAssistantRun, {
 			runId: attachableRun._id,
 			assistantMessageId: attachableRun.assistantMessageId,
@@ -463,19 +467,17 @@ export const handleChatStopRequest = async (
 
 	await interruptHostedChatRun({
 		activeStreamSessions: activeChatStreamControllers,
-		workspaceId: resolvedWorkspaceId,
+		workspaceId,
 		chatId: id,
 		runId: attachableRun._id,
 		assistantMessageId: attachableRun.assistantMessageId,
 		stopActiveStream: (args) =>
 			convexClient.mutation(api.chats.stopActiveStream, args),
 	});
-	if (!interruptActiveRun) {
-		await convexClient.mutation(api.assistantRuns.finishStoppedAssistantRun, {
-			runId: attachableRun._id,
-			assistantMessageId: attachableRun.assistantMessageId,
-		});
-	}
+	await convexClient.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		runId: attachableRun._id,
+		assistantMessageId: attachableRun.assistantMessageId,
+	});
 
 	sendJson(response, 200, { ok: true });
 };
@@ -498,6 +500,11 @@ export const handleChatReconnectRequest = async (
 		sendJson(response, 400, {
 			error: "chat id, workspaceId, and convexToken are required.",
 		});
+		return;
+	}
+	const resume = readHostedStreamResumeParams(requestUrl.searchParams);
+	if (!resume.ok) {
+		sendJson(response, 400, { error: "Invalid active stream resume point." });
 		return;
 	}
 
@@ -577,8 +584,10 @@ export const handleChatReconnectRequest = async (
 		return;
 	}
 
-	pipeHostedActiveStreamSessionToResponse({
+	attachHostedActiveStreamSessionToResponse({
 		activeStreamSession: activeSession,
+		resumeFrom: resume.resumeFrom,
 		response,
+		sendJson,
 	});
 };

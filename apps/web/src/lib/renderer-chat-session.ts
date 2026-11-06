@@ -13,10 +13,11 @@ import {
 	hasRenderableChatMessageText,
 	mergePersistedChatMessagesWithController,
 } from "./chat-message-state";
+import { getChatMessageTimestampMs } from "./chat-timestamp";
 
 type RendererChatActiveRun = Pick<
 	AttachableAssistantRun,
-	"assistantMessageId" | "interruptedAssistantMessageIds"
+	"assistantMessageId" | "interruptedAssistantMessageIds" | "startedAt"
 >;
 
 const hasHostedUserQuestionOutput = (messages: UIMessage[]) =>
@@ -181,18 +182,15 @@ export const mergeRendererChatSessionMessages = ({
 		hasLocallyResolvedToolInteraction(activeControllerMessage)
 			? activeControllerMessage
 			: activePersistedMessage;
-	const interruptedAssistantMessageIds =
-		activeRun.interruptedAssistantMessageIds ?? [];
 
 	return mergePersistedChatMessagesWithController({
 		activeAssistantMessage,
 		activeAssistantMessageId,
+		activeAssistantStartedAt: activePersistedMessage
+			? (getChatMessageTimestampMs(activePersistedMessage) ??
+				activeRun.startedAt)
+			: activeRun.startedAt,
 		controllerMessages,
-		persistedQueuedMessagePosition:
-			interruptedAssistantMessageIds.length > 0 &&
-			!interruptedAssistantMessageIds.includes(activeAssistantMessageId)
-				? "before-active"
-				: "after-active",
 		persistedMessages,
 	});
 };

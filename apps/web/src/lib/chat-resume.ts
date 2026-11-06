@@ -1,12 +1,14 @@
+import { writeHostedStreamResumeParams } from "@workspace/ai/hosted-chat-stream-resume";
 import { getCachedConvexToken } from "@/lib/convex-token";
+import type { ChatStreamConnectRequest } from "@/lib/resumable-chat-transport";
+import { getChatStreamApiUrl } from "@/lib/runtime-config";
 
-export const prepareChatReconnectToStreamRequest = async ({
-	streamApiUrl,
+export const connectChatStream = async ({
+	chatId,
+	resumeFrom,
+	signal,
 	workspaceId,
-}: {
-	streamApiUrl: string;
-	workspaceId: string | null;
-}) => {
+}: ChatStreamConnectRequest & { workspaceId: string | null }) => {
 	if (!workspaceId) {
 		throw new Error("Cannot resume chat stream without a workspace.");
 	}
@@ -16,13 +18,18 @@ export const prepareChatReconnectToStreamRequest = async ({
 		throw new Error("Cannot resume chat stream without authentication.");
 	}
 
-	const reconnectUrl = new URL(streamApiUrl, window.location.origin);
-	reconnectUrl.searchParams.set("workspaceId", workspaceId);
+	const streamUrl = new URL(
+		getChatStreamApiUrl(chatId),
+		window.location.origin,
+	);
+	streamUrl.searchParams.set("workspaceId", workspaceId);
+	if (resumeFrom) {
+		writeHostedStreamResumeParams(streamUrl.searchParams, resumeFrom);
+	}
 
-	return {
-		api: reconnectUrl.toString(),
-		headers: {
-			Authorization: `Bearer ${convexToken}`,
-		},
-	};
+	return globalThis.fetch(streamUrl, {
+		method: "GET",
+		headers: { Authorization: `Bearer ${convexToken}` },
+		signal,
+	});
 };

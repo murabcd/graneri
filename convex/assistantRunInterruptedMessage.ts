@@ -1,4 +1,7 @@
-import { encodeChatMessageWorkDuration } from "@workspace/ai/chat-message-metadata";
+import {
+	type ChatInterruptReason,
+	encodeChatMessageWorkDuration,
+} from "@workspace/ai/chat-message-metadata";
 import {
 	decodeStoredUiMessage,
 	hasUiMessageContent,
@@ -13,10 +16,35 @@ import {
 import { normalizeChatPreview } from "./chatFormatting";
 import { writeChatMessage } from "./chatMessagePersistence";
 
+// A stop the reader asked for (or replaced with a new message) is not a
+// failure; cleanup of a run whose producer disappeared is.
+export const getStoppedRunInterruptReason = (
+	run: Doc<"assistantRuns">,
+): ChatInterruptReason =>
+	run.stopReason === "cleanup_failed" ? "failed" : "stopped";
+
+// The metadata of a reply cut off before it finished: why it ended and how
+// long it worked.
+export const encodeInterruptedAssistantMetadata = ({
+	completedAt,
+	interruptReason,
+	run,
+}: {
+	completedAt: number;
+	interruptReason: ChatInterruptReason;
+	run: Doc<"assistantRuns">;
+}) =>
+	encodeChatMessageWorkDuration({
+		metadataJson: JSON.stringify({ interruptReason }),
+		startedAt: run.startedAt,
+		completedAt,
+	});
+
 /** Snapshot promotion and its caller's terminal transition share one transaction. */
 export const preserveInterruptedAssistantMessage = async (
 	ctx: MutationCtx,
 	run: Doc<"assistantRuns">,
+	interruptReason: ChatInterruptReason,
 ) => {
 	const streamRow = await getActiveStreamRowForRun(ctx, run._id);
 	if (!streamRow || streamRow.assistantMessageId !== run.assistantMessageId)
@@ -43,10 +71,10 @@ export const preserveInterruptedAssistantMessage = async (
 		messageId: stream.assistantMessageId,
 		role: "assistant",
 		partsJson: JSON.stringify(message.parts),
-		metadataJson: encodeChatMessageWorkDuration({
-			metadataJson: JSON.stringify({ interrupted: true }),
-			startedAt: run.startedAt,
+		metadataJson: encodeInterruptedAssistantMetadata({
 			completedAt: now,
+			interruptReason,
+			run,
 		}),
 		text: stream.text,
 		createdAt: now,

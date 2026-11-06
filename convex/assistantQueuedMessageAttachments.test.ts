@@ -246,3 +246,47 @@ test("artifact expiry preserves an upload still owned by a queued follow-up", as
 	).not.toBeNull();
 	expect(await t.run((ctx) => ctx.db.get(jobId))).toBeNull();
 });
+
+test("a files-only follow-up queues, steers, and is accepted as its files alone", async () => {
+	const { asOwner, t, scope, run, file } = await fixture();
+	const enqueueFilesOnly = (files: (typeof file)[]) =>
+		asOwner.mutation(api.assistantQueuedMessages.enqueueForActiveRun, {
+			...scope,
+			runId: run._id,
+			message: {
+				...queuedMessageInput(crypto.randomUUID(), ""),
+				filesJson: JSON.stringify(files),
+			},
+		});
+	// With neither text nor files there is nothing to send.
+	await expect(enqueueFilesOnly([])).rejects.toThrow(
+		"Queued message cannot be empty.",
+	);
+	const queued = await enqueueFilesOnly([file]);
+	const claimed = await asOwner.mutation(
+		api.assistantQueuedMessages.claimForSteer,
+		{ runId: run._id, queuedMessageId: queued._id },
+	);
+	const message = toHostedQueuedUserMessage(claimed);
+	expect(message.parts).toEqual([file]);
+	await asOwner.mutation(
+		api.assistantQueuedMessageAcceptances.acceptSteeredUserMessage,
+		{
+			...scope,
+			runId: run._id,
+			assistantMessageId: run.assistantMessageId,
+			queuedMessageId: claimed._id,
+			claimVersion: claimed.claimVersion,
+			projectId: null,
+			settings: DEFAULT_CHAT_SETTINGS,
+			message: {
+				id: message.id,
+				role: "user" as const,
+				text: "",
+				createdAt: Date.now(),
+				partsJson: JSON.stringify(message.parts),
+			},
+		},
+	);
+	expect(await t.run((ctx) => ctx.db.get(queued._id))).toBeNull();
+});

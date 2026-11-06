@@ -1,14 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import {
-	MessageScroller,
-	MessageScrollerProvider,
-	MessageScrollerViewport,
-} from "@workspace/ui/components/message-scroller";
 import { TooltipProvider } from "@workspace/ui/components/tooltip";
 import type { UIMessage } from "ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { ChatMessageListContent } from "@/components/chat/message-list";
+import { ChatThreadTestFrame } from "./helpers/chat-thread-test-frame";
 
 const artifactUrl = "https://files.example.test/generated-report.docx";
 const refreshedArtifactUrl = `${artifactUrl}?signature=refreshed`;
@@ -67,13 +63,9 @@ const generatedArtifactMessage: UIMessage = {
 const renderMessage = () =>
 	render(
 		<TooltipProvider>
-			<MessageScrollerProvider autoScroll>
-				<MessageScroller>
-					<MessageScrollerViewport>
-						<ChatMessageListContent messages={[generatedArtifactMessage]} />
-					</MessageScrollerViewport>
-				</MessageScroller>
-			</MessageScrollerProvider>
+			<ChatThreadTestFrame>
+				<ChatMessageListContent messages={[generatedArtifactMessage]} />
+			</ChatThreadTestFrame>
 		</TooltipProvider>,
 	);
 

@@ -29,7 +29,6 @@ export type ChatRequestBody = {
 		text?: string;
 	};
 	continueRunId?: unknown;
-	interruptActiveRun?: boolean;
 	replayQueuedMessageId?: unknown;
 	replayQueuedMessageStatus?: unknown;
 	steerQueuedMessageId?: unknown;

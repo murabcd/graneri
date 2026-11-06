@@ -36,7 +36,7 @@ import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 const QUEUED_FOLLOW_UP_PREFIX_PATTERN = /^queued\s+follow-up:\s*/i;
 
 export type QueuedFollowUpBarItem = {
-	actionLabel: "Retry" | "Steer" | null;
+	actionLabel: "Retry" | "Steer" | "Send now" | null;
 	helpText?: string;
 	id: string;
 	isActionDisabled: boolean;
@@ -198,22 +198,24 @@ function SortableQueuedFollowUpRow({
 	} = attributes;
 	const handleKeyDown = React.useCallback(
 		(event: React.KeyboardEvent<HTMLDivElement>) => {
-			if (event.defaultPrevented) {
+			if (event.defaultPrevented || event.target !== event.currentTarget) {
 				return;
 			}
 
-			if (event.key === "ArrowUp") {
+			if (!isDragging && event.key === "ArrowUp") {
 				event.preventDefault();
 				onMove(queuedFollowUp.id, "up");
 				return;
 			}
 
-			if (event.key === "ArrowDown") {
+			if (!isDragging && event.key === "ArrowDown") {
 				event.preventDefault();
 				onMove(queuedFollowUp.id, "down");
+				return;
 			}
+			listeners?.onKeyDown?.(event);
 		},
-		[onMove, queuedFollowUp.id],
+		[isDragging, listeners, onMove, queuedFollowUp.id],
 	);
 	const stopActionPointerDown = React.useCallback(
 		(event: React.PointerEvent<HTMLButtonElement>) => {
@@ -233,24 +235,42 @@ function SortableQueuedFollowUpRow({
 			tabIndex={sortableTabIndex}
 			role="option"
 			aria-selected="false"
-			onKeyDown={handleKeyDown}
 			{...sortableAttributes}
 			{...listeners}
+			onKeyDown={handleKeyDown}
 		>
 			<div className="flex min-w-0 items-center gap-3 text-muted-foreground">
 				<CornerDownRight
 					data-slot="queued-follow-up-icon"
-					className="size-[18px] shrink-0 text-amber-500"
+					className={cn(
+						"size-[18px] shrink-0",
+						queuedFollowUp.pauseReason === "failed"
+							? "text-destructive"
+							: "text-amber-500",
+					)}
 					aria-hidden="true"
 				/>
-				<p className="flex min-w-0 items-center gap-3">
-					<span className="shrink-0 font-medium text-foreground">
-						{queuedFollowUp.pauseReason === "failed"
-							? "This queued message could not be sent"
-							: queuedFollowUp.statusLabel}
-					</span>
-					<span className="min-w-0 truncate">{displayText}</span>
-				</p>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<p className="flex min-w-0 items-center gap-3">
+							<span className="shrink-0 font-medium text-foreground">
+								{queuedFollowUp.statusLabel}
+							</span>
+							<span className="min-w-0 truncate">{displayText}</span>
+						</p>
+					</TooltipTrigger>
+					<TooltipContent className="max-w-sm whitespace-pre-wrap">
+						{queuedFollowUp.pauseReason === "failed" ? (
+							<>
+								This queued message could not be sent.
+								<br />
+								Retry, edit, or delete it to continue the queue.
+							</>
+						) : (
+							displayText
+						)}
+					</TooltipContent>
+				</Tooltip>
 			</div>
 			<div className="flex shrink-0 items-center gap-1">
 				<QueuedFollowUpPrimaryAction
@@ -277,13 +297,8 @@ function SortableQueuedFollowUpRow({
 	);
 }
 
-const getQueuedActionText = (queuedFollowUp: QueuedFollowUpBarItem) => {
-	if (!queuedFollowUp.isSendingNow) {
-		return queuedFollowUp.actionLabel;
-	}
-
-	return queuedFollowUp.actionLabel === "Steer" ? "Steering" : "Retrying";
-};
+const getQueuedActionText = (queuedFollowUp: QueuedFollowUpBarItem) =>
+	queuedFollowUp.isSendingNow ? "Sending" : queuedFollowUp.actionLabel;
 
 const getQueuedActionHelpText = (queuedFollowUp: QueuedFollowUpBarItem) => {
 	if (queuedFollowUp.helpText) {
@@ -294,7 +309,7 @@ const getQueuedActionHelpText = (queuedFollowUp: QueuedFollowUpBarItem) => {
 	}
 
 	return queuedFollowUp.actionLabel === "Steer"
-		? "Guide the active response with this message"
+		? "Submit without interrupting the model"
 		: "Send this message";
 };
 
@@ -348,19 +363,19 @@ function QueuedFollowUpMenu({
 					size="icon-sm"
 					onPointerDown={onPointerDown}
 					className="rounded-full text-muted-foreground"
-					aria-label="More queued message actions"
+					aria-label="Queued message actions"
 				>
 					<Ellipsis className="size-4" aria-hidden="true" />
 				</InputGroupButton>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align="end"
-				className="w-36"
+				className="w-48"
 				onPointerDown={(event) => event.stopPropagation()}
 			>
 				<DropdownMenuItem onClick={queuedFollowUp.onEdit}>
 					<Pencil className="size-4" aria-hidden="true" />
-					Edit
+					Edit message
 				</DropdownMenuItem>
 				<DropdownMenuItem
 					disabled={queuedFollowUp.isUpdatingFollowUpBehavior}
@@ -369,7 +384,7 @@ function QueuedFollowUpMenu({
 					}
 				>
 					<CornerDownRight className="size-4" aria-hidden="true" />
-					{isQueueingEnabled ? "Turn off" : "Turn on"}
+					{isQueueingEnabled ? "Turn off queueing" : "Turn on queueing"}
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>

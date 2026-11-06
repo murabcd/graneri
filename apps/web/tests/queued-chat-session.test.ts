@@ -7,6 +7,8 @@ import {
 } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { appendLocalOptimisticChatMessages } from "../src/lib/chat-message-state";
+import { sendQueuedChatMessage } from "../src/lib/chat-send";
 import { createQueuedChatSession } from "../src/lib/queued-chat-session";
 import {
 	getQueuedChatSession,
@@ -40,9 +42,9 @@ const environment = () => ({
 	resolveConvexToken: vi
 		.fn<() => Promise<string | null>>()
 		.mockResolvedValue("token"),
+	removeSentMessage: vi.fn<(messageId: string) => void>(),
 	sendMessage: vi.fn().mockResolvedValue(undefined),
 	setLatestRequestBody: vi.fn(),
-	steerMessageIds: ["assistant-1"],
 });
 
 const deferred = <T>() => {
@@ -141,6 +143,43 @@ describe("queued chat session", () => {
 		expect(env.sendMessage).toHaveBeenCalledOnce();
 	});
 
+	it("keeps a late steer visible through replay and reconciles it by durable identity", async () => {
+		const session = createQueuedChatSession("workspace-1:chat-1");
+		const env = environment();
+		await expect(
+			session.send(
+				{
+					type: "steer",
+					origin: "manual",
+					queuedMessage,
+					runId: queuedMessage.runId,
+				},
+				env,
+			),
+		).resolves.toEqual({ status: "requeued" });
+		const pending = [...session.getSnapshot().pendingMessages.values()];
+		expect(pending).toHaveLength(1);
+		expect(pending[0].id).toBe(queuedMessage.messageId);
+		// The visible SDK has already reseeded from saved history, while the
+		// independent dispatcher is still preparing the replay.
+		const savedReply: UIMessage = {
+			id: "assistant-1",
+			role: "assistant",
+			parts: [{ type: "text", text: "Reply" }],
+		};
+		expect(
+			appendLocalOptimisticChatMessages({
+				displayMessages: [savedReply],
+				localOptimisticMessages: pending,
+			}).map((message) => message.id),
+		).toEqual(["assistant-1", queuedMessage.messageId]);
+		session.accept({ queuedMessageId: queuedMessage._id, type: "steer" });
+		session.reconcileAccepted([]);
+		expect(session.getSnapshot().pendingMessages.size).toBe(1);
+		session.reconcilePersistedMessages(pending);
+		expect(session.getSnapshot().pendingMessages.size).toBe(0);
+	});
+
 	it("retains acceptance after reactive rows disappear and the response body fails", async () => {
 		const session = createQueuedChatSession("workspace-1:chat-1");
 		const env = environment();
@@ -160,7 +199,7 @@ describe("queued chat session", () => {
 				env,
 			),
 		).resolves.toMatchObject({ status: "failed", accepted: true });
-		expect(session.getSnapshot().steerMessageIds.has("assistant-1")).toBe(true);
+		expect(session.getSnapshot().pendingMessages.size).toBe(1);
 	});
 
 	it("does not release a newer send when an accepted response fails", async () => {
@@ -220,7 +259,7 @@ describe("queued chat session", () => {
 				env,
 			),
 		).resolves.toMatchObject({ status: "failed", accepted: false });
-		expect(session.getSnapshot().steerMessageIds.size).toBe(0);
+		expect(session.getSnapshot().pendingMessages.size).toBe(0);
 	});
 
 	it("does not send or accept a request after its scope disconnects", async () => {
@@ -260,11 +299,13 @@ describe("queued chat session", () => {
 	it("keeps unaccepted input recoverable when AI SDK captures a transport error", async () => {
 		const session = createQueuedChatSession("workspace-1:chat-1");
 		const chat = createFailingAiSdkChat();
-		await session.send(replay, {
+		const result = await session.send(replay, {
 			...environment(),
-			sendMessage: chat.sendMessage,
+			sendMessage: (...args) => sendQueuedChatMessage(chat, ...args),
 		});
-		expect(chat.error).toBeInstanceOf(TypeError);
+		expect(result.status).toBe("failed");
+		expect(session.getSnapshot().pendingMessages.size).toBe(0);
+		expect(chat.error).toBeUndefined();
 		expect(session.getSnapshot().acceptedIds.size).toBe(0);
 		expect(session.getSnapshot().isReplayPending).toBe(false);
 		expect(session.getSnapshot().sending).toBeNull();

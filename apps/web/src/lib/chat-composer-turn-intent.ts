@@ -1,7 +1,10 @@
 import type { ChatMessageMetadata } from "@workspace/ai/chat-message-metadata";
 import type { LocalCapabilitySession } from "@workspace/ai/local-capability-session";
 import type { ChatAttachment } from "@/components/ai-elements/file-attachment-utils";
-import type { ChatRequestBody } from "@/lib/chat-request-preparation";
+import type {
+	ChatRequestBody,
+	TurnRequestBody,
+} from "@/lib/chat-request-preparation";
 import type { SubmitChatTurnResult } from "@/lib/chat-submit-session";
 import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 
@@ -13,7 +16,7 @@ type PreparedComposerTurn = {
 
 type RequestPrepared = (args: {
 	localCapabilitySession: LocalCapabilitySession | null;
-	requestBody: ChatRequestBody;
+	requestBody: TurnRequestBody;
 }) => void;
 
 type SubmitComposerTurn = (

@@ -1,7 +1,10 @@
 import type { ChatSettings } from "@workspace/ai/chat-settings";
+import { isConvexErrorCode } from "@workspace/ai/convex-error";
 import {
 	getHostedChatReplayAcceptanceHeaders,
 	getHostedChatSteerAcceptanceHeaders,
+} from "@workspace/ai/hosted-chat-response-headers";
+import {
 	type HostedChatTurnIntent,
 	toHostedStoredMessage,
 	validateHostedChatActiveRunPolicy,
@@ -79,6 +82,12 @@ type HostedChatTurnPersistence = {
 	saveMessage: MutationCommand<typeof api.chats.saveMessage>;
 	startBackgroundRun: MutationCall<typeof api.assistantRunBackground.start>;
 };
+
+// The run finished, failed, or moved to another generation between the steer
+// preflight, claim, or acceptance.
+export const isRunNoLongerSteerable = (error: unknown) =>
+	isConvexErrorCode(error, "INVALID_ASSISTANT_RUN_TRANSITION") ||
+	isConvexErrorCode(error, "ASSISTANT_RUN_NOT_ACTIVE");
 
 export const createHostedChatTurnPersistence = (
 	client: ConvexHttpClient,
@@ -169,6 +178,9 @@ export type HostedChatTurnAcceptanceFailure =
 			isQueuedAccept: boolean;
 	  }
 	| { type: "claimed_queue_release_failed" }
+	// The run stopped accepting input before the steer reached it; the claim
+	// was released, so the message stays queued and drains as the next turn.
+	| { type: "steer_run_ended" }
 	| { type: "queued_acceptance_status_lookup"; error: unknown }
 	| {
 			type: "ai_admission_reservation_missing";
@@ -535,6 +547,12 @@ export const acceptHostedChatTurn = async ({
 							error: result.failure.error,
 						},
 					};
+				}
+				if (
+					turnIntent.type === "steer" &&
+					isRunNoLongerSteerable(result.failure.error)
+				) {
+					return { ok: false, failure: { type: "steer_run_ended" } };
 				}
 				return {
 					ok: false,

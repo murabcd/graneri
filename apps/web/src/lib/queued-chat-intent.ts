@@ -1,3 +1,4 @@
+import type { UIMessage } from "ai";
 import type { FunctionReturnType } from "convex/server";
 import { fromQueuedUserMessage } from "@/lib/chat-queue";
 import type { ChatRequestContext } from "@/lib/chat-request-preparation";
@@ -11,10 +12,8 @@ type AutomaticallyReplayableQueuedMessage = Extract<
 	QueuedMessage,
 	{ status: "queued" }
 >;
-type PreparedQueuedMessage = Awaited<ReturnType<typeof fromQueuedUserMessage>>;
-
 export type QueuedChatSendMessage = (
-	message: PreparedQueuedMessage["message"],
+	message: UIMessage & { messageId?: string },
 	options: { body: ChatRequestContext },
 ) => Promise<unknown>;
 

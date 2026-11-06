@@ -1,4 +1,6 @@
 import type { UIMessage } from "ai";
+import type { HostedStreamSubscription } from "./hosted-chat-stream-broadcast.mjs";
+import type { HostedStreamPosition } from "./hosted-chat-stream-resume.mjs";
 import type { HostedTurnInputBuffer } from "./hosted-chat-turn-input-buffer.mjs";
 
 export declare const HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS = 250;
@@ -215,7 +217,10 @@ export type HostedActiveStreamSession<
 			messageId: string;
 		}>;
 	};
-	subscribe<Chunk extends { type: string }>(): ReadableStream<Chunk>;
+	readonly streamId: string;
+	subscribe<Chunk extends { type: string }>(
+		position: HostedStreamPosition,
+	): HostedStreamSubscription<Chunk>;
 	takePendingSteeredUserMessages(stepNumber: number): UIMessage[];
 	takeSteeredUserMessageGenerationBoundary(): {
 		consumed: Array<{ input: UIMessage[]; stepNumber: number }>;

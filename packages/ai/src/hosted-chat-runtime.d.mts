@@ -3,20 +3,8 @@ import type { ChatMode } from "./chat-mode.mjs";
 import type { ProjectContext } from "./note-tools.mjs";
 import type { StoredUiMessageRole } from "./ui-message-codec.mjs";
 
-export declare const hostedChatSteerAcceptedHeader: "X-Graneri-Steer-Accepted";
-export declare const hostedChatReplayAcceptedHeader: "X-Graneri-Replay-Accepted";
-export declare const hostedChatSteerTurnIdHeader: "X-Graneri-Turn-Id";
-export declare const hostedChatSteerQueuedMessageIdHeader: "X-Graneri-Queued-Message-Id";
-export declare const hostedChatReplayQueuedMessageIdHeader: "X-Graneri-Replay-Queued-Message-Id";
 export declare const HOSTED_CHAT_INPUT_EMPTY_ERROR_CODE: "input_empty";
 export declare const HOSTED_CHAT_CONVEX_DEPLOYMENT_OUT_OF_SYNC_ERROR_CODE: "convex_deployment_out_of_sync";
-export declare const getHostedChatSteerAcceptanceHeaders: (args: {
-	queuedMessageId: string;
-	turnId: string;
-}) => Record<string, string>;
-export declare const getHostedChatReplayAcceptanceHeaders: (args: {
-	queuedMessageId: string;
-}) => Record<string, string>;
 export declare const getHostedChatConvexRouteError: (error: unknown) => null | {
 	error: string;
 	errorCode: string;

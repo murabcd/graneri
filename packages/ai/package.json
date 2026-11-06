@@ -113,9 +113,17 @@
       "types": "./src/hosted-chat-http.d.mts",
       "import": "./src/hosted-chat-http.mjs"
     },
+    "./hosted-chat-response-headers": {
+      "types": "./src/hosted-chat-response-headers.d.mts",
+      "import": "./src/hosted-chat-response-headers.mjs"
+    },
     "./hosted-chat-runtime": {
       "types": "./src/hosted-chat-runtime.d.mts",
       "import": "./src/hosted-chat-runtime.mjs"
+    },
+    "./hosted-chat-stream-resume": {
+      "types": "./src/hosted-chat-stream-resume.d.mts",
+      "import": "./src/hosted-chat-stream-resume.mjs"
     },
     "./hosted-chat-turn": {
       "types": "./src/hosted-chat-turn.d.mts",

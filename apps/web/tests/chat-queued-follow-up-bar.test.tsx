@@ -30,6 +30,43 @@ const createQueuedFollowUp = (
 describe("chat queued follow-up bar", () => {
 	afterEach(cleanup);
 
+	it("moves a focused row with arrow keys without moving rows from action buttons", async () => {
+		const user = userEvent.setup();
+		const onReorder = vi.fn();
+		render(
+			<TooltipProvider>
+				<ChatQueuedFollowUpBar
+					onReorder={onReorder}
+					queuedFollowUps={[
+						createQueuedFollowUp({ id: "first", text: "First" }),
+						createQueuedFollowUp({ id: "second", text: "Second" }),
+					]}
+				/>
+			</TooltipProvider>,
+		);
+		const rows = screen.getAllByRole("option");
+		rows[1]?.focus();
+		await user.keyboard("{ArrowUp}");
+		expect(onReorder).toHaveBeenLastCalledWith(["second", "first"]);
+		rows[0]?.focus();
+		await user.keyboard("{ArrowDown}");
+		expect(onReorder).toHaveBeenCalledTimes(2);
+		expect(onReorder).toHaveBeenLastCalledWith(["second", "first"]);
+		await user.keyboard("{ArrowUp}");
+		expect(onReorder).toHaveBeenCalledTimes(2);
+		screen
+			.getAllByRole("button", { name: "Delete queued message" })[0]
+			?.focus();
+		await user.keyboard("{ArrowDown}");
+		expect(onReorder).toHaveBeenCalledTimes(2);
+		rows[0]?.focus();
+		await user.keyboard(" ");
+		expect(rows[0]?.getAttribute("aria-pressed")).toBe("true");
+		await user.keyboard("{Escape}");
+		expect(rows[0]?.getAttribute("aria-pressed")).toBeNull();
+		expect(onReorder).toHaveBeenCalledTimes(2);
+	});
+
 	it("renders paused rows without a separate interruption banner", async () => {
 		const user = userEvent.setup();
 		const interruptedFollowUp = createQueuedFollowUp({
@@ -53,22 +90,22 @@ describe("chat queued follow-up bar", () => {
 			screen.queryByText("Queue paused because you interrupted"),
 		).toBeNull();
 		expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
-		expect(
-			screen.getByText("This queued message could not be sent"),
-		).not.toBeNull();
+		expect(screen.getAllByText("Paused")).toHaveLength(2);
 		expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
 		expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
-		expect(screen.queryByText("Turn off")).toBeNull();
+		expect(screen.queryByText("Turn off queueing")).toBeNull();
 		expect(
 			screen.getAllByRole("button", { name: "Delete queued message" }),
 		).toHaveLength(2);
 
 		await user.click(
 			screen.getAllByRole("button", {
-				name: "More queued message actions",
+				name: "Queued message actions",
 			})[0] as HTMLElement,
 		);
-		await user.click(screen.getByRole("menuitem", { name: "Turn off" }));
+		await user.click(
+			screen.getByRole("menuitem", { name: "Turn off queueing" }),
+		);
 		expect(interruptedFollowUp.onDelete).not.toHaveBeenCalled();
 		expect(interruptedFollowUp.onFollowUpBehaviorChange).toHaveBeenCalledWith(
 			"steer",
@@ -85,9 +122,11 @@ describe("chat queued follow-up bar", () => {
 		);
 
 		await user.click(
-			screen.getByRole("button", { name: "More queued message actions" }),
+			screen.getByRole("button", { name: "Queued message actions" }),
 		);
-		await user.click(screen.getByRole("menuitem", { name: "Turn on" }));
+		await user.click(
+			screen.getByRole("menuitem", { name: "Turn on queueing" }),
+		);
 
 		expect(queuedFollowUp.onDelete).not.toHaveBeenCalled();
 		expect(queuedFollowUp.onFollowUpBehaviorChange).toHaveBeenCalledWith(

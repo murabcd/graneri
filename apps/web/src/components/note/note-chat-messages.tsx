@@ -1,14 +1,15 @@
-import {
-	MessageScroller,
-	MessageScrollerButton,
-	MessageScrollerProvider,
-	MessageScrollerViewport,
-} from "@workspace/ui/components/message-scroller";
 import type { UIMessage } from "ai";
 import { cn } from "cn";
 import { Plus } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
+import {
+	ChatThreadJumpButton,
+	ChatThreadScroller,
+	ChatThreadSpacer,
+	ChatThreadTranscript,
+	ChatThreadViewport,
+} from "@/components/chat/chat-thread-scroller";
 import {
 	AssistantMessageActions,
 	MessageActionButton,
@@ -20,6 +21,7 @@ import {
 	type ChatMessageActionContext,
 	ChatMessageListContent,
 } from "@/components/chat/message-list";
+import type { ChatReconnectState } from "@/hooks/use-chat-reply-delivery";
 import { NOTE_POPOVER_SCROLLER_BUTTON_CLASS } from "./note-popover-scroll";
 
 type NoteChatHistoryPagination =
@@ -35,6 +37,7 @@ const COMPLETE_CHAT_HISTORY: NoteChatHistoryPagination = {
 
 export type NoteChatMessagesProps = {
 	chatError: Error | undefined;
+	chatId: string | null;
 	chatMessages: UIMessage[];
 	compactionActivity?: ChatCompactionActivity | null;
 	disableAddToNote: boolean;
@@ -42,16 +45,20 @@ export type NoteChatMessagesProps = {
 	historyPagination?: NoteChatHistoryPagination;
 	historyMarkerState?: ChatHistoryMarkerState;
 	isChatLoading: boolean;
+	latestSentMessageId: string | null;
 	onAddMessageToNote?: (text: string) => Promise<void> | void;
 	onDeleteMessage?: (messageId: string) => void;
 	onEditMessage?: (message: UIMessage) => void;
 	onForkMessage?: (messageId: string) => void;
 	onRegenerateMessage?: (messageId: string) => void;
+	onRetry?: () => Promise<void>;
 	streamingMessageIds?: ReadonlySet<string>;
+	reconnectState?: ChatReconnectState;
 };
 
 export default function NoteChatMessages({
 	chatError,
+	chatId,
 	chatMessages,
 	compactionActivity,
 	disableAddToNote,
@@ -59,12 +66,15 @@ export default function NoteChatMessages({
 	historyPagination = COMPLETE_CHAT_HISTORY,
 	historyMarkerState,
 	isChatLoading,
+	latestSentMessageId,
 	onAddMessageToNote,
 	onDeleteMessage,
 	onEditMessage,
 	onForkMessage,
 	onRegenerateMessage,
+	onRetry,
 	streamingMessageIds,
+	reconnectState,
 }: NoteChatMessagesProps) {
 	const hasEarlierMessages = historyPagination.status !== "complete";
 	const isLoadingEarlierMessages = historyPagination.status === "loading";
@@ -113,37 +123,44 @@ export default function NoteChatMessages({
 	);
 
 	return (
-		<MessageScrollerProvider defaultScrollPosition="last-anchor">
-			<MessageScroller className="min-h-0 flex-1">
-				<MessageScrollerViewport
-					className={cn(
-						"flex min-h-full flex-col gap-4 pr-4 pb-2",
-						disablePadding && "px-2",
-					)}
+		<ChatThreadScroller
+			key={chatId ?? undefined}
+			hasError={Boolean(chatError)}
+			isResponding={isChatLoading}
+			sentMessageId={latestSentMessageId}
+			threadKey={chatId ?? undefined}
+		>
+			<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+				<ChatThreadViewport
+					className={cn("pr-4 pb-2", disablePadding && "px-2")}
 				>
-					<ChatMessageListContent
-						compactionActivity={compactionActivity}
-						error={chatError}
-						hasEarlierMessages={hasEarlierMessages}
-						historyMarkerState={historyMarkerState}
-						isLoading={isChatLoading}
-						isLoadingEarlierMessages={isLoadingEarlierMessages}
-						messages={chatMessages}
-						onLoadEarlierMessages={onLoadEarlierMessages}
-						turnClassName={getTurnClassName}
-						renderAssistantActions={renderAssistantActions}
-						renderUserActions={renderUserActions}
-						streamingMessageIds={streamingMessageIds}
-					/>
-				</MessageScrollerViewport>
+					<ChatThreadTranscript>
+						<ChatMessageListContent
+							compactionActivity={compactionActivity}
+							error={chatError}
+							hasEarlierMessages={hasEarlierMessages}
+							historyMarkerState={historyMarkerState}
+							isLoading={isChatLoading}
+							isLoadingEarlierMessages={isLoadingEarlierMessages}
+							messages={chatMessages}
+							onLoadEarlierMessages={onLoadEarlierMessages}
+							turnClassName={getTurnClassName}
+							renderAssistantActions={renderAssistantActions}
+							renderUserActions={renderUserActions}
+							streamingMessageIds={streamingMessageIds}
+							reconnectState={reconnectState}
+							onRetry={onRetry}
+						/>
+					</ChatThreadTranscript>
+					<ChatThreadSpacer />
+				</ChatThreadViewport>
 				{chatMessages.length > 0 ? (
-					<MessageScrollerButton
-						aria-label="Scroll to latest messages"
+					<ChatThreadJumpButton
 						className={NOTE_POPOVER_SCROLLER_BUTTON_CLASS}
 					/>
 				) : null}
-			</MessageScroller>
-		</MessageScrollerProvider>
+			</div>
+		</ChatThreadScroller>
 	);
 }
 

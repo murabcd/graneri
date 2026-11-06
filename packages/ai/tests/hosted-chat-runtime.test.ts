@@ -636,6 +636,20 @@ describe("hosted chat route contract", () => {
 				text: "   ",
 			}),
 		).toThrow("Queued chat message cannot be empty.");
+		const file = {
+			filename: "a.txt",
+			mediaType: "text/plain",
+			providerMetadata: { graneri: { sizeBytes: 1, storageId: "storage-a" } },
+			type: "file",
+			url: "https://files.test/a",
+		};
+		expect(
+			toHostedQueuedUserMessage({
+				filesJson: JSON.stringify([file]),
+				messageId: "queued-message-files",
+				text: "",
+			}).parts,
+		).toEqual([file]);
 	});
 
 	it("prepares edited hosted chat branches from stored snapshots", () => {

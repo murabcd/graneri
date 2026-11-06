@@ -1,67 +1,61 @@
-import { cleanup, render } from "@testing-library/react";
-import {
-	MessageScroller,
-	MessageScrollerContent,
-	MessageScrollerItem,
-	MessageScrollerProvider,
-	MessageScrollerViewport,
-} from "@workspace/ui/components/message-scroller";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import type { UIMessage } from "ai";
 import * as React from "react";
-import {
-	afterAll,
-	afterEach,
-	beforeEach,
-	describe,
-	expect,
-	it,
-	vi,
-} from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ChatMessageSearchNavigator } from "../src/components/chat/chat-message-search";
 import { getChatSearchMatches } from "../src/components/chat/chat-message-search-matches";
+import {
+	ChatThreadItem,
+	ChatThreadScroller,
+	ChatThreadSpacer,
+	ChatThreadTranscript,
+	ChatThreadViewport,
+} from "../src/components/chat/chat-thread-scroller";
 
-const originalScrollToDescriptor = Object.getOwnPropertyDescriptor(
-	HTMLElement.prototype,
-	"scrollTo",
-);
-const scrollTo = vi.fn();
+const getViewport = () => {
+	const viewport = document.querySelector<HTMLElement>(
+		'[data-slot="chat-thread-viewport"]',
+	);
+	if (!viewport) throw new Error("Missing chat thread viewport.");
+	return viewport;
+};
 
 function NavigatorFixture({ scrollerId }: { scrollerId: string | null }) {
-	const itemRef = React.useRef<HTMLDivElement>(null);
-	const viewportRef = React.useRef<HTMLDivElement>(null);
-
 	React.useLayoutEffect(() => {
-		const item = itemRef.current;
-		const viewport = viewportRef.current;
-		if (!item || !viewport) {
-			return;
-		}
-
-		Object.defineProperty(viewport, "clientHeight", {
-			configurable: true,
-			value: 200,
+		const viewport = getViewport();
+		const item = document.querySelector<HTMLElement>(
+			'[data-message-id="turn-1"]',
+		);
+		if (!item) return;
+		Object.defineProperties(viewport, {
+			clientHeight: { configurable: true, value: 200 },
+			scrollHeight: { configurable: true, value: 1000 },
 		});
 		viewport.getBoundingClientRect = () => createRect({ height: 200, top: 0 });
-		item.getBoundingClientRect = () => createRect({ height: 50, top: 300 });
-
-		if (scrollerId) {
-			viewport.scrollTop = 100;
-		}
-	}, [scrollerId]);
+		item.getBoundingClientRect = () =>
+			createRect({ height: 50, top: 400 - viewport.scrollTop });
+		Object.defineProperty(item, "offsetHeight", {
+			configurable: true,
+			value: 50,
+		});
+	}, []);
 
 	return (
-		<MessageScrollerProvider defaultScrollPosition="start">
+		<ChatThreadScroller
+			hasError={false}
+			isResponding={false}
+			sentMessageId={null}
+		>
 			<ChatMessageSearchNavigator scrollerId={scrollerId} />
-			<MessageScroller>
-				<MessageScrollerViewport ref={viewportRef}>
-					<MessageScrollerContent>
-						<MessageScrollerItem ref={itemRef} messageId="turn-1">
-							<p>Search result</p>
-						</MessageScrollerItem>
-					</MessageScrollerContent>
-				</MessageScrollerViewport>
-			</MessageScroller>
-		</MessageScrollerProvider>
+			<ChatThreadViewport>
+				<ChatThreadTranscript>
+					<ChatThreadItem messageId="turn-1">
+						<p>Search result</p>
+					</ChatThreadItem>
+				</ChatThreadTranscript>
+				<ChatThreadSpacer />
+			</ChatThreadViewport>
+		</ChatThreadScroller>
 	);
 }
 
@@ -112,40 +106,16 @@ describe("getChatSearchMatches", () => {
 });
 
 describe("ChatMessageSearchNavigator", () => {
-	beforeEach(() => {
-		scrollTo.mockClear();
-		Object.defineProperty(HTMLElement.prototype, "scrollTo", {
-			configurable: true,
-			value: scrollTo,
-			writable: true,
-		});
-	});
-
 	afterEach(() => {
 		cleanup();
 	});
 
-	afterAll(() => {
-		if (originalScrollToDescriptor) {
-			Object.defineProperty(
-				HTMLElement.prototype,
-				"scrollTo",
-				originalScrollToDescriptor,
-			);
-			return;
-		}
-
-		Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
-	});
-
-	it("uses MessageScroller to reveal the active search result", () => {
+	it("centers the active search result in the chat thread", async () => {
 		const view = renderNavigator(null);
-		scrollTo.mockClear();
+		getViewport().scrollTop = 100;
 		view.rerender(<NavigatorFixture scrollerId="turn-1" />);
 
-		expect(scrollTo).toHaveBeenCalledWith({
-			behavior: "smooth",
-			top: 325,
-		});
+		// Item content offset 400, height 50, viewport 200: centered at 325.
+		await waitFor(() => expect(getViewport().scrollTop).toBe(325));
 	});
 });

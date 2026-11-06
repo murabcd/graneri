@@ -1,6 +1,7 @@
 import type { ChatMessageMetadata } from "@workspace/ai/chat-message-metadata";
 import type { UIMessage } from "ai";
 import { isGeneratedQueuedMessageId } from "@/lib/chat-queue";
+import { getChatMessageTimestampMs } from "@/lib/chat-timestamp";
 
 const getMessageText = (message: UIMessage) =>
 	message.parts.map((part) => (part.type === "text" ? part.text : "")).join("");
@@ -89,19 +90,37 @@ export const normalizeChatMessages = (messages: UIMessage[]): UIMessage[] => {
 	return normalizedMessages;
 };
 
+const isAcceptedBeforeReply = (
+	message: UIMessage,
+	activeAssistantStartedAt: number | undefined,
+) => {
+	if (activeAssistantStartedAt === undefined) return false;
+	const acceptedAt = getChatMessageTimestampMs(message);
+	return acceptedAt !== null && acceptedAt <= activeAssistantStartedAt;
+};
+
 export const mergePersistedChatMessagesWithController = ({
 	activeAssistantMessage,
 	activeAssistantMessageId,
+	activeAssistantStartedAt,
 	controllerMessages,
-	persistedQueuedMessagePosition = "after-active",
 	persistedMessages,
 }: {
 	activeAssistantMessage?: UIMessage;
 	activeAssistantMessageId?: string | null;
+	// Order input against the current assistant generation, not the logical run.
+	activeAssistantStartedAt?: number;
 	controllerMessages: UIMessage[];
-	persistedQueuedMessagePosition?: "after-active" | "before-active";
 	persistedMessages: UIMessage[];
 }) => {
+	const activeControllerMessageIndex = controllerMessages.findIndex(
+		(message) => message.id === activeAssistantMessageId,
+	);
+	const controllerMessageIdsBeforeActive = new Set(
+		controllerMessages
+			.slice(0, Math.max(0, activeControllerMessageIndex))
+			.map((message) => message.id),
+	);
 	const persistedMessageIds = new Set<string>();
 	const persistedUserText = new Set<string>();
 	const baseMessages: UIMessage[] = [];
@@ -119,7 +138,9 @@ export const mergePersistedChatMessagesWithController = ({
 		if (
 			activeAssistantMessage &&
 			message.role === "user" &&
-			isGeneratedQueuedMessageId(message.id)
+			isGeneratedQueuedMessageId(message.id) &&
+			!isAcceptedBeforeReply(message, activeAssistantStartedAt) &&
+			!controllerMessageIdsBeforeActive.has(message.id)
 		) {
 			persistedQueuedMessagesAfterActive.push(message);
 			continue;
@@ -134,16 +155,7 @@ export const mergePersistedChatMessagesWithController = ({
 			(message.role !== "user" ||
 				!persistedUserText.has(getMessageText(message))),
 	);
-	const activeControllerMessageIndex = controllerMessages.findIndex(
-		(message) => message.id === activeAssistantMessageId,
-	);
-
 	if (activeControllerMessageIndex >= 0) {
-		const controllerMessageIdsBeforeActive = new Set(
-			controllerMessages
-				.slice(0, activeControllerMessageIndex)
-				.map((message) => message.id),
-		);
 		const controllerOnlyMessagesBeforeActive = controllerOnlyMessages.filter(
 			(message) => controllerMessageIdsBeforeActive.has(message.id),
 		);
@@ -154,27 +166,25 @@ export const mergePersistedChatMessagesWithController = ({
 		return normalizeChatMessages([
 			...baseMessages,
 			...controllerOnlyMessagesBeforeActive,
-			...(persistedQueuedMessagePosition === "before-active"
-				? persistedQueuedMessagesAfterActive
-				: []),
 			...(activeAssistantMessage ? [activeAssistantMessage] : []),
-			...(persistedQueuedMessagePosition === "after-active"
-				? persistedQueuedMessagesAfterActive
-				: []),
+			...persistedQueuedMessagesAfterActive,
 			...controllerOnlyMessagesAfterActive,
 		]);
 	}
 
+	// The active run's own prompt is saved with the run, so an unsaved user
+	// message was sent after the run started and belongs below its reply.
+	const unsavedFollowUps = activeAssistantMessage
+		? controllerOnlyMessages.filter((message) => message.role === "user")
+		: [];
 	return normalizeChatMessages([
 		...baseMessages,
-		...controllerOnlyMessages,
-		...(persistedQueuedMessagePosition === "before-active"
-			? persistedQueuedMessagesAfterActive
-			: []),
+		...controllerOnlyMessages.filter(
+			(message) => !activeAssistantMessage || message.role !== "user",
+		),
 		...(activeAssistantMessage ? [activeAssistantMessage] : []),
-		...(persistedQueuedMessagePosition === "after-active"
-			? persistedQueuedMessagesAfterActive
-			: []),
+		...persistedQueuedMessagesAfterActive,
+		...unsavedFollowUps,
 	]);
 };
 

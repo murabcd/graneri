@@ -1,3 +1,5 @@
+import type { UIMessage } from "ai";
+import { createChatUserMessage } from "./chat-message-state";
 import type { QueuedFollowUpMessage } from "./chat-queued-followups";
 import type { ChatRequestContext } from "./chat-request-preparation";
 import { logError } from "./logger";
@@ -31,15 +33,16 @@ export type QueuedChatSendIntent =
 	  };
 
 type SendEnvironment = {
+	signal?: AbortSignal;
 	hasMessageId: (messageId: string) => boolean;
+	removeSentMessage?: (messageId: string) => void;
 	resolveConvexToken: () => Promise<string | null>;
 	sendMessage: QueuedChatSendMessage;
 	setLatestRequestBody: (body: ChatRequestContext) => void;
-	steerMessageIds: readonly string[];
 };
 
 type SendResult =
-	| { status: "sent" | "busy" | "canceled" | "retry" }
+	| { status: "sent" | "busy" | "canceled" | "retry" | "requeued" }
 	| { status: "failed"; error: unknown; accepted: boolean };
 
 type SendOperation = {
@@ -50,9 +53,9 @@ type SendOperation = {
 
 type QueueSnapshot = {
 	acceptedIds: ReadonlySet<string>;
+	pendingMessages: ReadonlyMap<string, UIMessage>;
 	isReplayPending: boolean;
 	sending: { id: string; type: "automatic_replay" | "row_action" } | null;
-	steerMessageIds: ReadonlySet<string>;
 };
 
 // One instance coordinates all mounted consumers of a chat scope. Requests retain this owner,
@@ -71,9 +74,9 @@ export const createQueuedChatSession = (scopeKey: string) => {
 	const listeners = new Set<() => void>();
 	let snapshot: QueueSnapshot = {
 		acceptedIds: new Set(),
+		pendingMessages: new Map(),
 		isReplayPending: false,
 		sending: null,
-		steerMessageIds: new Set(),
 	};
 	const publish = (change: Partial<QueueSnapshot>) => {
 		snapshot = { ...snapshot, ...change };
@@ -83,6 +86,12 @@ export const createQueuedChatSession = (scopeKey: string) => {
 		if (pendingSend !== operation) return;
 		pendingSend = null;
 		publish({ sending: null });
+	};
+	const removePendingMessage = (id: string) => {
+		if (!snapshot.pendingMessages.has(id)) return;
+		const pendingMessages = new Map(snapshot.pendingMessages);
+		pendingMessages.delete(id);
+		publish({ pendingMessages });
 	};
 
 	return {
@@ -105,7 +114,11 @@ export const createQueuedChatSession = (scopeKey: string) => {
 				pendingSend = null;
 				replayHandoff = null;
 				replayVersion += 1;
-				publish({ sending: null, isReplayPending: false });
+				publish({
+					sending: null,
+					isReplayPending: false,
+					pendingMessages: new Map(),
+				});
 			};
 		},
 		observeRun: (runId: string | null) => {
@@ -125,12 +138,21 @@ export const createQueuedChatSession = (scopeKey: string) => {
 			if (snapshot.isReplayPending) publish({ isReplayPending: false });
 		},
 		reconcileAccepted: (messages: QueuedFollowUpMessage[]) => {
+			for (const message of messages) {
+				if (message.status === "paused") removePendingMessage(message._id);
+			}
 			const remaining = new Set<string>(messages.map((message) => message._id));
 			const acceptedIds = new Set(
 				[...snapshot.acceptedIds].filter((id) => remaining.has(id)),
 			);
 			if (acceptedIds.size !== snapshot.acceptedIds.size)
 				publish({ acceptedIds });
+		},
+		reconcilePersistedMessages: (messages: UIMessage[]) => {
+			const ids = new Set(messages.map((message) => message.id));
+			for (const [id, message] of snapshot.pendingMessages) {
+				if (ids.has(message.id)) removePendingMessage(id);
+			}
 		},
 		accept: ({ queuedMessageId, type }: QueuedChatAcceptance) => {
 			if (!connected) return;
@@ -169,7 +191,8 @@ export const createQueuedChatSession = (scopeKey: string) => {
 			intent: QueuedChatSendIntent,
 			environment: SendEnvironment,
 		): Promise<SendResult> => {
-			if (!connected) return { status: "canceled" };
+			if (!connected || environment.signal?.aborted)
+				return { status: "canceled" };
 			if (pendingSend) return { status: "busy" };
 			const operation: SendOperation = {
 				accepted: false,
@@ -188,10 +211,13 @@ export const createQueuedChatSession = (scopeKey: string) => {
 							: "row_action",
 				},
 			});
-			let steerStarted = false;
 			try {
 				const token = await environment.resolveConvexToken();
-				if (!connected || operations.get(id) !== operation)
+				if (
+					!connected ||
+					operations.get(id) !== operation ||
+					environment.signal?.aborted
+				)
 					return { status: "canceled" };
 				if (!token && intent.type === "replay" && intent.origin === "automatic")
 					return { status: "retry" };
@@ -207,31 +233,43 @@ export const createQueuedChatSession = (scopeKey: string) => {
 								activeRunId: intent.runId,
 							})
 						: await prepareQueuedReplayIntent({ ...prepare, ...intent });
-				if (!connected || operations.get(id) !== operation)
+				if (
+					!connected ||
+					operations.get(id) !== operation ||
+					environment.signal?.aborted
+				)
 					return { status: "canceled" };
 				environment.setLatestRequestBody(prepared.body);
+				const message = createChatUserMessage({
+					...prepared.message,
+					id: intent.queuedMessage.messageId,
+				});
+				publish({
+					pendingMessages: new Map([
+						...snapshot.pendingMessages,
+						[id, message],
+					]),
+				});
 				// Capture immediately before sending, not before asynchronous preparation.
 				operation.predecessor = lastObservedRunId;
 				operation.replayVersion = replayVersion;
-				if (intent.type === "steer") {
-					steerStarted = true;
-					publish({
-						steerMessageIds: new Set([
-							...snapshot.steerMessageIds,
-							...environment.steerMessageIds,
-						]),
-					});
+				await environment.sendMessage(
+					{ ...message, messageId: prepared.message.messageId },
+					{
+						body: prepared.body,
+					},
+				);
+				if (intent.type === "steer" && !operation.accepted) {
+					// The run ended before the steer reached it. The server kept the
+					// message queued, so it is sent as the next turn instead.
+					environment.removeSentMessage?.(message.id);
+					return { status: "requeued" };
 				}
-				await environment.sendMessage(prepared.message, {
-					body: prepared.body,
-				});
 				return { status: "sent" };
 			} catch (error) {
-				if (!operation.accepted && steerStarted) {
-					const steerMessageIds = new Set(snapshot.steerMessageIds);
-					for (const messageId of environment.steerMessageIds)
-						steerMessageIds.delete(messageId);
-					publish({ steerMessageIds });
+				if (!operation.accepted) {
+					removePendingMessage(id);
+					environment.removeSentMessage?.(intent.queuedMessage.messageId);
 				}
 				return { status: "failed", error, accepted: operation.accepted };
 			} finally {

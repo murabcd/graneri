@@ -5,10 +5,27 @@ import {
 	createHostedActiveStreamSession,
 	HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS,
 	HostedActiveChatStreamPersister,
+	type HostedActiveStreamSession,
 	pipeHostedActiveStreamText,
 } from "../src/hosted-chat-active-stream.mjs";
+import { HOSTED_STREAM_START_CURSOR } from "../src/hosted-chat-stream-resume.mjs";
 import type { HostedTurnInputBuffer } from "../src/hosted-chat-turn-input-buffer.mjs";
 import { createHostedTurnInputBuffer } from "../src/hosted-chat-turn-input-buffer.mjs";
+
+const subscribeFromStart = (session: {
+	subscribe: HostedActiveStreamSession["subscribe"];
+}) => {
+	const subscription = session.subscribe<{
+		type: string;
+		id?: string;
+		delta?: string;
+		value?: string;
+	}>(HOSTED_STREAM_START_CURSOR);
+	if (!subscription.ok) {
+		throw new Error(`Subscription failed: ${subscription.reason}`);
+	}
+	return subscription.stream;
+};
 
 const collectStream = async <T>(stream: ReadableStream<T>) => {
 	const reader = stream.getReader();
@@ -715,7 +732,7 @@ describe("hosted active chat stream", () => {
 
 		await session.start();
 		const originalStream = session.startBroadcast(source);
-		const reconnectStream = session.subscribe();
+		const reconnectStream = subscribeFromStart(session);
 		const [originalChunks, reconnectChunks] = await Promise.all([
 			collectStream(originalStream),
 			collectStream(reconnectStream),
@@ -769,7 +786,7 @@ describe("hosted active chat stream", () => {
 		});
 		await Promise.resolve();
 
-		const reconnectStream = session.subscribe();
+		const reconnectStream = subscribeFromStart(session);
 		sourceController?.enqueue({
 			type: "text-delta",
 			id: "text-1",
@@ -826,7 +843,7 @@ describe("hosted active chat stream", () => {
 
 		await session.start();
 		await collectStream(session.startBroadcast(source));
-		const replayedChunks = await collectStream(session.subscribe());
+		const replayedChunks = await collectStream(subscribeFromStart(session));
 
 		expect(replayedChunks).toEqual([
 			{ type: "text-start", id: "text-1" },

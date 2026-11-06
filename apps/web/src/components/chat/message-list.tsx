@@ -1,22 +1,23 @@
 import type { NoteReference } from "@workspace/ai/note-tools";
 import { Bubble, BubbleContent } from "@workspace/ui/components/bubble";
+import { Button } from "@workspace/ui/components/button";
 import {
 	Marker,
 	MarkerContent,
 	MarkerIcon,
 } from "@workspace/ui/components/marker";
-import { Message, MessageContent } from "@workspace/ui/components/message";
 import {
-	MessageScrollerContent,
-	MessageScrollerItem,
-	useMessageScrollerScrollable,
-} from "@workspace/ui/components/message-scroller";
+	Message,
+	MessageContent,
+	MessageFooter,
+} from "@workspace/ui/components/message";
 import type { UIMessage } from "ai";
 import { cn } from "cn";
 import {
 	CornerDownRight,
 	GitBranch,
 	LoaderCircle,
+	RefreshCcw,
 	Scissors,
 } from "lucide-react";
 import * as React from "react";
@@ -33,6 +34,11 @@ import {
 	ChatNoteCard,
 	ChatNoteReference,
 } from "@/components/chat/chat-note-reference";
+import { ChatReconnectMarker } from "@/components/chat/chat-reconnect-marker";
+import {
+	ChatThreadItem,
+	useChatThreadNearStart,
+} from "@/components/chat/chat-thread-scroller";
 import { CollapsibleMessageContent } from "@/components/chat/collapsible-message-content";
 import {
 	ASSISTANT_CHAT_CONTENT_CLASS,
@@ -41,12 +47,17 @@ import {
 } from "@/components/chat/message-layout";
 import { ChatRecipeReceipt } from "@/components/chat/recipe-receipt";
 import { useChatTurnPresentation } from "@/components/chat/use-chat-turn-presentation";
+import type { ChatReconnectState } from "@/hooks/use-chat-reply-delivery";
 import {
 	type AssistantActivityUnit,
 	getAssistantFinalText,
 } from "@/lib/assistant-turn-sequence";
 import { extractChatChartArtifacts } from "@/lib/chat-chart-artifact";
 import type { ChatMessageMention } from "@/lib/chat-composer-mentions";
+import {
+	CHAT_GENERIC_ERROR_MESSAGE,
+	getChatErrorDisplayMessage,
+} from "@/lib/chat-error-message";
 import {
 	extractMessageFileParts,
 	getChatMessageMetadata,
@@ -88,16 +99,17 @@ function ChatHistoryLoader({
 	isLoading: boolean;
 	onLoad: () => void;
 }) {
-	const { start: canScrollToEarlierMessages } = useMessageScrollerScrollable();
+	const isNearStart = useChatThreadNearStart();
 
 	React.useEffect(() => {
-		if (!canScrollToEarlierMessages && !isLoading) {
+		if (isNearStart && !isLoading) {
 			onLoad();
 		}
-	}, [canScrollToEarlierMessages, isLoading, onLoad]);
+	}, [isNearStart, isLoading, onLoad]);
 
 	return (
-		<MessageScrollerItem
+		<ChatThreadItem
+			anchorable={false}
 			aria-busy={isLoading}
 			aria-live="polite"
 			className="flex min-h-8 items-center justify-center py-2"
@@ -112,7 +124,7 @@ function ChatHistoryLoader({
 					<span className="sr-only">Loading earlier messages</span>
 				</>
 			) : null}
-		</MessageScrollerItem>
+		</ChatThreadItem>
 	);
 }
 
@@ -134,6 +146,8 @@ export function ChatMessageListContent({
 	renderUserActions,
 	onOpenNote,
 	streamingMessageIds,
+	reconnectState,
+	onRetry,
 }: {
 	messages: UIMessage[];
 	error?: Error;
@@ -154,40 +168,44 @@ export function ChatMessageListContent({
 	renderUserActions?: (context: ChatMessageActionContext) => React.ReactNode;
 	onOpenNote?: (note: NoteReference) => void;
 	streamingMessageIds?: ReadonlySet<string>;
+	reconnectState?: ChatReconnectState;
+	onRetry?: () => Promise<void>;
 }) {
-	const {
-		forcedStreamingMessageIds,
-		lastMessageId,
-		showAssistantBreathingSpace,
-		turns,
-	} = useChatTurnPresentation({
-		isLoading,
-		messages,
-		scrollAnchorUserMessages,
-		streamingMessageIds,
-	});
+	const { forcedStreamingMessageIds, lastMessageId, turns } =
+		useChatTurnPresentation({
+			isLoading,
+			messages,
+			scrollAnchorUserMessages,
+			streamingMessageIds,
+		});
 	return (
-		<MessageScrollerContent className={className}>
+		<div
+			data-slot="chat-message-list"
+			className={cn("flex flex-col gap-6", className)}
+		>
 			{historyMarkerState?.kind === "fork" ? (
-				<MessageScrollerItem messageId="chat-fork-marker">
+				<ChatThreadItem anchorable={false} messageId="chat-fork-marker">
 					<Marker className="py-2">
 						<MarkerIcon>
 							<GitBranch className="size-4" />
 						</MarkerIcon>
 						<MarkerContent>Forked from another chat</MarkerContent>
 					</Marker>
-				</MessageScrollerItem>
+				</ChatThreadItem>
 			) : null}
 			{historyMarkerState?.kind === "fork" &&
 			historyMarkerState.historyOmittedBefore &&
 			!hasEarlierMessages ? (
-				<MessageScrollerItem messageId="chat-fork-history-omitted-marker">
+				<ChatThreadItem
+					anchorable={false}
+					messageId="chat-fork-history-omitted-marker"
+				>
 					<Marker className="py-2" variant="separator">
 						<MarkerContent>
 							Earlier history was not copied into this fork.
 						</MarkerContent>
 					</Marker>
-				</MessageScrollerItem>
+				</ChatThreadItem>
 			) : null}
 			{hasEarlierMessages && onLoadEarlierMessages ? (
 				<ChatHistoryLoader
@@ -212,6 +230,9 @@ export function ChatMessageListContent({
 							scrollAnchor={scrollAnchorUserMessages && message.role === "user"}
 							streamingMessageIds={forcedStreamingMessageIds}
 							textContainerClassName={textContainerClassName}
+							hasResponseError={Boolean(error)}
+							failure={message.id === lastMessageId ? error : undefined}
+							onRetry={message.id === lastMessageId ? onRetry : undefined}
 						/>
 						{message.id === compactionActivity?.anchorMessageId ? (
 							<ConversationCompactionActivity activity={compactionActivity} />
@@ -220,7 +241,7 @@ export function ChatMessageListContent({
 				);
 
 				return (
-					<MessageScrollerItem
+					<ChatThreadItem
 						key={turn.messages[0].id}
 						messageId={turn.messages[0].id}
 						scrollAnchor={turn.scrollAnchor}
@@ -242,30 +263,68 @@ export function ChatMessageListContent({
 								{assistantMessages.map(renderRow)}
 							</div>
 						) : null}
-					</MessageScrollerItem>
+						{turn.isLastTurn && reconnectState ? (
+							<ChatReconnectMarker state={reconnectState} />
+						) : null}
+					</ChatThreadItem>
 				);
 			})}
 
-			{showAssistantBreathingSpace ? (
-				<MessageScrollerItem
-					aria-hidden="true"
-					className={cn(
-						"w-full",
-						isLoading ? "min-h-[max(140px,24vh)]" : "min-h-8",
-					)}
-					messageId="assistant-breathing-space"
-				/>
-			) : null}
-
-			{error ? (
-				<MessageScrollerItem
-					className={cn("text-sm text-destructive", errorClassName)}
+			{error && !lastMessageId ? (
+				<ChatThreadItem
+					anchorable={false}
+					className={errorClassName}
 					messageId="chat-error"
 				>
-					<p>{error.message}</p>
-				</MessageScrollerItem>
+					<ChatMessageFailure
+						error={error}
+						onRetry={onRetry}
+						author="assistant"
+					/>
+				</ChatThreadItem>
 			) : null}
-		</MessageScrollerContent>
+		</div>
+	);
+}
+
+// Why the latest message failed, in a footer under it: a short reason and
+// a Retry icon. A user message that failed with no readable reason just
+// failed to send.
+function ChatMessageFailure({
+	author,
+	error,
+	onRetry,
+}: {
+	author: UIMessage["role"];
+	error: Error;
+	onRetry?: () => Promise<void>;
+}) {
+	const [isRetrying, setIsRetrying] = React.useState(false);
+	const message = getChatErrorDisplayMessage(error);
+	const label =
+		author === "user" && message === CHAT_GENERIC_ERROR_MESSAGE
+			? "Failed to send"
+			: message;
+	return (
+		<MessageFooter role="alert" className="gap-2 text-pretty">
+			<span className="font-normal text-destructive">{label}</span>
+			{onRetry ? (
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					aria-label="Retry"
+					title="Retry"
+					disabled={isRetrying}
+					onClick={() => {
+						setIsRetrying(true);
+						void onRetry().finally(() => setIsRetrying(false));
+					}}
+				>
+					<RefreshCcw />
+				</Button>
+			) : null}
+		</MessageFooter>
 	);
 }
 
@@ -295,11 +354,13 @@ const getChatMessagePresentation = ({
 	lastMessageId,
 	message,
 	streamingMessageIds,
+	hasResponseError = false,
 }: {
 	isLoading?: boolean;
 	lastMessageId?: string;
 	message: UIMessage;
 	streamingMessageIds: ReadonlySet<string>;
+	hasResponseError?: boolean;
 }) => {
 	const fileParts = extractMessageFileParts(message);
 	const readNotes = extractReadNoteReferences(message);
@@ -315,14 +376,19 @@ const getChatMessagePresentation = ({
 			? getAssistantFinalText(message)
 			: getChatText(message);
 	const isInterruptedAssistantMessage =
-		message.role === "assistant" &&
-		(metadata?.interrupted === true || streamingMessageIds.has(message.id));
+		message.role === "assistant" && metadata?.interruptReason !== undefined;
 	const isStreamingAssistantMessage = Boolean(
 		message.role === "assistant" &&
 			!isInterruptedAssistantMessage &&
-			isLoading &&
-			message.id === lastMessageId,
+			(streamingMessageIds.has(message.id) ||
+				(isLoading && message.id === lastMessageId)),
 	);
+	// A reply the reader stopped keeps its text with no
+	// label; a failed one is labeled unless its inline error already shows.
+	const showsInterruptedStatus =
+		isInterruptedAssistantMessage &&
+		metadata?.interruptReason !== "stopped" &&
+		!(hasResponseError && message.id === lastMessageId);
 
 	return {
 		chartArtifacts,
@@ -333,6 +399,7 @@ const getChatMessagePresentation = ({
 		isInterruptedAssistantMessage,
 		isStreamingAssistantMessage,
 		metadata,
+		showsInterruptedStatus,
 		selectedRecipe,
 		timestamp: formatChatMessageTimestamp(getChatMessageTimestamp(message)),
 	};
@@ -425,9 +492,16 @@ const ChatMessageListItem = React.memo(function ChatMessageListItem({
 	scrollAnchor,
 	streamingMessageIds,
 	textContainerClassName,
+	hasResponseError,
+	failure,
+	onRetry,
 }: {
 	message: UIMessage;
 	isLoading?: boolean;
+	hasResponseError: boolean;
+	// Set on the latest message when its turn failed.
+	failure?: Error;
+	onRetry?: () => Promise<void>;
 	lastMessageId?: string;
 	renderAssistantActions?: (
 		context: ChatMessageActionContext,
@@ -439,6 +513,7 @@ const ChatMessageListItem = React.memo(function ChatMessageListItem({
 	textContainerClassName?: string;
 }) {
 	const presentation = getChatMessagePresentation({
+		hasResponseError,
 		isLoading,
 		lastMessageId,
 		message,
@@ -450,7 +525,8 @@ const ChatMessageListItem = React.memo(function ChatMessageListItem({
 		presentation.fileParts.length === 0 &&
 		presentation.chartArtifacts.length === 0 &&
 		presentation.readNotes.length === 0 &&
-		!presentation.selectedRecipe
+		!presentation.selectedRecipe &&
+		!failure
 	) {
 		return null;
 	}
@@ -516,8 +592,15 @@ const ChatMessageListItem = React.memo(function ChatMessageListItem({
 							) : null}
 						</>
 					) : null}
-					{presentation.isInterruptedAssistantMessage ? (
+					{presentation.showsInterruptedStatus ? (
 						<InterruptedMessageStatus />
+					) : null}
+					{failure ? (
+						<ChatMessageFailure
+							error={failure}
+							onRetry={onRetry}
+							author={message.role}
+						/>
 					) : null}
 					<ChatMessageActions
 						actionContext={actionContext}

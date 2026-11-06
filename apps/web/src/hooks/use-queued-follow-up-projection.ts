@@ -43,7 +43,7 @@ export const useQueuedFollowUpProjection = ({
 		getVisibleQueuedMessagesSnapshot,
 		getVisibleQueuedMessagesSnapshot,
 	);
-	const { acceptedIds } = React.useSyncExternalStore(
+	const { acceptedIds, pendingMessages } = React.useSyncExternalStore(
 		session.subscribe,
 		session.getSnapshot,
 		session.getSnapshot,
@@ -68,8 +68,16 @@ export const useQueuedFollowUpProjection = ({
 		[queuedMessagesCacheKey],
 	);
 
+	const displayedQueuedMessages = React.useMemo(
+		() =>
+			visibleQueuedMessages.filter(
+				(message) => !pendingMessages.has(message._id),
+			),
+		[visibleQueuedMessages, pendingMessages],
+	);
+
 	return {
-		queuedMessages: visibleQueuedMessages,
+		queuedMessages: displayedQueuedMessages,
 		changeQueuedMessages,
 	};
 };

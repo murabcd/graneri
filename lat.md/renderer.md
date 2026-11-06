@@ -27,7 +27,14 @@ regeneration, branch-replacement, stream, recovery, or queue lifecycles.
 projects the attachable run, durable plan, persisted and controller messages,
 local optimistic messages, interrupted streams, and pending human decision
 into one stable renderer snapshot. The interaction session consumes that
-snapshot instead of independently reconciling those sources.
+snapshot instead of independently reconciling those sources. While a reply
+streams, queued input is ordered against the current assistant snapshot's
+creation time, not the lifetime of the logical run. Input accepted before that
+reply stays ahead of it; later input stays below it. This also holds when one
+run produces successive replies after consuming steering. The active run's
+assistant identity, rather than the last transcript row, controls live rendering
+while a pending steer is shown below it. Only persisted interruption metadata
+marks a reply interrupted; requesting a steer never predicts an interruption.
 `local-capability-run-recovery.ts` owns reattachment to pending desktop-local
 tool calls. It claims each run/tool-call pair once per renderer session, builds
 the continuation from the run-bound capability rather than current composer
@@ -100,20 +107,44 @@ Workspace and note chat share one interaction lifecycle for optimistic state, st
 
 Renderer chat interaction ownership is shared across workspace and note chat
 surfaces. `use-chat-interaction-session.ts` owns request-preparation leases and
-atomic optimistic message commit, rollback, and active-branch replacement;
+atomic optimistic message commit, rollback, and active-branch replacement. It
+exposes only the selected chat's optimistic messages, and cancellation releases
+only the canceled request's preparation lease;
 `use-renderer-chat-session.ts` composes that state with AI SDK streaming,
 durable queued follow-ups, branch persistence, stop arbitration, and intent-level
 submit, queued-edit, approval, delete, and regenerate commands. Prepared
 operations release their lease on both success and failure, optimistic submit
 rollback stays inside the session, and pending branch replacement is reconciled
 before persisted messages enter the controller. Persisted/external/local stop
-ordering enters through `chat-interaction-session.ts`. Chat surfaces provide
+ordering enters through [[apps/web/src/hooks/use-chat-stop.ts]]. Stop cancels
+unsent preparation and pending admissions immediately. Dispatched requests keep
+their acceptance response so the transport can stop their exact run; a captured
+local stop cannot abort a later request. No next-run timer is used. Chat surfaces provide
 request-body and presentation adapters, but must not maintain parallel pending,
 optimistic-message, queued-edit, or branch-replacement state.
+[[apps/web/src/hooks/use-renderer-chat-history.ts]] owns persisted history beside
+its live controller. It passes the live reply ID directly to
+[[apps/web/src/hooks/use-paginated-chat-messages.ts]], skipping a saved body only
+while matching streamed text is present; pages no longer feed live identity
+back through an effect. Stream completion resubscribes before persisted history
+can replace the controller. [[apps/web/src/hooks/use-chat-draft-id.ts]] retains
+the unsaved chat's ID across reloads within a tab. Draft content stays scoped to
+workspace and chat; [[apps/web/src/hooks/use-composer-draft.ts]] flushes pending
+keystrokes on page exit and before switching composer scope, so navigation
+cannot discard a draft still waiting for its save debounce. Explicit New chat
+still creates a fresh draft.
 [[apps/web/src/lib/queued-chat-session.ts]] owns the shared chat-scope
 send reservation, accepted-input identity, manual replay handoff, and steer
-presentation. Acceptance stays attached to that request when reactive rows
-disappear. [[apps/web/src/hooks/use-queued-follow-ups.ts]] composes presentation,
+presentation. Pending user messages retain the durable queue message ID across
+late steering and replay, render once below the current reply, and remain until
+saved history confirms that ID. Queue controls omit rows already represented
+in the transcript. Acceptance stays attached to its request when reactive rows
+disappear. [[apps/web/src/lib/chat-send.ts]] converts the SDK's recorded error
+into a rejected send for both admission and replay; a resolved SDK promise alone
+must never mark an unsaved first turn as accepted. Queued-send failures are
+reported by the queue controls and clear only their matching SDK error, so a
+later successful replay cannot retain a false reply error. Pending queue
+messages also do not count as missing completed replies. [[apps/web/src/hooks/use-queued-follow-ups.ts]] composes presentation,
 row controls, and preferences. [[apps/web/src/lib/queued-chat-sessions.ts]]
 retains that owner while a view or app dispatcher uses it; leaving a view does
 not release another consumer's send reservation. Manual and automatic sends
@@ -159,14 +190,48 @@ target detaches without clearing its draft and a failed branch restores editabil
 Recipe identity stays separate from each composer's mention presentation.
 Workspace and note composers retain their distinct recipe, mention, note
 context, panel, and focus adapters; they must not reconstruct this commit and
-rollback ordering. Both surfaces retain the initiating user message as the
-turn's scroll anchor so a short exchange remains visible while longer streamed
-answers grow below it. Both chat surfaces restore their viewport from the
-latest turn anchor instead of opening at the transcript's bottom edge and keep
-that anchor stable while the answer grows; readers can scroll or jump to the
-latest content explicitly. Automatic bottom-following is disabled so opening
-the `Worked` group or a nested tool disclosure keeps its trigger in place and
-expands the details downward.
+rollback ordering.
+
+### Transcript scrolling
+
+Chat and note transcripts give a sent message response room, and the view follows output only after the reader returns to the bottom.
+
+[[apps/web/src/lib/chat-thread-scroll.ts]] owns the whole policy, measured as
+distance from the bottom edge (within 24 px counts as the bottom), with native
+scroll anchoring off. When the session sends a message
+(`latestSentMessageId`), a spacer of `min(⅔·V, V − 240px)` is added below the
+transcript, where `V` is the viewport minus the overlaid composer's clearance,
+and the view settles one pixel above the bottom. The reply grows into that
+spacer, and content that shrinks beneath the reader (a status row or reconnect
+marker leaving) returns its height to the spacer, so the screen stays still;
+once the spacer is used up the reply continues below the fold. Wheel, keyboard, touch, and scrollbar input are the only sources of
+scroll intent: scrolling down to the bottom turns following on, any other user
+scroll turns it off, and scrolling up returns unused spacer. Reaching the exact
+bottom clears unused spacer. Hidden spacer is measured against the visible edge
+above the composer; pointer and touch presses stop placement motion. Following
+includes the final committed reply layout, then ends with the response, so opening
+a `Worked` group or tool disclosure in a completed reply expands it downward
+without moving its trigger. Content that changes size above the reading
+position, including loaded history, keeps the visible row in place. The jump
+button appears beyond the spacer plus the bottom threshold, clears the spacer,
+eases to the bottom in 260 ms, and resumes following. Each chat restores its
+reading distance when reopened in the session and otherwise opens at the bottom,
+holding that distance while the transcript fills in until the reader scrolls or
+presses inside it.
+History loads within 64 px of the start.
+[[apps/web/src/components/chat/chat-thread-scroller.tsx]] supplies the React
+parts, the search and navigation-rail hooks, and the composer clearance.
+A
+[[apps/web/src/components/chat/chat-reconnect-marker.tsx|reconnect marker]]
+below the active reply shows retry progress with a shimmering label (static
+under reduced motion), following the
+[[assistant-runs#Stream resume#Reply delivery]] contract. Escape in the composer stops a
+reply at once, or after ten seconds of work asks "Stop this response?"
+([[apps/web/src/components/chat/use-keyboard-stop.tsx]]). The editor invokes this
+handler after its edit and picker handling, before ProseMirror consumes Escape;
+the parent handler also covers focused composer controls. Reasoning stays open
+while it streams, collapses when done, and reads "Thought for" its watched
+duration.
 The shared `use-chat-turn-presentation.ts` module projects normalized messages
 into turn-level render snapshots and materializes one expanded, continuously
 timed `Working for N` activity group as soon as an active assistant turn exists.
@@ -237,7 +302,9 @@ always has zero bottom margin so element-specific prose rhythm cannot leak into
 the message-to-actions gap.
 Active streamed text has one display cadence: [[apps/web/src/lib/frame-budgeted-chat-transport.ts]]
 releases transport chunks on animation frames, React consumes those updates
-without an additional time throttle, and [[apps/web/src/components/chat/markdown-stream.tsx]]
+without an additional time throttle. [[apps/web/src/lib/chat-text-presentation.ts]]
+coalesces live text snapshots to the latest value per frame, with no character
+reveal backlog, and flushes completion immediately. [[apps/web/src/components/chat/markdown-stream.tsx]]
 enables Streamdown's word-level entrance animation while `isAnimating` is true.
 The animation stylesheet is loaded once by
 [apps/web/src/index.css](../apps/web/src/index.css) and the shared reduced-motion

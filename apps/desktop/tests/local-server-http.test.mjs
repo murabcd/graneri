@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { hostedChatResponseHeaders } from "@workspace/ai/hosted-chat-response-headers";
 import {
 	getAllowedLocalAppOrigins,
 	getRequestOrigin,
@@ -99,5 +100,11 @@ test("local server HTTP module sets CORS headers for allowed origins", () => {
 	assert.equal(
 		response.headers.get("Access-Control-Allow-Headers"),
 		"content-type, x-test",
+	);
+	// The cross-origin renderer reads turn acceptance and the accepted run from
+	// these response headers.
+	assert.deepEqual(
+		response.headers.get("Access-Control-Expose-Headers")?.split(", "),
+		hostedChatResponseHeaders,
 	);
 });

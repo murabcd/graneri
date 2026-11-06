@@ -2,12 +2,13 @@ import { createServer } from "node:http";
 import { CHAT_MODE } from "@workspace/ai/chat-mode";
 import { DEFAULT_CHAT_SETTINGS } from "@workspace/ai/chat-settings";
 import {
+	hostedChatAssistantRunIdHeader,
 	hostedChatReplayAcceptedHeader,
 	hostedChatReplayQueuedMessageIdHeader,
 	hostedChatSteerAcceptedHeader,
 	hostedChatSteerQueuedMessageIdHeader,
 	hostedChatSteerTurnIdHeader,
-} from "@workspace/ai/hosted-chat-runtime";
+} from "@workspace/ai/hosted-chat-response-headers";
 import {
 	type FunctionReference,
 	getFunctionName,
@@ -368,6 +369,7 @@ describe("chat handler persistence failures", () => {
 				id: "chat_1",
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
+				runId: "run_1",
 			}),
 		).resolves.toEqual({
 			status: 409,
@@ -903,6 +905,7 @@ describe("chat handler persistence failures", () => {
 		expect(
 			result.headers.get(hostedChatReplayQueuedMessageIdHeader),
 		).toBeNull();
+		expect(result.headers.get(hostedChatAssistantRunIdHeader)).toBeNull();
 
 		expect(getFunctionName(convexMock.mutation.mock.calls[0]?.[0])).toBe(
 			"assistantQueuedMessages:claimForReplay",
@@ -1229,6 +1232,7 @@ describe("chat handler persistence failures", () => {
 			"queued_1",
 		);
 		expect(result.headers.get(hostedChatSteerTurnIdHeader)).toBe("run_1");
+		expect(result.headers.get(hostedChatAssistantRunIdHeader)).toBe("run_1");
 		expect(convexMock.mutation).toHaveBeenCalledTimes(2);
 		expect(convexMock.mutation.mock.calls[1]?.[1]).toMatchObject({
 			admissionReservationId: "admission_1",
@@ -1243,7 +1247,56 @@ describe("chat handler persistence failures", () => {
 		});
 	});
 
-	it("returns the stale steer transition after idempotent claim release", async () => {
+	it.each([
+		"before_prepare",
+		"during_claim",
+	])("keeps late steering queued when the run ends %s", async (boundary) => {
+		convexMock.query.mockResolvedValueOnce({
+			model: defaultChatModelId,
+			title: "Existing chat",
+		});
+		convexMock.query.mockResolvedValueOnce(
+			boundary === "before_prepare"
+				? null
+				: {
+						_id: "run_1",
+						status: "running",
+						assistantMessageId: "assistant_1",
+						producer: "convex",
+					},
+		);
+		if (boundary === "during_claim")
+			convexMock.mutation.mockRejectedValueOnce({
+				data: {
+					code: "ASSISTANT_RUN_NOT_ACTIVE",
+					message: "Assistant run is no longer active.",
+				},
+			});
+		await expect(
+			postChatRequest(
+				{
+					id: "chat_1",
+					workspaceId: "workspace_1",
+					convexToken: "token_1",
+					model: defaultChatModelId,
+					appsEnabled: false,
+					continueRunId: "run_1",
+					steerQueuedMessageId: "queued_1",
+				},
+				{ isSteerRoute: true },
+			),
+		).resolves.toEqual({ status: 200, body: null });
+		expect(
+			getMutationCalls(
+				"assistantQueuedMessageAcceptances:acceptSteeredUserMessage",
+			),
+		).toHaveLength(0);
+		expect(
+			getMutationCalls("assistantQueuedMessages:releaseClaimed"),
+		).toHaveLength(0);
+	});
+
+	it("keeps a steer that reached an ended run queued, without an error", async () => {
 		convexMock.query.mockResolvedValueOnce({
 			model: defaultChatModelId,
 			title: "Existing chat",
@@ -1284,13 +1337,7 @@ describe("chat handler persistence failures", () => {
 				},
 				{ isSteerRoute: true },
 			),
-		).resolves.toEqual({
-			status: 409,
-			body: {
-				error: "Assistant run cannot accept steered user input.",
-				errorCode: "INVALID_ASSISTANT_RUN_TRANSITION",
-			},
-		});
+		).resolves.toEqual({ status: 200, body: null });
 
 		expect(
 			getMutationCalls("assistantQueuedMessages:releaseClaimed").at(-1)?.[1],
@@ -1364,6 +1411,40 @@ describe("chat handler persistence failures", () => {
 		).toHaveLength(0);
 	});
 
+	it("does not stop a newer run with a stale run id", async () => {
+		convexMock.query.mockResolvedValueOnce({
+			_id: "run_2",
+			status: "running",
+			assistantMessageId: "assistant_2",
+		});
+
+		await expect(
+			postChatStopRequest({
+				id: "chat_1",
+				workspaceId: "workspace_1",
+				convexToken: "token_1",
+				runId: "run_1",
+			}),
+		).resolves.toEqual({ status: 200, body: { ok: true } });
+
+		expect(convexMock.mutation).not.toHaveBeenCalled();
+	});
+
+	it("requires the run to stop", async () => {
+		await expect(
+			postChatStopRequest({
+				id: "chat_1",
+				workspaceId: "workspace_1",
+				convexToken: "token_1",
+			}),
+		).resolves.toEqual({
+			status: 400,
+			body: { error: "id, workspaceId, convexToken, and runId are required." },
+		});
+
+		expect(convexMock.query).not.toHaveBeenCalled();
+	});
+
 	it("keeps manual stops retryable when durable active stream cleanup fails", async () => {
 		convexMock.query.mockResolvedValueOnce({
 			_id: "run_1",
@@ -1380,6 +1461,7 @@ describe("chat handler persistence failures", () => {
 				id: "chat_1",
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
+				runId: "run_1",
 			}),
 		).resolves.toEqual({
 			status: 500,

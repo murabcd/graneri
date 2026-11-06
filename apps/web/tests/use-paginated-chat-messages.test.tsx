@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@testing-library/react";
 import type { useQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -50,7 +50,11 @@ test("renders independently loaded bodies in chronological order and retains loa
 		{ id: "old", role: "assistant", createdAt: 2 },
 	];
 	const { result, rerender } = renderHook(() =>
-		usePaginatedChatMessages({ chatId: "chat", workspaceId }),
+		usePaginatedChatMessages({
+			chatId: "chat",
+			workspaceId,
+			liveMessageId: null,
+		}),
 	);
 	expect(result.current.isLoadingFirstPage).toBe(true);
 	state.bodies = { new: message("new", 3) };
@@ -87,7 +91,7 @@ test("scopes every body subscription to the selected chat and stops subscription
 	state.headers = [{ id: "shared-id", role: "assistant", createdAt: 1 }];
 	const { rerender } = renderHook(
 		({ chatId }: { chatId: string | null }) =>
-			usePaginatedChatMessages({ chatId, workspaceId }),
+			usePaginatedChatMessages({ chatId, workspaceId, liveMessageId: null }),
 		{ initialProps: { chatId: "first" as string | null } },
 	);
 	expect(state.queries).toHaveBeenLastCalledWith({
@@ -111,12 +115,14 @@ test("skips the saved body of a reply rendered live and resubscribes when the st
 		{ id: "saved", role: "assistant", createdAt: 1 },
 	];
 	state.bodies = { saved: message("saved", 1) };
-	const { result, rerender } = renderHook(() =>
-		usePaginatedChatMessages({ chatId: "chat", workspaceId }),
+	const { result, rerender } = renderHook(
+		({ liveMessageId }: { liveMessageId: string | null }) =>
+			usePaginatedChatMessages({ chatId: "chat", workspaceId, liveMessageId }),
+		{ initialProps: { liveMessageId: null as string | null } },
 	);
 	expect(result.current.isSyncingBodies).toBe(true);
 
-	act(() => result.current.setLiveMessageId("live"));
+	rerender({ liveMessageId: "live" });
 	expect(Object.keys(state.queries.mock.lastCall?.[0] ?? {})).toEqual([
 		"saved",
 	]);
@@ -125,14 +131,14 @@ test("skips the saved body of a reply rendered live and resubscribes when the st
 	expect(result.current.isLoadingFirstPage).toBe(false);
 	expect(result.current.messages.map((value) => value.id)).toEqual(["saved"]);
 
-	act(() => result.current.setLiveMessageId(null));
+	rerender({ liveMessageId: null });
 	expect(Object.keys(state.queries.mock.lastCall?.[0] ?? {})).toEqual([
 		"live",
 		"saved",
 	]);
 	expect(result.current.isSyncingBodies).toBe(true);
 	state.bodies = { ...state.bodies, live: message("live", 2) };
-	rerender();
+	rerender({ liveMessageId: null });
 	expect(result.current.isSyncingBodies).toBe(false);
 	expect(result.current.messages.map((value) => value.id)).toEqual([
 		"saved",

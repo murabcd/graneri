@@ -1,14 +1,15 @@
-import {
-	useMessageScroller,
-	useMessageScrollerVisibility,
-} from "@workspace/ui/components/message-scroller";
 import type { UIMessage } from "ai";
 import * as React from "react";
+import {
+	useChatThreadScroller,
+	useChatThreadVisibility,
+} from "@/components/chat/chat-thread-scroller";
 import {
 	CompactNavigationRail,
 	type CompactNavigationRailItem,
 } from "@/components/navigation/compact-navigation-rail";
 import { getChatText } from "@/lib/chat-message";
+import type { ChatThreadVisibility } from "@/lib/chat-thread-scroll";
 
 type ChatUserMessageNavigationRailProps = {
 	messages: UIMessage[];
@@ -18,11 +19,6 @@ type ChatReaderTurn = CompactNavigationRailItem & {
 	index: number;
 	responsePreview: string | null;
 	title: string;
-};
-
-type ChatReaderPosition = {
-	currentAnchorId: string | null;
-	visibleMessageIds: string[];
 };
 
 const MIN_TURNS = 4;
@@ -70,7 +66,7 @@ const getActiveTurnIndex = ({
 	position,
 	turns,
 }: {
-	position: ChatReaderPosition;
+	position: ChatThreadVisibility;
 	turns: ChatReaderTurn[];
 }) => {
 	if (turns.length === 0) {
@@ -92,8 +88,8 @@ const getActiveTurnIndex = ({
 export function ChatUserMessageNavigationRail({
 	messages,
 }: ChatUserMessageNavigationRailProps) {
-	const position = useMessageScrollerVisibility();
-	const scroller = useMessageScroller();
+	const position = useChatThreadVisibility();
+	const scroller = useChatThreadScroller();
 	const turns = React.useMemo(() => getChatReaderTurns(messages), [messages]);
 	const activeTurnIndex = React.useMemo(
 		() => getActiveTurnIndex({ position, turns }),

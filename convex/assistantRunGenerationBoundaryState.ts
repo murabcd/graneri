@@ -1,4 +1,7 @@
-import { encodeChatMessageWorkDuration } from "@workspace/ai/chat-message-metadata";
+import {
+	type ChatInterruptReason,
+	encodeChatMessageWorkDuration,
+} from "@workspace/ai/chat-message-metadata";
 import type {
 	StoredUiMessageRole,
 	TrustedStoredUiMessageInput,
@@ -7,6 +10,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { appendAssistantRunEvent } from "./assistantRunEvents";
+import { encodeInterruptedAssistantMetadata } from "./assistantRunInterruptedMessage";
 import {
 	cleanupAssistantRunSnapshots,
 	transitionAssistantRun,
@@ -42,6 +46,7 @@ type GenerationBoundaryMode =
 	| {
 			type: "interrupt";
 			assistantMessages: GenerationBoundaryAssistantMessage[];
+			interruptReason: ChatInterruptReason;
 	  };
 
 export const commitAssistantRunGenerationBoundary = async (
@@ -151,16 +156,22 @@ export const commitAssistantRunGenerationBoundary = async (
 			});
 		}
 		const interrupted = messageId === interruptedAssistantMessageId;
+		const completedAt = Date.now();
 		await args.saveAssistantMessage({
 			...assistantMessage,
 			createdAt,
-			metadataJson: encodeChatMessageWorkDuration({
-				metadataJson: interrupted
-					? JSON.stringify({ interrupted: true })
-					: assistantMessage.metadataJson,
-				startedAt: args.run.startedAt,
-				completedAt: Date.now(),
-			}),
+			metadataJson:
+				interrupted && args.mode.type === "interrupt"
+					? encodeInterruptedAssistantMetadata({
+							completedAt,
+							interruptReason: args.mode.interruptReason,
+							run: args.run,
+						})
+					: encodeChatMessageWorkDuration({
+							metadataJson: assistantMessage.metadataJson,
+							startedAt: args.run.startedAt,
+							completedAt,
+						}),
 		});
 		if (messageId !== args.run.assistantMessageId) {
 			await appendAssistantRunEvent(ctx, args.run, {

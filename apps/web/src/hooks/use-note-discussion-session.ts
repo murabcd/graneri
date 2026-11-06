@@ -1,7 +1,6 @@
 import { useQuery } from "convex/react";
 import * as React from "react";
 import { useNoteChatSettings } from "@/hooks/use-chat-settings";
-import { usePaginatedChatMessages } from "@/hooks/use-paginated-chat-messages";
 import {
 	type ChatModel,
 	getChatModel,
@@ -121,18 +120,6 @@ export const useNoteDiscussionSession = ({
 		() => (noteChats ?? []).some((chat) => chat.chatId === currentChatId),
 		[currentChatId, noteChats],
 	);
-	const {
-		compactionActivity,
-		hasEarlierMessages,
-		isLoadingEarlierMessages,
-		isSyncingBodies,
-		loadEarlierMessages,
-		messages: storedMessages,
-		setLiveMessageId,
-	} = usePaginatedChatMessages({
-		chatId: hasStoredCurrentChat ? currentChatId : null,
-		workspaceId: activeWorkspaceId,
-	});
 	const activeRun = useQuery(
 		api.assistantRuns.getAttachableRun,
 		getStoredNoteChatQueryArgs({
@@ -200,7 +187,6 @@ export const useNoteDiscussionSession = ({
 	return {
 		activeRun,
 		chatSettings: settings,
-		compactionActivity,
 		chatTitle: getNoteChatTitle(selectedNoteChat, currentChatSession),
 		currentChatId,
 		groupedNoteChats,
@@ -208,23 +194,17 @@ export const useNoteDiscussionSession = ({
 		handleServiceTierChange,
 		handleSelectedModelChange,
 		hasStoredCurrentChat,
-		hasEarlierMessages,
 		historyMarkerState: getNoteChatHistoryMarkerState(
 			selectedNoteChat,
 			currentChatSession,
 		),
-		isLoadingEarlierMessages,
 		isSettingsLoading,
-		isSyncingBodies,
 		latestNoteChat,
-		loadEarlierMessages,
 		noteChats,
 		openDraftChat,
 		selectChat,
 		selectedModel,
 		selectedReasoningEffort: settings.reasoningEffort,
 		selectedServiceTier: settings.serviceTier,
-		setLiveMessageId,
-		storedMessages,
 	};
 };

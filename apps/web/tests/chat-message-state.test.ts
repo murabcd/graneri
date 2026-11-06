@@ -194,6 +194,33 @@ describe("mergePersistedChatMessagesWithController", () => {
 		]);
 	});
 
+	it("keeps an unsaved steer below a reply the server is streaming", () => {
+		const persistedUserMessage = textMessage({
+			id: "persisted-user-1",
+			role: "user",
+			text: "Prompt",
+		});
+		const activeAssistantMessage = textMessage({
+			id: "stream-1",
+			role: "assistant",
+			text: "Streaming answer",
+		});
+		const steerMessage = textMessage({
+			id: "steer-user-1",
+			role: "user",
+			text: "Also mention this",
+		});
+
+		expect(
+			mergePersistedChatMessagesWithController({
+				activeAssistantMessage,
+				activeAssistantMessageId: activeAssistantMessage.id,
+				controllerMessages: [persistedUserMessage, steerMessage],
+				persistedMessages: [persistedUserMessage, activeAssistantMessage],
+			}),
+		).toEqual([persistedUserMessage, activeAssistantMessage, steerMessage]);
+	});
+
 	it("keeps persisted steered follow-ups after the active assistant message", () => {
 		const persistedUserMessage = textMessage({
 			id: "persisted-user-1",
@@ -228,6 +255,53 @@ describe("mergePersistedChatMessagesWithController", () => {
 		]);
 	});
 
+	it("keeps a queued message that started the active run ahead of its reply", () => {
+		const firstUserMessage = textMessage({
+			id: "persisted-user-1",
+			role: "user",
+			text: "First",
+		});
+		const firstReply = textMessage({
+			id: "assistant-1",
+			role: "assistant",
+			text: "First answer",
+		});
+		const replayedQueuedMessage = {
+			...textMessage({ id: "queued-user-1", role: "user", text: "Second" }),
+			createdAt: 1_000,
+		};
+		const steeredLater = {
+			...textMessage({ id: "queued-user-2", role: "user", text: "Steer" }),
+			createdAt: 3_000,
+		};
+		const activeReply = textMessage({
+			id: "stream-2",
+			role: "assistant",
+			text: "Second answer",
+		});
+
+		expect(
+			mergePersistedChatMessagesWithController({
+				activeAssistantMessage: activeReply,
+				activeAssistantMessageId: activeReply.id,
+				activeAssistantStartedAt: 2_000,
+				controllerMessages: [activeReply],
+				persistedMessages: [
+					firstUserMessage,
+					firstReply,
+					replayedQueuedMessage,
+					steeredLater,
+				],
+			}),
+		).toEqual([
+			firstUserMessage,
+			firstReply,
+			replayedQueuedMessage,
+			activeReply,
+			steeredLater,
+		]);
+	});
+
 	it("places persisted steered follow-ups before the new active assistant message", () => {
 		const persistedUserMessage = textMessage({
 			id: "persisted-user-1",
@@ -257,6 +331,7 @@ describe("mergePersistedChatMessagesWithController", () => {
 				controllerMessages: [
 					persistedUserMessage,
 					interruptedAssistantMessage,
+					persistedSteeredFollowUpMessage,
 					newActiveAssistantMessage,
 				],
 				persistedMessages: [
@@ -264,7 +339,6 @@ describe("mergePersistedChatMessagesWithController", () => {
 					interruptedAssistantMessage,
 					persistedSteeredFollowUpMessage,
 				],
-				persistedQueuedMessagePosition: "before-active",
 			}),
 		).toEqual([
 			persistedUserMessage,

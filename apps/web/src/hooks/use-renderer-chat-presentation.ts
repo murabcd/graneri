@@ -9,26 +9,19 @@ import {
 	resolveActiveAssistantMessageId,
 } from "@/lib/renderer-chat-session";
 import { api } from "../../../../convex/_generated/api";
-import type { ScopedLocalOptimisticMessages } from "./use-chat-interaction-session";
-
-const EMPTY_STREAMING_MESSAGE_IDS = new Set<string>();
 
 export const useRendererChatPresentation = ({
 	activeRun,
-	chatId,
 	controllerMessages,
-	isChatRequestPending,
 	localOptimisticMessages,
 	persistedMessages,
-	steerHandoffStreamingMessageIds,
+	pendingQueuedMessages,
 }: {
 	activeRun: AttachableAssistantRun | null;
-	chatId: string;
 	controllerMessages: UIMessage[];
-	isChatRequestPending: boolean;
-	localOptimisticMessages: ScopedLocalOptimisticMessages | null;
+	localOptimisticMessages: UIMessage[];
 	persistedMessages: UIMessage[];
-	steerHandoffStreamingMessageIds: ReadonlySet<string>;
+	pendingQueuedMessages: ReadonlyMap<string, UIMessage>;
 }) => {
 	const runPlan = useQuery(
 		api.assistantRunActivity.getActivePlan,
@@ -43,10 +36,6 @@ export const useRendererChatPresentation = ({
 			}),
 		[activeRun, controllerMessages, persistedMessages],
 	);
-	const activeSteerMessageIds =
-		activeRun || isChatRequestPending
-			? steerHandoffStreamingMessageIds
-			: EMPTY_STREAMING_MESSAGE_IDS;
 	const mergedMessages = React.useMemo(
 		() =>
 			mergeRendererChatSessionMessages({
@@ -66,13 +55,18 @@ export const useRendererChatPresentation = ({
 		() =>
 			appendLocalOptimisticChatMessages({
 				displayMessages: mergedMessages,
-				localOptimisticMessages:
-					localOptimisticMessages?.chatId === chatId
-						? localOptimisticMessages.messages
-						: [],
+				localOptimisticMessages: [
+					...pendingQueuedMessages.values(),
+					...localOptimisticMessages,
+				],
 				resolvedMessages: persistedMessages,
 			}),
-		[chatId, localOptimisticMessages, mergedMessages, persistedMessages],
+		[
+			localOptimisticMessages,
+			mergedMessages,
+			persistedMessages,
+			pendingQueuedMessages,
+		],
 	);
 	const pendingHumanDecision = React.useMemo(
 		() =>
@@ -86,19 +80,18 @@ export const useRendererChatPresentation = ({
 		() =>
 			new Set([
 				...controllerMessages.map((message) => message.id),
-				...(localOptimisticMessages?.chatId === chatId
-					? localOptimisticMessages.messages.map((message) => message.id)
-					: []),
+				...localOptimisticMessages.map((message) => message.id),
 			]),
-		[chatId, controllerMessages, localOptimisticMessages],
+		[controllerMessages, localOptimisticMessages],
 	);
 	const streamingMessageIds = React.useMemo(
 		() =>
-			new Set([
-				...activeSteerMessageIds,
-				...(activeRun?.interruptedAssistantMessageIds ?? []),
-			]),
-		[activeSteerMessageIds, activeRun?.interruptedAssistantMessageIds],
+			new Set(
+				activeRun?.status === "running" && activeAssistantMessageId
+					? [activeAssistantMessageId]
+					: [],
+			),
+		[activeRun?.status, activeAssistantMessageId],
 	);
 
 	return {

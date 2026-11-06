@@ -15,6 +15,7 @@ import {
 	type ChatMessageActionContext,
 	ChatMessageListContent,
 } from "@/components/chat/message-list";
+import type { ChatReconnectState } from "@/hooks/use-chat-reply-delivery";
 import { getChatMessageMetadata } from "@/lib/chat-message";
 
 export type ChatMessagesProps = {
@@ -32,9 +33,11 @@ export type ChatMessagesProps = {
 		message: UIMessage,
 	) => Promise<"created" | undefined> | "created" | undefined;
 	onRegenerateMessage?: (messageId: string) => void;
+	onRetry?: () => Promise<void>;
 	onOpenNote?: (note: NoteReference) => void;
 	onLoadEarlierMessages?: () => void;
 	streamingMessageIds?: ReadonlySet<string>;
+	reconnectState?: ChatReconnectState;
 };
 
 export default function ChatMessages({
@@ -50,9 +53,11 @@ export default function ChatMessages({
 	onForkMessage,
 	onPlusAction,
 	onRegenerateMessage,
+	onRetry,
 	onOpenNote,
 	onLoadEarlierMessages,
 	streamingMessageIds,
+	reconnectState,
 }: ChatMessagesProps) {
 	const [messageIdPendingDelete, setMessageIdPendingDelete] = React.useState<
 		string | null
@@ -141,6 +146,8 @@ export default function ChatMessages({
 			renderUserActions={renderUserActions}
 			onOpenNote={onOpenNote}
 			streamingMessageIds={streamingMessageIds}
+			reconnectState={reconnectState}
+			onRetry={onRetry}
 		/>
 	);
 }

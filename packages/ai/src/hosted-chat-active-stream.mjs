@@ -487,8 +487,9 @@ export const createHostedActiveStreamSession = ({
 				steerReservationWaiters.add(resolve);
 			});
 		},
-		subscribe() {
-			return broadcast.subscribe();
+		streamId: broadcast.streamId,
+		subscribe(position) {
+			return broadcast.subscribe(position);
 		},
 		startBroadcast(stream) {
 			return broadcast.start(stream);

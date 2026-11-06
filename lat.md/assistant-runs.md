@@ -120,11 +120,12 @@ downstream `ReadableStream` demand instead of draining frames into an already
 full consumer queue. The web producer's broadcast also waits for every live
 subscriber's positive `desiredSize` before reading or publishing another model
 chunk; reconnect catch-up pauses the producer instead of creating a second
-unbounded queue. Live reconnect history coalesces adjacent deltas for the same
-stream part and is capped at 512 semantic chunks or 4 MiB, with at most four
-simultaneous subscribers. Crossing a replay cap leaves the current live stream
-running but rejects later replay subscriptions explicitly; it never falls back
-to an incomplete protocol stream. The Node SSE writer waits for
+unbounded queue. Live reconnect history coalesces adjacent text, reasoning, and
+tool-input deltas for the same stream part and keeps a sliding window of 512
+coalesced entries or 4 MiB, with at most four simultaneous subscribers. The
+newest entry always stays, so a client at the live edge can resume. A position
+older than the window is rejected explicitly with 409; it never falls back to
+an incomplete protocol stream. The Node SSE writer waits for
 `ServerResponse` drain and cancels its subscription when the socket closes; it
 must not attach a fast tee consumer that bypasses response pressure.
 
@@ -137,7 +138,12 @@ producer failure, and expiry. It shares [[convex/chatMessagePersistence.ts]]
 with ordinary message writes, preserves structured tool and reasoning output
 without requiring prose, and keeps an already committed final message
 unchanged. Terminal transitions promote output in the same Convex transaction;
-failed promotion rolls back cleanup. Hosted orphan recovery saves the snapshot
+failed promotion rolls back cleanup. The saved message records why it ended in
+`interruptReason`: a stop the reader requested or superseded is `stopped` and
+renders without a label; a failure, orphan cleanup, or expiry renders the
+interrupted label unless its inline error already shows. Stop asks the server
+to stop before ending the local stream, so the saved text matches what the
+reader saw. Hosted orphan recovery saves the snapshot
 before requesting final terminalization, so a transient save failure leaves a
 retryable stopping run. Steered Stop uses the same meaningful-content policy
 for each assistant segment and retains its immutable accepted-input boundary.
@@ -563,6 +569,55 @@ of HTTP SSE attachment. Resume request preparation must fail when required
 workspace or authentication state is unavailable; it must not fall back to the
 normal chat send endpoint.
 
+### Resume cursor
+
+A dropped web stream reconnects from the exact position the renderer delivered, so the AI SDK keeps reading one uninterrupted stream.
+
+[hosted-chat-stream-resume.mjs](../packages/ai/src/hosted-chat-stream-resume.mjs)
+owns the protocol both sides share: the delta coalescing rule, the cursor
+(coalesced entry count plus the string length seen of the last delta), the
+transient `data-hosted-stream` identity chunk, and the resume query parameters.
+Every hosted SSE response, the send POST and the reconnect GET, starts with the
+identity of the broadcast it serves.
+
+[[apps/web/src/lib/resumable-chat-transport.ts]] strips that chunk, advances the
+cursor over every delivered chunk, and on a network error reconnects with the
+cursor. Network errors include fetch TypeErrors, any failure while the browser
+is offline, and a reconnect that has no response headers within 60 seconds.
+Network failures and 408, 425, 429, and 5xx responses retry with capped
+exponential backoff (300 ms growing 1.5x to 5 s, 12 attempts), honouring
+`Retry-After`. The reconnect route replays only the chunks after the cursor,
+splitting a partially seen delta. A cursor for a different broadcast, a failed
+broadcast, or a run without a live producer gets 204, which ends the client
+stream cleanly so persisted messages take over. A trimmed or impossible position
+gets 409. Abort and non-network errors are never retried. Resumes the SDK starts
+itself, after a reload, carry no cursor and are full replays
+(`resumeStreamIsReplay`).
+
+### Reply delivery
+
+A reply cut off from the client shows retry progress, then waits for its persisted result, never an error while the run continues.
+
+The transport reports chat-scoped retry progress; both chat surfaces show
+`Reconnecting N/12`, or `Server is busy, reconnecting N/12` after a 429 or 503,
+below the active reply. Progress clears only when the reattached stream
+delivers its matching identity, and on completion, 204, Stop, or a terminal
+error; a healthy reload replay shows none. When the retry budget is spent, the
+transport raises `ChatStreamUnavailableError`.
+[[apps/web/src/hooks/use-chat-reply-delivery.ts]] hides that error while the run
+is still active and shows `Reconnecting…` without a count; the same line shows
+while a Convex-produced reply's sync connection is down. When
+the run ends, its persisted reply or run error replaces the stream failure.
+After ten minutes of waiting the reply shows "Message delivery timed out.
+Please try again." A failure shows in a footer under the latest message: one
+readable reason and a Retry icon, or "Failed to send" under a user message
+that failed with no readable reason. Retry regenerates a partial or failed
+reply in place, or re-sends the last user message when no reply exists.
+[[apps/web/src/lib/chat-error-message.ts]] maps raw JSON, transport failures,
+and empty messages to "Something went wrong. Please try again.", and the hosted
+route never returns internal error text. A reopened chat whose last user
+message has no reply and no active run shows the same error with Retry.
+
 ## Chat settings and planning mode
 
 One required chat-owned settings snapshot controls every turn while account-scoped last-used settings seed new draft composers.
@@ -755,9 +810,11 @@ created directly as `running`; queued work is represented by
 `assistantQueuedMessages`, not by a queued assistant-run status. Queries that
 attach to or report the active run must fail closed if more than one
 non-terminal run exists for a chat, because choosing a winner would hide a
-broken single-flight invariant. Regenerate is the explicit supersede path. Stop requests are
-idempotent at the HTTP boundary: no attachable run means there is nothing left
-to stop, so the route may return success without creating synthetic run state.
+broken single-flight invariant. Regenerate is the explicit supersede path. Stop requests
+name the exact run they mean and are idempotent at the HTTP boundary: when no
+attachable run exists, or the attachable run is a different one, there is
+nothing of that request left to stop, so the route returns success without
+touching any run (see [[assistant-runs#Renderer interaction ownership#Exact-run Stop]]).
 A Stop that crosses consumed steer input prepares one immutable assistant/user
 generation-boundary snapshot and retains its hosted session until
 `chats.stopActiveStream` commits that exact snapshot. A transient durable-stop
@@ -826,8 +883,14 @@ changes. Editing belongs entirely to the durable state machine.
 Automatic dispatch is mounted at the authenticated app level for every
 workspace. Chat discovery paginates the owner/workspace queue index with bounded
 row and byte reads. Navigation does not stop execution. Each dispatched request
-uses the shared chat client, including desktop-local tool continuation. Steer and Retry remain visible until the hosted route confirms
-durable acceptance; their completion is not optimistic.
+uses the shared chat client, including desktop-local tool continuation. Sending
+moves the selected row into a pending transcript message under its durable ID;
+only hosted acceptance consumes the row. A pre-accept failure restores its
+controls, while a late steer retains its transcript message through replay.
+Each dispatch head owns an abort signal for preparation. If that head unmounts
+during token resolution or input preparation, the queue session releases its
+reservation without publishing a message or calling the transport. This signal
+does not cancel an already-started request when acceptance removes the head.
 When the renderer owns a just-submitted turn but its active-run subscription has
 not attached, every later input uses `enqueueForCurrentRun`: one Convex
 transaction inserts the row against either the unique current run or the oldest
@@ -867,6 +930,16 @@ seam validates AI SDK message semantics and stores canonical rich parts JSON.
 ## Replay and steer acceptance
 
 Replay and steer reconstruct server-owned input, accept it atomically, and preserve acceptance through later setup failures.
+
+A steer that reaches a run which has finished, failed, or moved to another
+generation is not an error. Preflight mismatch, an inactive-run claim rejection,
+and an ended-run acceptance rejection all return the same unaccepted result.
+An acquired claim is released; a failed atomic claim owns no lease to release.
+The row stays `queued`, and the route answers with an empty
+successful stream without acceptance headers. The shared queue session retains
+the optimistic user message under its canonical durable message ID while the SDK
+releases the unaccepted request. The queue sends that same ID as the next turn
+once the run ends; persistence replaces the optimistic message without hiding it.
 
 Replay is server-owned: the client rebuilds request state through the
 queued-intent module with a fresh Convex token and sends
@@ -957,10 +1030,11 @@ Renderer chat surfaces expose interruption recovery through the primary
 composer action rather than a separate queue banner. When interrupted rows
 exist and the composer has no sendable draft or attachment, the primary action
 is Resume; entering new sendable input restores Send, which submits that input
-without implicitly resuming the interrupted rows. The shared decision lives in
-[[apps/web/src/components/chat/chat-composer-primary-action.ts]], while
-[[apps/web/src/components/chat/chat-queued-follow-up-bar.tsx]] renders only the
-durable queue rows.
+without implicitly resuming the interrupted rows. While a reply runs, the
+action reads Stop, or Queue or Steer once input exists. The shared decision
+lives in [[apps/web/src/components/chat/chat-composer-primary-action.ts]],
+while [[apps/web/src/components/chat/chat-queued-follow-up-bar.tsx]] renders
+only the durable queue rows; a failed row explains itself in a tooltip.
 
 [[convex/assistantQueuedMessageAcceptances.ts]] owns atomic acceptance and a
 durable idempotency receipt keyed by `queuedMessageId` plus `claimVersion`.
@@ -980,7 +1054,10 @@ Queued files use the strict [queued-chat-files contract](../packages/ai/src/queu
 [[apps/web/src/components/chat/chat-composer.tsx]] keeps file selection, drop,
 and paste available during active runs. Uploaded files, with or without text,
 can be submitted as follow-ups; pending uploads block submission without
-disabling Stop. [[apps/web/src/components/chat/chat-page.tsx]] forwards those
+disabling Stop. Every queue boundary shares one content rule from the files
+contract, `hasQueuedChatMessageContent` (text, files, or both), and one part
+shape, `toQueuedChatMessageParts`: a text part only when there is text, then
+the files. Admission, replay, and steer acceptance all use it. [[apps/web/src/components/chat/chat-page.tsx]] forwards those
 attachments through the same Queue-or-Steer admission as text.
 [[convex/assistantQueuedMessageAttachments.ts]] validates each storage URL and
 size against the uploaded file and owns indexed queue storage references.
@@ -1067,7 +1144,7 @@ Renderer chat surfaces share optimistic state, stop arbitration, queue drain, an
 
 Frame scheduling switches to timed delivery while the document is hidden, including when visibility changes after a frame was scheduled. Completion and cancellation release both the scheduled callback and the visibility listener.
 
-[[apps/web/src/lib/browser-frame-scheduler.ts]] owns that visibility-aware scheduler for the SSE transport and text presentation. [[apps/web/src/lib/chat-text-presentation.ts]] retains one latest target string and reveals appended text at 24 UTF-16 code units per frame, preserving surrogate pairs. Completion drains the remaining text within eight frames; hidden views catch up in full. Loaded history and non-append replacements render immediately. [[apps/web/src/hooks/use-chat-text-presentation.ts]] applies updates only after React commits and cancels pending work when the last subscriber unmounts. [[apps/web/src/components/chat/markdown-stream.tsx]] applies this policy to both SSE and Convex text, retaining streaming Markdown parsing until the visible tail catches up. Reasoning summaries keep their existing immediate presentation.
+[[apps/web/src/lib/browser-frame-scheduler.ts]] owns that visibility-aware scheduler for the SSE transport and text presentation. [[apps/web/src/lib/chat-text-presentation.ts]] retains one latest target string and publishes that complete snapshot on the next frame. It never queues character reveal work behind received text. Completion and hidden views flush the whole snapshot immediately. Loaded history and non-append replacements render immediately. [[apps/web/src/hooks/use-chat-text-presentation.ts]] applies updates only after React commits and cancels pending work when the last subscriber unmounts. [[apps/web/src/components/chat/markdown-stream.tsx]] applies this policy to both SSE and Convex text, retaining streaming Markdown parsing while a live snapshot awaits its frame. Reasoning summaries keep their existing immediate presentation.
 
 The [hosted active stream persister](../packages/ai/src/hosted-chat-active-stream.mjs) permits one in-flight persistence write and one pending accumulator: text deltas concatenate while structured parts replace the pending snapshot. Flush callers join the same writer rather than queueing obsolete captured snapshots. Finish and close seal further appends and wait for all accepted data, including data arriving while a previous drain settles. A failed write remains a terminal error on subsequent flush attempts; the persister never treats a failed final flush as successful cleanup.
 
@@ -1082,6 +1159,86 @@ generation completes first, Graneri drains the input across the stream restart
 into a projected replacement prompt. Convex remains the durable source of truth
 for user input, chat runs, crash recovery, and cross-process coordination.
 
+
+### Exact-run Stop
+
+A Stop stops only runs its own requests started or the run the renderer already shows, never a run matched by time or by being next.
+
+Every accepted turn response names its run in `X-Graneri-Assistant-Run-Id`.
+The dependency-free [response header contract](../packages/ai/src/hosted-chat-response-headers.mjs)
+owns acceptance receipts and `hostedChatResponseHeaders`, including `Retry-After`.
+This list names the headers a cross-origin desktop renderer
+may read. [[apps/web/server/chat-handler.ts#handleChatStopRequest]] requires
+`runId` and acts only when it is the chat's attachable run, so a delayed Stop
+cannot stop a newer run. [[apps/web/src/lib/chat-request-coordinator.ts]] tracks
+each dispatched send by its own request signal until the response names its run
+or fails, keeps the latest accepted run until a newer one replaces it (the
+synced active run can arrive after the response), and stops every captured run
+once, letting all stops settle before reporting a failure. Sends are never
+aborted before acceptance, because the acceptance names the run. A captured local
+stop ends the SDK stream only while no newer send or reconnect started.
+[[apps/web/src/hooks/use-workspace-chat-client.ts]] exposes `stopRequests` and
+`captureLocalStop` for the renderer's Stop.
+
+### Turns interrupted by Stop
+
+A turn submitted before Stop but not yet sent is never sent and never discarded: it waits paused behind the run Stop stopped, or stays unsent with Retry.
+
+[[apps/web/src/hooks/use-chat-stop.ts]] does not cancel turn admission. It
+aborts each preparing turn with a `ChatStopFence` from
+[[apps/web/src/lib/chat-request-coordinator.ts]] that carries the runs this Stop
+stopped; a failed stop still names the runs it tried. The admission chain keeps
+its FIFO order, so follow-ups waiting behind an in-flight send are released in
+order once it settles. [[apps/web/src/lib/chat-submit-session.ts#submitChatTurn]]
+never dispatches an aborted turn. It offers the turn to
+[[convex/assistantQueuedMessages.ts#enqueueStoppedFollowUp]], which keeps it
+only behind the chat's latest run and only when that run is one the fence
+names, so it never joins a run started after the click. The row is queued while
+that run is still finishing, and its stop transition pauses it as
+`interrupted`; once the run has ended the row is stored paused. With no fenced
+run to wait behind (the first send never reached the server, or a newer run
+took its place), or when the server refuses the row, the turn is kept by the
+unconfirmed submission owner under the same message id, shown with Retry, so
+several stopped turns never compete for the single composer draft. A refused
+Convex mutation saved nothing; a lost connection is retried, not refused. An
+edit of a sent message returns to the composer instead.
+
+### Unconfirmed submissions and Retry
+
+A failed turn is known only from the transport or the durable run, never from the transcript's shape, and Retry repeats exactly what failed.
+
+[[apps/web/src/lib/resumable-chat-transport.ts]] raises
+`ChatSendUnconfirmedError` when a send fails before its response confirms
+acceptance (a refusal, a network failure, or a lost receipt); the server may
+still have saved the message. A direct submission is the only kind that fails
+on it: an accepted turn whose stream later breaks stays sent, and its error
+belongs to the reply.
+[[apps/web/src/lib/unconfirmed-chat-submissions.ts]] is the single durable
+owner of direct submissions from dispatch until acceptance: the exact message
+id and request in the durable queue format (no token), per workspace and chat.
+Reads go through the queue's own parsers and drop malformed records; a storage
+event from another tab invalidates the cache. A record is cleared by the
+acceptance receipt, by saved history containing its id, or by discarding the
+unsaved message. [[apps/web/src/hooks/use-unconfirmed-chat-submission-owner.ts]]
+projects stored submissions into the transcript, so a reload keeps the failed
+message, and chats holding one stay valid routes before any chat is saved.
+[[apps/web/src/hooks/use-chat-turn-failure.ts]] owns the reply error (durable
+run failure, delivery, or an unconfirmed latest message, naming how many are
+unconfirmed) and Retry. Unconfirmed submissions are re-sent all together,
+oldest first, each as a turn through the same admission as a new message
+(`submitChatTurn` with its stored `messageId`), with a fresh token and without
+touching the composer draft: the first is sent and the rest queue behind it
+under their own ids, where Stop can pause them. Saving a submission again keeps
+its place and `createdAt`, so a repeated failure keeps send order. A turn that
+does not go through holds back those after it before its admission boundary
+releases them (`holdBackOnFailure`), and the batch counts as in flight until
+every turn settles, so a second Retry cannot repeat it.
+[[apps/web/src/hooks/use-chat-turn-admission.ts]] marks a turn as a pending
+send only when it dispatches (`beginDirectSubmission`), so a turn that ends
+unsent (held back, canceled, queued, or kept unsent) never makes a later turn
+wait on, or queue into, a run that does not exist. An unconfirmed
+regenerate repeats itself; an accepted turn, the chat's latest under one run at
+a time, regenerates its answer or re-sends its prompt when none was saved.
 
 ### Recorded work duration
 

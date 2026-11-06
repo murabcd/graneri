@@ -1,7 +1,9 @@
 import { parseChatMessageMetadata } from "@workspace/ai/chat-message-metadata";
 import {
+	hasQueuedChatMessageContent,
 	parseQueuedChatFiles,
 	parseQueuedChatFilesJson,
+	toQueuedChatMessageParts,
 } from "@workspace/ai/queued-chat-files";
 import { parseDurableQueuedChatRequest } from "@workspace/ai/queued-chat-request";
 import {
@@ -32,14 +34,14 @@ const modelTextPartSchema = z.object({
 });
 
 export const requireValidQueuedMessageInput = (message: QueuedMessageInput) => {
-	parseQueuedChatFilesJson(message.filesJson);
+	const files = parseQueuedChatFilesJson(message.filesJson);
 	if (!message.messageId.trim()) {
 		throw new ConvexError({
 			code: "QUEUED_MESSAGE_ID_EMPTY",
 			message: "Queued message id cannot be empty.",
 		});
 	}
-	if (!message.text.trim()) {
+	if (!hasQueuedChatMessageContent({ files, text: message.text })) {
 		throw new ConvexError({
 			code: "QUEUED_MESSAGE_EMPTY",
 			message: "Queued message cannot be empty.",
@@ -474,11 +476,14 @@ export const claimQueuedMessageForChat = async (
 const getModelPartSignature = (partsJson: string) => {
 	const parts = tryParseUiMessagePartsJson(partsJson);
 	if (!parts) return null;
-	const [text, ...files] = parts;
-	const result = modelTextPartSchema.strict().safeParse(text);
-	if (!result.success) return null;
+	const [first, ...files] = parts;
+	const text = modelTextPartSchema.strict().safeParse(first);
 	try {
-		return JSON.stringify([result.data, ...parseQueuedChatFiles(files)]);
+		return JSON.stringify(
+			text.success
+				? [text.data, ...parseQueuedChatFiles(files)]
+				: parseQueuedChatFiles(parts),
+		);
 	} catch {
 		return null;
 	}
@@ -527,7 +532,7 @@ const requireClaimedFollowUpAcceptance = async (
 			message: notClaimedMessage,
 		});
 	}
-	if (message.role !== "user" || !message.text.trim()) {
+	if (message.role !== "user") {
 		throw new ConvexError({
 			code: contentErrorCode,
 			message: invalidMessageErrorMessage,
@@ -537,10 +542,12 @@ const requireClaimedFollowUpAcceptance = async (
 		message.id !== queuedMessage.messageId ||
 		message.text !== queuedMessage.text ||
 		getModelPartSignature(message.partsJson) !==
-			JSON.stringify([
-				{ type: "text", text: queuedMessage.text },
-				...parseQueuedChatFilesJson(queuedMessage.filesJson),
-			])
+			JSON.stringify(
+				toQueuedChatMessageParts({
+					files: parseQueuedChatFilesJson(queuedMessage.filesJson),
+					text: queuedMessage.text,
+				}),
+			)
 	) {
 		throw new ConvexError({
 			code: contentErrorCode,

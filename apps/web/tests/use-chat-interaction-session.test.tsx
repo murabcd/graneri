@@ -10,13 +10,13 @@ const createMessage = (id: string): UIMessage => ({
 	parts: [{ type: "text", text: id }],
 });
 
-const useTestSession = () => {
+const useTestSession = (chatId = "chat-1") => {
 	const [messages, setMessages] = React.useState<UIMessage[]>([
 		createMessage("persisted"),
 	]);
 	return {
 		messages,
-		...useChatInteractionSession({ chatId: "chat-1", setMessages }),
+		...useChatInteractionSession({ chatId, setMessages }),
 	};
 };
 
@@ -84,9 +84,7 @@ it("commits, rolls back, and branches optimistic messages atomically", () => {
 		"optimistic-2",
 	]);
 	expect(
-		result.current.localOptimisticMessages?.messages.map(
-			(message) => message.id,
-		),
+		result.current.localOptimisticMessages.map((message) => message.id),
 	).toEqual(["optimistic-1", "optimistic-2"]);
 
 	act(() => result.current.rollbackOptimisticMessage("optimistic-2"));
@@ -99,5 +97,61 @@ it("commits, rolls back, and branches optimistic messages atomically", () => {
 	expect(result.current.messages.map((message) => message.id)).toEqual([
 		"persisted",
 	]);
-	expect(result.current.localOptimisticMessages?.messages).toEqual([]);
+	expect(result.current.localOptimisticMessages).toEqual([]);
+});
+
+it("exposes only optimistic messages belonging to the selected chat", () => {
+	const { result, rerender } = renderHook(
+		({ chatId }) => useTestSession(chatId),
+		{ initialProps: { chatId: "first" } },
+	);
+	act(() =>
+		result.current.commitOptimisticMessage({
+			message: createMessage("first-send"),
+		}),
+	);
+	expect(result.current.latestSentMessageId).toBe("first-send");
+	rerender({ chatId: "second" });
+	expect(result.current.localOptimisticMessages).toEqual([]);
+	expect(result.current.latestSentMessageId).toBeNull();
+});
+
+it("canceling preparation releases its lease without affecting a subsequent request", async () => {
+	const { result } = renderHook(useTestSession);
+	let finishOld!: () => void;
+	let finishNew!: () => void;
+	let oldSignal!: AbortSignal;
+	let newSignal!: AbortSignal;
+	let oldRequest!: Promise<void>;
+	let newRequest!: Promise<void>;
+	act(() => {
+		oldRequest = result.current.runPreparedRequest((signal) => {
+			oldSignal = signal;
+			return new Promise<void>((resolve) => {
+				finishOld = resolve;
+			});
+		});
+	});
+	act(() => result.current.cancelPreparedRequests());
+	expect(oldSignal.aborted).toBe(true);
+	expect(result.current.isPreparingRequest).toBe(false);
+	act(() => {
+		newRequest = result.current.runPreparedRequest((signal) => {
+			newSignal = signal;
+			return new Promise<void>((resolve) => {
+				finishNew = resolve;
+			});
+		});
+	});
+	await act(async () => {
+		finishOld();
+		await oldRequest;
+	});
+	expect(newSignal.aborted).toBe(false);
+	expect(result.current.isPreparingRequest).toBe(true);
+	await act(async () => {
+		finishNew();
+		await newRequest;
+	});
+	expect(result.current.isPreparingRequest).toBe(false);
 });

@@ -20,7 +20,11 @@ import {
 	buildChatInstructions,
 	CHAT_TITLE_INSTRUCTIONS,
 } from "./prompts.mjs";
-import { parseQueuedChatFilesJson } from "./queued-chat-files.mjs";
+import {
+	hasQueuedChatMessageContent,
+	parseQueuedChatFilesJson,
+	toQueuedChatMessageParts,
+} from "./queued-chat-files.mjs";
 import { projectStoredUiMessagesForAssistantRun } from "./stored-ui-message-context.mjs";
 import { getToolApprovalResponse } from "./tool-approval-state.mjs";
 import {
@@ -35,28 +39,6 @@ const MAX_CHAT_PREVIEW_LENGTH = 180;
 const MAX_CHAT_TITLE_LENGTH = 80;
 const MAX_NOTE_CONTEXT_LENGTH = 16_000;
 export const HOSTED_CHAT_INPUT_EMPTY_ERROR_CODE = "input_empty";
-
-export const hostedChatSteerAcceptedHeader = "X-Graneri-Steer-Accepted";
-export const hostedChatReplayAcceptedHeader = "X-Graneri-Replay-Accepted";
-export const hostedChatSteerTurnIdHeader = "X-Graneri-Turn-Id";
-export const hostedChatSteerQueuedMessageIdHeader =
-	"X-Graneri-Queued-Message-Id";
-export const hostedChatReplayQueuedMessageIdHeader =
-	"X-Graneri-Replay-Queued-Message-Id";
-
-export const getHostedChatSteerAcceptanceHeaders = ({
-	queuedMessageId,
-	turnId,
-}) => ({
-	[hostedChatSteerAcceptedHeader]: "true",
-	[hostedChatSteerTurnIdHeader]: turnId,
-	[hostedChatSteerQueuedMessageIdHeader]: queuedMessageId,
-});
-
-export const getHostedChatReplayAcceptanceHeaders = ({ queuedMessageId }) => ({
-	[hostedChatReplayAcceptedHeader]: "true",
-	[hostedChatReplayQueuedMessageIdHeader]: queuedMessageId,
-});
 
 const hostedChatSteerRejectionReasonsByErrorCode = new Map([
 	["active_run_interrupt_failed", "active_run_interrupt_failed"],
@@ -543,7 +525,9 @@ export const buildHostedChatSaveMessageArgs = ({
 });
 
 export const toHostedQueuedUserMessage = (queuedMessage) => {
-	if (!queuedMessage.text.trim()) {
+	const { text } = queuedMessage;
+	const files = parseQueuedChatFilesJson(queuedMessage.filesJson);
+	if (!hasQueuedChatMessageContent({ files, text })) {
 		throw new Error("Queued chat message cannot be empty.");
 	}
 
@@ -551,10 +535,7 @@ export const toHostedQueuedUserMessage = (queuedMessage) => {
 		id: queuedMessage.messageId,
 		role: "user",
 		metadata: tryParseUiMessageMetadataJson(queuedMessage.metadataJson),
-		parts: [
-			{ type: "text", text: queuedMessage.text },
-			...parseQueuedChatFilesJson(queuedMessage.filesJson),
-		],
+		parts: toQueuedChatMessageParts({ files, text }),
 	};
 };
 

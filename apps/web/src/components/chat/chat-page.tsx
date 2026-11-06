@@ -2,12 +2,6 @@ import type { ChatMessageMetadata } from "@workspace/ai/chat-message-metadata";
 import type { ChatMode } from "@workspace/ai/chat-mode";
 import type { HostedHumanDecisionResponse } from "@workspace/ai/hosted-human-decision";
 import type { NoteReference } from "@workspace/ai/note-tools";
-import {
-	MessageScroller,
-	MessageScrollerButton,
-	MessageScrollerProvider,
-	MessageScrollerViewport,
-} from "@workspace/ui/components/message-scroller";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import type { UIMessage } from "ai";
 import { cn } from "cn";
@@ -30,6 +24,15 @@ import {
 	OPEN_CHAT_SUMMARY_EVENT,
 } from "@/components/chat/chat-summary-events";
 import { ChatSummarySheetEntry } from "@/components/chat/chat-summary-sheet-entry";
+import {
+	ChatThreadComposerClearance,
+	ChatThreadComposerFrame,
+	ChatThreadJumpButton,
+	ChatThreadScroller,
+	ChatThreadSpacer,
+	ChatThreadTranscript,
+	ChatThreadViewport,
+} from "@/components/chat/chat-thread-scroller";
 import { ChatUserMessageNavigationRail } from "@/components/chat/chat-user-message-navigation-rail";
 import type {
 	ChatModel,
@@ -49,7 +52,6 @@ import { useChatProject } from "@/hooks/use-chat-project";
 import { useChatSettings } from "@/hooks/use-chat-settings";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
 import { useLocalCapabilitySession } from "@/hooks/use-local-capability-session";
-import { usePaginatedChatMessages } from "@/hooks/use-paginated-chat-messages";
 import { useRendererChatSession } from "@/hooks/use-renderer-chat-session";
 import { useRevisionedState } from "@/hooks/use-revisioned-state";
 import { getChatModel } from "@/lib/ai/models";
@@ -66,6 +68,7 @@ import {
 	claimChatComposerTurnIntent,
 	commitChatComposerTurnIntent,
 } from "@/lib/chat-composer-turn-intent";
+import { getChatErrorDisplayMessage } from "@/lib/chat-error-message";
 import { getChatText } from "@/lib/chat-message";
 import {
 	getActiveEditingMessageId,
@@ -80,7 +83,6 @@ import {
 	getQueuedChatComposerEditDraft,
 } from "@/lib/chat-queue";
 import { buildWorkspaceChatRequestBody } from "@/lib/chat-request-preparation";
-import { toStoredChatMessages } from "@/lib/chat-snapshot";
 import { getChatComposerDraftScope } from "@/lib/composer-draft";
 import { getCachedConvexToken, prefetchConvexToken } from "@/lib/convex-token";
 import {
@@ -357,18 +359,6 @@ const useChatPageController = ({
 	);
 	const stopAutomationRun = useMutation(api.automations.stopRun);
 	const userPreferences = useQuery(api.userPreferences.get, {});
-	const {
-		compactionActivity,
-		hasEarlierMessages,
-		isLoadingEarlierMessages,
-		isSyncingBodies,
-		loadEarlierMessages,
-		messages: storedMessages,
-		setLiveMessageId,
-	} = usePaginatedChatMessages({
-		chatId,
-		workspaceId: activeWorkspaceId,
-	});
 	const persistedActiveRun = useQuery(
 		api.assistantRuns.getAttachableRun,
 		getWorkspaceChatQueryArgs(activeWorkspaceId, chatId),
@@ -388,10 +378,6 @@ const useChatPageController = ({
 		});
 		return true;
 	}, [runningAutomationRun, stopAutomationRun]);
-	const persistedMessages = React.useMemo(
-		() => toStoredChatMessages(storedMessages),
-		[storedMessages],
-	);
 
 	React.useEffect(() => {
 		if (!activeWorkspaceId) {
@@ -436,11 +422,17 @@ const useChatPageController = ({
 	);
 	const isAutomationRunning = Boolean(runningAutomationRun);
 	const {
+		compactionActivity,
+		hasEarlierMessages,
+		isLoadingEarlierMessages,
+		loadEarlierMessages,
 		canStop,
 		deleteMessage,
 		displayMessages,
 		error,
 		handleStop,
+		latestSentMessageId,
+		reconnectState,
 		isPreparingRequest,
 		isQueuedMessageEditCurrent,
 		isResumingQueuedFollowUps,
@@ -450,6 +442,7 @@ const useChatPageController = ({
 		queuedFollowUps,
 		runPlan,
 		regenerateTurn,
+		retryFailedTurn,
 		restoreEditedQueuedMessage,
 		streamingMessageIds,
 		submitTurn,
@@ -462,9 +455,7 @@ const useChatPageController = ({
 		chatId,
 		contextLabel: "chat",
 		isExternallyBlocked: isAutomationRunning,
-		isPersistedMessagesSyncing: isSyncingBodies,
 		localCapabilitySession,
-		onLiveAssistantMessageIdChange: setLiveMessageId,
 		onEditQueuedMessage: (queuedMessage) => {
 			const editDraft = getQueuedChatComposerEditDraft(queuedMessage);
 			setEditingMessageId(queuedMessage._id);
@@ -474,7 +465,6 @@ const useChatPageController = ({
 			);
 			setAttachedFiles(getQueuedChatAttachments(queuedMessage));
 		},
-		persistedMessages,
 		stopExternalRun: stopRunningAutomation,
 		workspaceId: activeWorkspaceId,
 	});
@@ -786,6 +776,22 @@ const useChatPageController = ({
 		},
 		[regenerateTurn],
 	);
+	const handleRetryFailedTurn = React.useCallback(async () => {
+		try {
+			await retryFailedTurn();
+		} catch (error) {
+			logError({
+				event: "client.error",
+				error: error,
+				message: "Failed to retry chat reply",
+			});
+			toast.error(
+				getChatErrorDisplayMessage(
+					error instanceof Error ? error : new Error(String(error)),
+				),
+			);
+		}
+	}, [retryFailedTurn]);
 	const handleForkedChat = React.useCallback(
 		(forkChatId: string) => {
 			chatPersistedCallback?.(forkChatId);
@@ -835,6 +841,10 @@ const useChatPageController = ({
 		canStop,
 		compactionActivity,
 		isLoading: canStop,
+		followUpBehavior:
+			userPreferences?.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR,
+		latestSentMessageId,
+		reconnectState,
 		hasEarlierMessages,
 		historyMarkerState: getChatHistoryMarkerState(currentChat),
 		isLoadingEarlierMessages,
@@ -885,6 +895,7 @@ const useChatPageController = ({
 		onOpenNote: handleOpenNote,
 		onEditMessage: handleEditMessage,
 		onRegenerateMessage: handleRegenerateMessage,
+		onRetryFailedTurn: handleRetryFailedTurn,
 	};
 };
 
@@ -911,6 +922,7 @@ function ChatPageComposer({
 				settings: controller.selectedModel === null ? "loading" : "ready",
 				turn: controller.canStop ? "active" : "idle",
 			}}
+			followUpBehavior={controller.followUpBehavior}
 			useCompactLayout={useCompactLayout}
 			draft={controller.draft}
 			placeholder={resolveWorkspaceChatComposerPlaceholder({
@@ -1074,7 +1086,7 @@ export function ChatPage({
 				{shouldShowActiveChatSurface ? (
 					<div className="relative mx-auto flex w-full min-w-0 max-w-full flex-1 flex-col md:max-w-xl">
 						<ChatMessageSearchBarEntry search={messageSearch} />
-						<div className="flex-1 pt-8 pb-28 md:pb-32">
+						<ChatThreadTranscript className="pt-8">
 							<ChatMessagesEntry
 								compactionActivity={controller.compactionActivity}
 								messages={controller.messages}
@@ -1089,27 +1101,28 @@ export function ChatPage({
 								onOpenNote={controller.onOpenNote}
 								onPlusAction={handleCreateNoteFromResponse}
 								onRegenerateMessage={controller.onRegenerateMessage}
+								onRetry={controller.onRetryFailedTurn}
 								onLoadEarlierMessages={controller.loadEarlierMessages}
 								streamingMessageIds={controller.streamingMessageIds}
+								reconnectState={controller.reconnectState}
 							/>
-						</div>
+						</ChatThreadTranscript>
+						<ChatThreadSpacer />
+						<ChatThreadComposerClearance />
 
 						<div className="sticky bottom-0 z-10 mt-auto h-0">
-							<div className={COMPOSER_DOCK_WRAPPER_CLASS}>
+							<ChatThreadComposerFrame className={COMPOSER_DOCK_WRAPPER_CLASS}>
 								<div className="pointer-events-auto relative mx-auto w-[calc(100%-2rem)] min-w-0 max-w-full md:max-w-xl">
 									<div
 										aria-hidden="true"
 										className={COMPOSER_DOCK_FADE_CLASS}
 									/>
 									{controller.hasMessages ? (
-										<MessageScrollerButton
-											aria-label="Scroll to latest messages"
-											className="!bottom-[calc(100%+0.75rem)] size-8 rounded-full"
-										/>
+										<ChatThreadJumpButton className="bottom-[calc(100%+0.75rem)]" />
 									) : null}
 									{composer}
 								</div>
-							</div>
+							</ChatThreadComposerFrame>
 						</div>
 					</div>
 				) : (
@@ -1150,7 +1163,12 @@ export function ChatPage({
 	return (
 		<>
 			{shouldShowActiveChatSurface ? (
-				<MessageScrollerProvider defaultScrollPosition="last-anchor">
+				<ChatThreadScroller
+					hasError={Boolean(controller.error)}
+					isResponding={controller.isLoading}
+					sentMessageId={controller.latestSentMessageId}
+					threadKey={activeChatId ?? chatId}
+				>
 					<ChatMessageSearchNavigator
 						scrollerId={
 							messageSearch.state.open
@@ -1158,15 +1176,10 @@ export function ChatPage({
 								: null
 						}
 					/>
-					<MessageScroller className="min-h-0 flex-1">
-						<MessageScrollerViewport
-							ref={viewportRef}
-							className="overscroll-contain [overflow-anchor:none]"
-						>
-							{scrollContent}
-						</MessageScrollerViewport>
-					</MessageScroller>
-				</MessageScrollerProvider>
+					<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+						<ChatThreadViewport>{scrollContent}</ChatThreadViewport>
+					</div>
+				</ChatThreadScroller>
 			) : (
 				<ScrollArea
 					className="min-h-0 flex-1"

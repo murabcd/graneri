@@ -170,6 +170,29 @@ describe("chat queue serialization", () => {
 		).toThrow("Queued chat message cannot be empty.");
 	});
 
+	it("queues a message that holds only files", () => {
+		const file = {
+			filename: "a.txt",
+			mediaType: "text/plain",
+			providerMetadata: { graneri: { sizeBytes: 1, storageId: "storage-a" } },
+			type: "file" as const,
+			url: "https://files.test/a",
+		};
+		const queuedMessage = toQueuedUserMessageInput({
+			files: [file],
+			requestBody: {
+				...DEFAULT_CHAT_SETTINGS,
+				convexToken: "token",
+				projectId: null,
+				localCapabilitySession: null,
+				timezone: "UTC",
+			},
+			text: "",
+		});
+		expect(queuedMessage.text).toBe("");
+		expect(JSON.parse(queuedMessage.filesJson)).toEqual([file]);
+	});
+
 	it("stores only the note id for persisted note context", () => {
 		const queuedMessage = toQueuedUserMessageInput({
 			requestBody: {

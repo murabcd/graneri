@@ -9,15 +9,19 @@ import { useWorkspaceChatClient } from "./use-workspace-chat-client";
 
 const startAutomaticQueuedReplay = (
 	send: (
-		isCanceled: () => boolean,
+		signal: AbortSignal,
 	) => Promise<Awaited<ReturnType<QueuedChatSession["send"]>>>,
 ) => {
-	let canceled = false;
+	const controller = new AbortController();
 	let retryTimer: ReturnType<typeof setTimeout> | undefined;
 	let failures = 0;
 	const dispatch = async () => {
-		const result = await send(() => canceled);
-		if (canceled || result.status === "sent" || result.status === "canceled") {
+		const result = await send(controller.signal);
+		if (
+			controller.signal.aborted ||
+			result.status === "sent" ||
+			result.status === "canceled"
+		) {
 			return;
 		}
 		if (result.status === "failed" && failures === 0) {
@@ -37,7 +41,7 @@ const startAutomaticQueuedReplay = (
 	};
 	void dispatch();
 	return () => {
-		canceled = true;
+		controller.abort();
 		clearTimeout(retryTimer);
 	};
 };
@@ -52,31 +56,27 @@ export const useAutomaticQueuedReplay = (
 		scopeKey: `${head.workspaceId}:${chatId}`,
 		activeRunId: null,
 	});
-	const { chat, latestRequestBodyRef } = useWorkspaceChatClient({
+	const { sendQueuedMessage, latestRequestBodyRef } = useWorkspaceChatClient({
 		workspaceId: head.workspaceId,
 		chatId,
 		onQueuedAcceptance: session.accept,
 	});
 	React.useEffect(
 		() =>
-			startAutomaticQueuedReplay((isCanceled) =>
+			startAutomaticQueuedReplay((signal) =>
 				session.send(
 					{ type: "replay", origin: "automatic", queuedMessage: head },
 					{
+						signal,
 						hasMessageId: () => false,
 						resolveConvexToken: getCachedConvexToken,
 						setLatestRequestBody: (body) => {
 							latestRequestBodyRef.current = body;
 						},
-						steerMessageIds: [],
-						sendMessage: async (message, options) => {
-							if (isCanceled()) return;
-							await chat.sendMessage(message, options);
-							if (chat.error) throw chat.error;
-						},
+						sendMessage: sendQueuedMessage,
 					},
 				),
 			),
-		[chat, head, latestRequestBodyRef, session],
+		[sendQueuedMessage, head, latestRequestBodyRef, session],
 	);
 };

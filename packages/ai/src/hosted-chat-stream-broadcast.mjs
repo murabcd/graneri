@@ -1,103 +1,108 @@
+import { readHostedStreamDelta } from "./hosted-chat-stream-resume.mjs";
+
 export const HOSTED_STREAM_MAX_REPLAY_BYTES = 4 * 1024 * 1024;
 export const HOSTED_STREAM_MAX_REPLAY_CHUNKS = 512;
 export const HOSTED_STREAM_MAX_SUBSCRIBERS = 4;
 
-const REPLAY_UNAVAILABLE_MESSAGE =
-	"Active stream replay capacity was exceeded. Wait for the persisted response to finish.";
-const SUBSCRIBER_LIMIT_MESSAGE =
-	"Active stream subscriber capacity was exceeded.";
 const textEncoder = new TextEncoder();
 
-const replayCoalescibleDeltaTypes = new Set([
-	"reasoning-delta",
-	"text-delta",
-	"tool-input-delta",
-]);
+// A chunk that cannot be measured counts as oversized, so it only stays in
+// replay history while it is the newest entry.
+const UNMEASURABLE_CHUNK_BYTES = HOSTED_STREAM_MAX_REPLAY_BYTES + 1;
 
 const getSerializedByteLength = (value) => {
 	try {
 		const serialized = JSON.stringify(value);
 		return serialized === undefined
-			? Number.POSITIVE_INFINITY
+			? UNMEASURABLE_CHUNK_BYTES
 			: textEncoder.encode(serialized).byteLength;
 	} catch {
-		return Number.POSITIVE_INFINITY;
+		return UNMEASURABLE_CHUNK_BYTES;
 	}
 };
 
-const getSerializedStringContentByteLength = (value) => {
-	const serializedBytes = getSerializedByteLength(value);
-	return Number.isFinite(serializedBytes)
-		? Math.max(0, serializedBytes - 2)
-		: serializedBytes;
+const getSerializedStringContentByteLength = (value) =>
+	Math.max(0, getSerializedByteLength(value) - 2);
+
+// Replay history uses the shared resume coalescing rule, so entry indexes match
+// the positions clients count. Old entries fall out of the window; the newest
+// entry always stays so a client at the live edge can resume.
+const createReplayLog = () => {
+	const entries = [];
+	let bytes = 0;
+	let firstEntryIndex = 0;
+
+	const trim = () => {
+		while (
+			entries.length > 1 &&
+			(bytes > HOSTED_STREAM_MAX_REPLAY_BYTES ||
+				entries.length > HOSTED_STREAM_MAX_REPLAY_CHUNKS)
+		) {
+			bytes -= entries.shift().bytes;
+			firstEntryIndex += 1;
+		}
+	};
+
+	const append = (chunk) => {
+		const delta = readHostedStreamDelta(chunk);
+		const lastEntry = entries.at(-1);
+		if (delta && lastEntry?.delta?.key === delta.key) {
+			const deltaBytes = getSerializedStringContentByteLength(delta.text);
+			const text = lastEntry.delta.text + delta.text;
+			lastEntry.chunk = { ...lastEntry.chunk, [delta.field]: text };
+			lastEntry.delta = { ...lastEntry.delta, text };
+			lastEntry.bytes += deltaBytes;
+			bytes += deltaBytes;
+		} else {
+			const entryBytes = getSerializedByteLength(chunk);
+			entries.push({ bytes: entryBytes, chunk, delta });
+			bytes += entryBytes;
+		}
+		trim();
+	};
+
+	// Returns the chunks after `position`, splitting the partially seen delta.
+	const readFrom = ({ entryCount, deltaLength }) => {
+		const endEntryIndex = firstEntryIndex + entries.length;
+		if (entryCount === 0) {
+			return firstEntryIndex === 0
+				? { ok: true, chunks: entries.map((entry) => entry.chunk) }
+				: { ok: false, reason: "replay_trimmed" };
+		}
+		const lastSeenIndex = entryCount - 1;
+		if (lastSeenIndex >= endEntryIndex) {
+			return { ok: false, reason: "invalid_position" };
+		}
+		if (lastSeenIndex < firstEntryIndex) {
+			return { ok: false, reason: "replay_trimmed" };
+		}
+		const offset = lastSeenIndex - firstEntryIndex;
+		const lastSeen = entries[offset];
+		const lastSeenLength = lastSeen.delta?.text.length ?? 0;
+		if (deltaLength > lastSeenLength) {
+			return { ok: false, reason: "invalid_position" };
+		}
+		const chunks = entries.slice(offset + 1).map((entry) => entry.chunk);
+		if (deltaLength < lastSeenLength) {
+			chunks.unshift({
+				...lastSeen.chunk,
+				[lastSeen.delta.field]: lastSeen.delta.text.slice(deltaLength),
+			});
+		}
+		return { ok: true, chunks };
+	};
+
+	return { append, readFrom };
 };
-
-const appendReplayChunk = (replay, chunk) => {
-	if (!replay.available) {
-		return;
-	}
-
-	const previousChunk = replay.chunks.at(-1);
-	const chunkId = chunk?.id ?? chunk?.toolCallId;
-	const previousChunkId = previousChunk?.id ?? previousChunk?.toolCallId;
-	const shouldCoalesce =
-		replayCoalescibleDeltaTypes.has(chunk?.type) &&
-		chunkId &&
-		chunkId === previousChunkId &&
-		chunk?.type === previousChunk?.type &&
-		typeof chunk.delta === "string" &&
-		typeof previousChunk.delta === "string";
-	const nextChunk = shouldCoalesce
-		? { ...previousChunk, delta: previousChunk.delta + chunk.delta }
-		: chunk;
-	const previousChunkBytes = shouldCoalesce ? (replay.sizes.at(-1) ?? 0) : 0;
-	const nextChunkBytes = shouldCoalesce
-		? previousChunkBytes + getSerializedStringContentByteLength(chunk.delta)
-		: getSerializedByteLength(nextChunk);
-	const nextBytes = replay.bytes - previousChunkBytes + nextChunkBytes;
-	const nextChunkCount = replay.chunks.length + (shouldCoalesce ? 0 : 1);
-
-	if (
-		nextBytes > HOSTED_STREAM_MAX_REPLAY_BYTES ||
-		nextChunkCount > HOSTED_STREAM_MAX_REPLAY_CHUNKS
-	) {
-		replay.available = false;
-		replay.bytes = 0;
-		replay.chunks.length = 0;
-		replay.sizes.length = 0;
-		return;
-	}
-
-	replay.bytes = nextBytes;
-	if (shouldCoalesce) {
-		replay.chunks[replay.chunks.length - 1] = nextChunk;
-		replay.sizes[replay.sizes.length - 1] = nextChunkBytes;
-		return;
-	}
-
-	replay.chunks.push(nextChunk);
-	replay.sizes.push(nextChunkBytes);
-};
-
-const createErroredStream = (message) =>
-	new ReadableStream({
-		start(controller) {
-			controller.error(new Error(message));
-		},
-	});
 
 export const createHostedChatStreamBroadcast = () => {
+	const streamId = crypto.randomUUID();
 	const subscribers = new Set();
 	const capacityWaiters = new Set();
-	const replay = {
-		available: true,
-		bytes: 0,
-		chunks: [],
-		sizes: [],
-	};
+	const replayLog = createReplayLog();
 	let broadcastStarted = false;
 	let broadcastClosed = false;
-	let broadcastError = null;
+	let broadcastFailed = false;
 	let activeReader = null;
 
 	const notifyCapacityChanged = () => {
@@ -165,7 +170,7 @@ export const createHostedChatStreamBroadcast = () => {
 		}
 		const reader = activeReader;
 		broadcastClosed = true;
-		broadcastError = error;
+		broadcastFailed = true;
 		for (const subscriber of subscribers) {
 			subscriber.controller.error(error);
 			subscriber.closed = true;
@@ -176,28 +181,25 @@ export const createHostedChatStreamBroadcast = () => {
 		void reader?.cancel(error).catch(() => undefined);
 	};
 
-	const subscribe = () => {
-		if (broadcastError) {
-			return createErroredStream(
-				broadcastError instanceof Error
-					? broadcastError.message
-					: "Active stream failed.",
-			);
-		}
-		if (!replay.available) {
-			return createErroredStream(REPLAY_UNAVAILABLE_MESSAGE);
+	const subscribe = (position) => {
+		if (broadcastFailed) {
+			return { ok: false, reason: "stream_failed" };
 		}
 		if (subscribers.size >= HOSTED_STREAM_MAX_SUBSCRIBERS) {
-			return createErroredStream(SUBSCRIBER_LIMIT_MESSAGE);
+			return { ok: false, reason: "subscriber_limit" };
+		}
+		const replay = replayLog.readFrom(position);
+		if (!replay.ok) {
+			return replay;
 		}
 
 		const subscriber = {
 			closed: false,
 			controller: null,
-			replayChunks: [...replay.chunks],
+			replayChunks: replay.chunks,
 			replayIndex: 0,
 		};
-		return new ReadableStream(
+		const stream = new ReadableStream(
 			{
 				start(controller) {
 					subscriber.controller = controller;
@@ -224,10 +226,11 @@ export const createHostedChatStreamBroadcast = () => {
 			},
 			{ highWaterMark: 1 },
 		);
+		return { ok: true, stream };
 	};
 
 	const publish = (chunk) => {
-		appendReplayChunk(replay, chunk);
+		replayLog.append(chunk);
 		for (const subscriber of subscribers) {
 			subscriber.controller.enqueue(chunk);
 		}
@@ -235,10 +238,15 @@ export const createHostedChatStreamBroadcast = () => {
 
 	const start = (stream) => {
 		if (broadcastStarted) {
-			return subscribe();
+			throw new Error("Active stream broadcast already started.");
 		}
 		broadcastStarted = true;
-		const initialStream = subscribe();
+		const initialSubscription = subscribe({ entryCount: 0, deltaLength: 0 });
+		if (!initialSubscription.ok) {
+			throw new Error(
+				`Active stream broadcast could not attach: ${initialSubscription.reason}.`,
+			);
+		}
 		const reader = stream.getReader();
 		activeReader = reader;
 		void (async () => {
@@ -264,7 +272,7 @@ export const createHostedChatStreamBroadcast = () => {
 			}
 		})();
 
-		return initialStream;
+		return initialSubscription.stream;
 	};
 
 	return {
@@ -272,6 +280,7 @@ export const createHostedChatStreamBroadcast = () => {
 		fail,
 		isClosed: () => broadcastClosed,
 		start,
+		streamId,
 		subscribe,
 	};
 };

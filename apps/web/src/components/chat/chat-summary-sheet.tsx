@@ -46,7 +46,7 @@ import { cn } from "cn";
 import { useQuery } from "convex/react";
 import { Clock3, FileText, Plus, X } from "lucide-react";
 import * as React from "react";
-import { getAutomationStatusRows } from "@/components/automations/automation-summary-fields";
+import { getAutomationStatusRows } from "@/components/automations/automation-status-rows";
 import type { AutomationListItem } from "@/components/automations/automation-types";
 import { getAutomationSchedulePeriodLabel } from "@/components/automations/automation-utils";
 import { ChatSummaryOverview } from "@/components/chat/chat-summary-overview";
