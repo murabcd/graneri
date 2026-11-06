@@ -1,15 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleApplyTemplateRequest } from "../apps/web/server/apply-template-handler.js";
-import { handleHostedApiRoute } from "./_hosted-route.js";
+import { runHostedRoute } from "../apps/web/server/hosted-route-response.js";
 
-export default async function handler(
-	request: IncomingMessage,
-	response: ServerResponse,
-) {
-	await handleHostedApiRoute({
-		handler: handleApplyTemplateRequest,
+export default (request: IncomingMessage, response: ServerResponse) =>
+	runHostedRoute(
+		"applyTemplate",
+		handleApplyTemplateRequest,
 		request,
 		response,
-		routeId: "applyTemplate",
-	});
-}
+	);

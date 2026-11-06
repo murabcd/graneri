@@ -16,16 +16,25 @@ import type {
 	ChatRequestContext,
 	TurnRequestBody,
 } from "@/lib/chat-request-preparation";
+import type { ChatSendOutcome } from "@/lib/chat-send";
 import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 import { logError } from "@/lib/logger";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
 type SubmitChatTurnMessage = {
 	files?: FileUIPart[];
-	messageId?: string;
+	messageId: string;
 	metadata?: ChatMessageMetadata;
 	text: string;
 };
+
+// Where a turn's message comes from: a new message, an edit of a saved one,
+// or a stored submission sent again under its own id, whose message is
+// already shown.
+export type ChatTurnOrigin =
+	| { kind: "new" }
+	| { kind: "edit"; messageId: string }
+	| { kind: "resubmit"; messageId: string };
 
 export type EnqueueQueuedChatTurn = (args: {
 	workspaceId: Id<"workspaces">;
@@ -53,27 +62,27 @@ export type EnqueueStoppedChatTurn = (args: {
 	stoppedRunIds: Id<"assistantRuns">[];
 }) => Promise<boolean>;
 
-export type CurrentRunAdmission =
+// How admission let a turn through: sent directly, or offered to the current
+// run first. `beginDirectSubmission` marks it sent when it dispatches, and
+// `abandonDirectSubmission` unmarks it when the server never confirmed it, so
+// later turns do not wait on a run it never started;
+// `completeQueuedAdmission` releases the next turn once it is queued.
+export type ChatTurnAdmission =
 	| { status: "canceled" }
-	| {
-			beginDirectSubmission: () => void;
-			completeQueuedAdmission: () => void;
-			status: "direct";
-	  }
-	| {
-			admitQueuedMessage: AdmitQueuedChatTurn;
-			beginDirectSubmission: () => void;
-			completeQueuedAdmission: () => void;
-			status: "current_run";
-	  };
+	| AdmittedTurn<"direct">
+	| AdmittedTurn<"current_run">;
+
+export type AdmittedTurn<Status extends "current_run" | "direct"> = {
+	abandonDirectSubmission: () => void;
+	beginDirectSubmission: () => void;
+	completeQueuedAdmission: () => void;
+	status: Status;
+};
 
 export type SendChatTurn = (
 	message: SubmitChatTurnMessage,
 	options: { body: TurnRequestBody & ChatRequestContext },
-) => Promise<unknown> | unknown;
-
-// Keeps a turn durably without sending it; Retry sends it later.
-export type KeepUnsentChatTurn = (...args: Parameters<SendChatTurn>) => void;
+) => Promise<ChatSendOutcome>;
 
 export type SubmitChatTurnResult =
 	| {
@@ -121,47 +130,38 @@ export const holdBackOnFailure = async (
 	}
 };
 
-export const removeChatMessageById = (
-	messages: UIMessage[],
-	messageId: string,
-) => messages.filter((message) => message.id !== messageId);
-
 export const submitChatTurn = async ({
+	admitQueuedMessage,
 	attachedFiles,
 	buildRequestBody,
 	chatId,
-	continueRunId,
 	currentRunAdmission,
 	activeRun,
-	editingMessageId,
 	enqueueQueuedMessage,
 	enqueueStoppedFollowUp,
 	followUpBehaviorOverride,
 	keepUnsentTurn,
-	messageId,
 	metadata,
 	onOptimisticMessage,
 	onRequestPrepared,
 	onQueuedMessageSaved,
+	origin,
 	sendMessage,
 	signal,
 	text,
 	workspaceId,
 }: {
+	admitQueuedMessage: AdmitQueuedChatTurn;
 	attachedFiles: ChatAttachment[];
 	buildRequestBody: () => Promise<TurnRequestBody>;
 	chatId: string;
-	continueRunId?: Id<"assistantRuns">;
-	currentRunAdmission: CurrentRunAdmission;
+	currentRunAdmission: ChatTurnAdmission;
 	activeRun: Pick<AttachableAssistantRun, "_id"> | null;
-	editingMessageId: string | null;
 	enqueueQueuedMessage: EnqueueQueuedChatTurn;
 	enqueueStoppedFollowUp: EnqueueStoppedChatTurn;
 	followUpBehaviorOverride?: FollowUpBehavior;
-	keepUnsentTurn: KeepUnsentChatTurn;
-	// The stored id of a submission sent again: the turn keeps it whether it
-	// is sent or queued, and its message is already shown.
-	messageId?: string;
+	// Keeps a turn durably without sending it; Retry sends it later.
+	keepUnsentTurn: (...args: Parameters<SendChatTurn>) => void;
 	metadata?: ChatMessageMetadata;
 	onOptimisticMessage: (message: UIMessage) => void;
 	onRequestPrepared: (args: {
@@ -172,6 +172,7 @@ export const submitChatTurn = async ({
 		followUpBehaviorOverride?: FollowUpBehavior;
 		queuedMessage: QueuedFollowUpMessage;
 	}) => Promise<void> | void;
+	origin: ChatTurnOrigin;
 	sendMessage: SendChatTurn;
 	signal: AbortSignal;
 	text: string;
@@ -180,37 +181,33 @@ export const submitChatTurn = async ({
 	if (currentRunAdmission.status === "canceled") {
 		return { status: "canceled" };
 	}
-	const queuedActiveRun = continueRunId ? null : activeRun;
-	const shouldAdmitCurrentRun =
-		!continueRunId && currentRunAdmission.status === "current_run";
 	const readyFiles = getReadyFileParts(attachedFiles);
 	const filePayload = readyFiles.length > 0 ? { files: readyFiles } : {};
+	// A new message offered to a run is queued under a fresh queue id; an edit
+	// or a resubmission keeps its own id.
 	const queuedMessageId =
-		editingMessageId === null
-			? (messageId ??
-				(queuedActiveRun || shouldAdmitCurrentRun
-					? createQueuedUserMessageId()
-					: null))
-			: null;
+		origin.kind !== "new"
+			? origin.messageId
+			: activeRun || currentRunAdmission.status === "current_run"
+				? createQueuedUserMessageId()
+				: undefined;
 
 	const requestBody = await buildRequestBody();
 	const queuedMessageInput = () =>
 		toQueuedUserMessageInput({
 			files: readyFiles,
-			messageId: editingMessageId ?? queuedMessageId ?? undefined,
+			messageId: queuedMessageId,
 			metadata,
 			requestBody,
 			text,
 		});
-	const completeQueuedAdmission = () =>
-		currentRunAdmission.completeQueuedAdmission();
 	// Stop was pressed before this turn was sent: it is neither sent nor lost.
 	// It waits paused behind the run Stop stopped; with no such run to wait
 	// behind (none was stopped, or a newer run started) it is kept unsent,
 	// with Retry. An edit returns to the composer.
 	const keepStoppedTurn = async (): Promise<SubmitChatTurnResult> => {
 		const fence = signal.reason;
-		if (!(fence instanceof ChatStopFence) || editingMessageId !== null) {
+		if (!(fence instanceof ChatStopFence) || origin.kind === "edit") {
 			return { status: "canceled" };
 		}
 		const stoppedRunIds = await fence.stoppedRunIds;
@@ -234,7 +231,7 @@ export const submitChatTurn = async ({
 				});
 			}
 		}
-		completeQueuedAdmission();
+		currentRunAdmission.completeQueuedAdmission();
 		if (queued) return { status: "queued" };
 		keepUnsentTurn(
 			{ messageId: message.messageId, metadata, text, ...filePayload },
@@ -242,7 +239,7 @@ export const submitChatTurn = async ({
 		);
 		return { status: "unsent" };
 	};
-	if (signal.aborted) return await keepStoppedTurn();
+	if (signal.aborted) return keepStoppedTurn();
 	onRequestPrepared({
 		localCapabilitySession: requestBody.localCapabilitySession,
 		requestBody,
@@ -251,8 +248,8 @@ export const submitChatTurn = async ({
 	const completeQueuedSubmission = async (
 		queuedMessage: QueuedFollowUpMessage,
 	): Promise<SubmitChatTurnResult> => {
-		completeQueuedAdmission();
-		if (!signal.aborted && queuedMessageId && onQueuedMessageSaved) {
+		currentRunAdmission.completeQueuedAdmission();
+		if (!signal.aborted && origin.kind !== "edit" && onQueuedMessageSaved) {
 			await onQueuedMessageSaved({
 				followUpBehaviorOverride,
 				queuedMessage,
@@ -261,13 +258,12 @@ export const submitChatTurn = async ({
 		return { status: "queued" };
 	};
 
-	let exactActiveRunBecameStale = false;
-	if (queuedActiveRun && workspaceId) {
+	if (activeRun && workspaceId) {
 		try {
 			const queuedMessage = await enqueueQueuedMessage({
 				workspaceId,
 				chatId,
-				runId: queuedActiveRun._id,
+				runId: activeRun._id,
 				message: queuedMessageInput(),
 			});
 			return await completeQueuedSubmission(queuedMessage);
@@ -275,56 +271,46 @@ export const submitChatTurn = async ({
 			if (!isAssistantRunNoLongerActiveError(error)) {
 				throw error;
 			}
-			exactActiveRunBecameStale = true;
 		}
 	}
 
-	if (signal.aborted) return await keepStoppedTurn();
-	if (
-		(!queuedActiveRun || exactActiveRunBecameStale) &&
-		currentRunAdmission.status === "current_run" &&
-		workspaceId
-	) {
-		const admission = await currentRunAdmission.admitQueuedMessage({
+	if (signal.aborted) return keepStoppedTurn();
+	// Offered to the current run when there was no known run to queue behind,
+	// or the known one ended first.
+	if (currentRunAdmission.status === "current_run" && workspaceId) {
+		const admission = await admitQueuedMessage({
 			workspaceId,
 			chatId,
 			message: queuedMessageInput(),
 		});
 		if (admission.status === "queued") {
-			return await completeQueuedSubmission(admission.queuedMessage);
+			return completeQueuedSubmission(admission.queuedMessage);
 		}
 	}
 
-	if (signal.aborted) return await keepStoppedTurn();
-	const normalMessageId = editingMessageId ?? messageId ?? crypto.randomUUID();
-	const optimisticMessage =
-		editingMessageId === null && messageId === undefined
-			? createChatUserMessage({
-					files: readyFiles,
-					id: normalMessageId,
-					metadata,
-					text,
-				})
-			: null;
-	if (optimisticMessage) {
-		onOptimisticMessage(optimisticMessage);
+	if (signal.aborted) return keepStoppedTurn();
+	const messageId =
+		origin.kind === "new" ? crypto.randomUUID() : origin.messageId;
+	if (origin.kind === "new") {
+		onOptimisticMessage(
+			createChatUserMessage({
+				files: readyFiles,
+				id: messageId,
+				metadata,
+				text,
+			}),
+		);
 	}
 
-	const outgoingMessage = {
-		messageId: normalMessageId,
-		text,
-		metadata,
-		...filePayload,
-	};
-	// Marks the turn as sent only now that it dispatches. A continuation of an
-	// admitted current run is not a new submission.
-	if (currentRunAdmission.status === "direct" || !continueRunId) {
-		currentRunAdmission.beginDirectSubmission();
-	}
-	await Promise.resolve(
-		sendMessage(outgoingMessage, {
-			body: continueRunId ? { ...requestBody, continueRunId } : requestBody,
-		}),
+	// Marks the turn as sent only now that it dispatches.
+	currentRunAdmission.beginDirectSubmission();
+	const outcome = await sendMessage(
+		{ messageId, text, metadata, ...filePayload },
+		{ body: requestBody },
 	);
+	if (outcome === "unconfirmed") {
+		currentRunAdmission.abandonDirectSubmission();
+		return { status: "unsent" };
+	}
 	return { status: "sent" };
 };

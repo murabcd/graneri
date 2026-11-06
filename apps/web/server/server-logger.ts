@@ -11,7 +11,6 @@ type HostedChatSteerTelemetry = NonNullable<
 export type ServerWideEvent = {
 	active_run_id?: string | null;
 	app_connection_count?: number;
-	apps_enabled?: boolean;
 	assistant_message_id?: string;
 	assistant_run_id?: string;
 	chat_id?: string | null;

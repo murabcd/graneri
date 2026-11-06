@@ -3,6 +3,7 @@ import {
 	type DurableUserMessageInput,
 	readDurableUserMessage,
 } from "@/lib/chat-queue";
+import { logError } from "@/lib/logger";
 
 // The single durable owner of submissions whose acceptance receipt has not
 // arrived. Each keeps its exact message id and request in the durable queue
@@ -11,8 +12,11 @@ import {
 // duplicate it.
 const STORAGE_PREFIX = "graneri:unconfirmed-chat-submissions:";
 
-const storedSubmissionsSchema = z.array(
-	z.object({
+// One stored record. The queue's own parsers validate its request, files,
+// and metadata; a record that fails them holds nothing that can be sent
+// again.
+const unconfirmedChatSubmissionSchema = z
+	.object({
 		createdAt: z.number(),
 		input: z.object({
 			filesJson: z.string(),
@@ -21,13 +25,23 @@ const storedSubmissionsSchema = z.array(
 			requestBodyJson: z.string(),
 			text: z.string(),
 		}),
-	}),
-);
-type StoredSubmission = z.infer<typeof storedSubmissionsSchema>[number];
+	})
+	.transform((record, context) => {
+		try {
+			return { ...record, message: readDurableUserMessage(record.input) };
+		} catch (error) {
+			context.addIssue({
+				code: "custom",
+				message: error instanceof Error ? error.message : String(error),
+			});
+			return z.NEVER;
+		}
+	});
 
-export type UnconfirmedChatSubmission = StoredSubmission & {
-	message: ReturnType<typeof readDurableUserMessage>;
-};
+export type UnconfirmedChatSubmission = z.infer<
+	typeof unconfirmedChatSubmissionSchema
+>;
+type StoredSubmission = Pick<UnconfirmedChatSubmission, "createdAt" | "input">;
 
 const EMPTY: readonly UnconfirmedChatSubmission[] = [];
 const NO_CHAT_IDS: readonly string[] = [];
@@ -43,24 +57,16 @@ export const getUnconfirmedChatSubmissionScope = ({
 	workspaceId: string;
 }) => `${workspaceId}:${chatId}`;
 
-// The queue's own parsers validate the request, files, and metadata; a record
-// that fails them holds nothing that can be sent again and is dropped.
-const parseSubmission = ({
-	createdAt,
-	input,
-}: StoredSubmission): UnconfirmedChatSubmission | null => {
-	try {
-		return { createdAt, input, message: readDurableUserMessage(input) };
-	} catch {
-		return null;
-	}
-};
-
-const parseSubmissions = (submissions: readonly StoredSubmission[]) => {
-	const parsed = submissions
-		.map(parseSubmission)
-		.filter((submission) => submission !== null);
-	return parsed.length > 0 ? parsed : EMPTY;
+// Parses one record; a corrupt one is dropped and logged.
+const parseSubmission = (record: unknown) => {
+	const parsed = unconfirmedChatSubmissionSchema.safeParse(record);
+	if (parsed.success) return parsed.data;
+	logError({
+		event: "client.error",
+		error: parsed.error,
+		message: "Dropped a corrupt unconfirmed chat submission",
+	});
+	return null;
 };
 
 const read = (scope: string) => {
@@ -69,10 +75,15 @@ const read = (scope: string) => {
 	let submissions = EMPTY;
 	try {
 		const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${scope}`);
-		const stored = raw
-			? storedSubmissionsSchema.safeParse(JSON.parse(raw))
+		const records = raw
+			? z.array(z.unknown()).safeParse(JSON.parse(raw))
 			: null;
-		if (stored?.success) submissions = parseSubmissions(stored.data);
+		if (records?.success) {
+			const parsed = records.data
+				.map(parseSubmission)
+				.filter((submission) => submission !== null);
+			if (parsed.length > 0) submissions = parsed;
+		}
 	} catch {
 		// Unreadable storage holds nothing to recover.
 	}
@@ -85,12 +96,23 @@ const notify = () => {
 	for (const listener of listeners) listener();
 };
 
-const write = (scope: string, submissions: readonly StoredSubmission[]) => {
-	cache.set(scope, parseSubmissions(submissions));
+const toStored = ({
+	createdAt,
+	input,
+}: UnconfirmedChatSubmission): StoredSubmission => ({ createdAt, input });
+
+const write = (
+	scope: string,
+	submissions: readonly UnconfirmedChatSubmission[],
+) => {
+	cache.set(scope, submissions.length > 0 ? submissions : EMPTY);
 	try {
 		const key = `${STORAGE_PREFIX}${scope}`;
 		if (submissions.length > 0) {
-			window.localStorage.setItem(key, JSON.stringify(submissions));
+			window.localStorage.setItem(
+				key,
+				JSON.stringify(submissions.map(toStored)),
+			);
 		} else {
 			window.localStorage.removeItem(key);
 		}
@@ -123,26 +145,25 @@ export const subscribeUnconfirmedChatSubmissions = (listener: () => void) => {
 	};
 };
 
-const toStored = ({
-	createdAt,
-	input,
-}: UnconfirmedChatSubmission): StoredSubmission => ({ createdAt, input });
-
 // Saving a submission again keeps its place, so retries keep send order.
 export const saveUnconfirmedChatSubmission = (
 	scope: string,
 	input: DurableUserMessageInput,
 ) => {
-	const stored = read(scope).map(toStored);
-	const index = stored.findIndex(
+	const submissions = read(scope);
+	const index = submissions.findIndex(
 		(submission) => submission.input.messageId === input.messageId,
 	);
-	const existing = stored[index];
+	const submission = parseSubmission({
+		createdAt: submissions[index]?.createdAt ?? Date.now(),
+		input,
+	});
+	if (!submission) return;
 	write(
 		scope,
-		existing
-			? stored.with(index, { createdAt: existing.createdAt, input })
-			: [...stored, { createdAt: Date.now(), input }],
+		index === -1
+			? [...submissions, submission]
+			: submissions.with(index, submission),
 	);
 };
 
@@ -157,9 +178,9 @@ export const clearUnconfirmedChatSubmission = (
 		return;
 	write(
 		scope,
-		submissions
-			.filter((submission) => submission.input.messageId !== messageId)
-			.map(toStored),
+		submissions.filter(
+			(submission) => submission.input.messageId !== messageId,
+		),
 	);
 };
 

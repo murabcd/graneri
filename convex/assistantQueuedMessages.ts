@@ -1,6 +1,6 @@
 import { ConvexError, type Value, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
 	internalMutation,
 	type MutationCtx,
@@ -35,18 +35,17 @@ import {
 	discardQueuedForRunInternal,
 	getExecutableQueueHead,
 	getScopedQueuedMessageForChat,
-	isCurrentNonTerminalRunForChat,
 	MAX_ASSISTANT_QUEUE_MESSAGES,
 	releaseClaimIfCurrent,
-	requireOwnedAssistantRun,
 	requireSavedQueuedMessage,
-	requireSingleActiveRunForChat,
 	requireValidQueuedMessageInput,
 	resumeInterruptedQueuedForChatInternal,
 } from "./assistantQueuedMessageStateMachine";
 import {
+	getActiveRunForChat,
 	getOwnedActiveChatById,
 	isNonTerminalRun,
+	requireOwnedRun,
 } from "./assistantRunLifecycle";
 import { requireConvexDocumentWithinLimit } from "./documentSize";
 import { createResourceAccess } from "./domain";
@@ -178,15 +177,31 @@ const insertQueuedMessage = async (
 	const queuedMessage = await ctx.db.get(
 		await insertQueuedMessageDocument(ctx, target, { status: "queued" }),
 	);
-
 	if (queuedMessage?.status !== "queued") {
+		throw new Error("Inserted queued message is missing.");
+	}
+	return queuedMessage;
+};
+
+type ChatScope = Pick<
+	Doc<"assistantRuns">,
+	"ownerTokenIdentifier" | "workspaceId"
+>;
+
+const requireWithinChatScope = (
+	record: ChatScope,
+	scope: ChatScope,
+	subject: string,
+) => {
+	if (
+		record.ownerTokenIdentifier !== scope.ownerTokenIdentifier ||
+		record.workspaceId !== scope.workspaceId
+	) {
 		throw new ConvexError({
-			code: "QUEUED_MESSAGE_SAVE_FAILED",
-			message: "Failed to queue assistant message.",
+			code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
+			message: `${subject} is outside the chat scope.`,
 		});
 	}
-
-	return queuedMessage;
 };
 
 const getContinuationReservationRunId = async (
@@ -205,15 +220,11 @@ const getContinuationReservationRunId = async (
 	if (!reservation) {
 		return null;
 	}
-	if (
-		reservation.ownerTokenIdentifier !== ownerTokenIdentifier ||
-		reservation.workspaceId !== workspaceId
-	) {
-		throw new ConvexError({
-			code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-			message: "Queued continuation reservation is outside the chat scope.",
-		});
-	}
+	requireWithinChatScope(
+		reservation,
+		{ ownerTokenIdentifier, workspaceId },
+		"Queued continuation reservation",
+	);
 	return reservation.runId;
 };
 
@@ -240,16 +251,13 @@ export const enqueueForCurrentRun = mutation({
 			});
 		}
 
-		const [activeRun] = await requireSingleActiveRunForChat(ctx, chat._id);
-		if (
-			activeRun &&
-			(activeRun.ownerTokenIdentifier !== ownerTokenIdentifier ||
-				activeRun.workspaceId !== args.workspaceId)
-		) {
-			throw new ConvexError({
-				code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-				message: "Active assistant run is outside the chat scope.",
-			});
+		const activeRun = await getActiveRunForChat(ctx, chat._id);
+		if (activeRun) {
+			requireWithinChatScope(
+				activeRun,
+				{ ownerTokenIdentifier, workspaceId: args.workspaceId },
+				"Active assistant run",
+			);
 		}
 		const reservationRunId =
 			activeRun?._id ??
@@ -304,15 +312,11 @@ export const enqueueStoppedFollowUp = mutation({
 		if (!latestRun || !args.stoppedRunIds.includes(latestRun._id)) {
 			return false;
 		}
-		if (
-			latestRun.ownerTokenIdentifier !== ownerTokenIdentifier ||
-			latestRun.workspaceId !== args.workspaceId
-		) {
-			throw new ConvexError({
-				code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-				message: "Stopped assistant run is outside the chat scope.",
-			});
-		}
+		requireWithinChatScope(
+			latestRun,
+			{ ownerTokenIdentifier, workspaceId: args.workspaceId },
+			"Stopped assistant run",
+		);
 		await insertQueuedMessageDocument(
 			ctx,
 			{
@@ -354,16 +358,11 @@ export const enqueueForActiveRun = mutation({
 			});
 		}
 
-		const run = await requireOwnedAssistantRun(
-			ctx,
-			ownerTokenIdentifier,
-			args.runId,
-		);
+		const run = await requireOwnedRun(ctx, ownerTokenIdentifier, args.runId);
 		if (
 			run.workspaceId !== args.workspaceId ||
 			run.chatId !== chat._id ||
-			!isNonTerminalRun(run) ||
-			!(await isCurrentNonTerminalRunForChat(ctx, run))
+			!isNonTerminalRun(run)
 		) {
 			throw new ConvexError({
 				code: "ASSISTANT_RUN_NOT_ACTIVE",
@@ -399,8 +398,6 @@ export const listQueuedForChat = query({
 		if (!chat) {
 			return [];
 		}
-
-		await requireSingleActiveRunForChat(ctx, chat._id);
 
 		return await listVisibleQueuedMessages(ctx, chat._id);
 	},
@@ -468,7 +465,7 @@ export const resumeInterruptedForChat = mutation({
 				message: "Chat not found.",
 			});
 		}
-		if ((await requireSingleActiveRunForChat(ctx, chat._id)).length > 0) {
+		if (await getActiveRunForChat(ctx, chat._id)) {
 			throw new ConvexError({
 				code: "ASSISTANT_RUN_ACTIVE",
 				message: "Queued messages cannot resume during an active run.",
@@ -609,8 +606,6 @@ export const updateQueued = mutation({
 				message: "Queued message cannot be edited.",
 			});
 		}
-		await requireSingleActiveRunForChat(ctx, chat._id);
-
 		requireValidQueuedMessageInput(args.message);
 
 		const now = Date.now();
@@ -661,8 +656,6 @@ export const reorderQueuedForChat = mutation({
 				message: "Chat not found.",
 			});
 		}
-
-		await requireSingleActiveRunForChat(ctx, chat._id);
 
 		const uniqueQueuedMessageIds = [...new Set(args.queuedMessageIds)];
 		const queuedMessages = await Promise.all(
@@ -730,11 +723,7 @@ export const discardQueuedForRun = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
-		const run = await requireOwnedAssistantRun(
-			ctx,
-			ownerTokenIdentifier,
-			args.runId,
-		);
+		const run = await requireOwnedRun(ctx, ownerTokenIdentifier, args.runId);
 		await discardQueuedForRunInternal(ctx, run._id);
 
 		return null;

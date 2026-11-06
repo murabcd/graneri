@@ -1,7 +1,10 @@
 import { createServer } from "node:http";
 import { DEFAULT_CHAT_SETTINGS } from "@workspace/ai/chat-settings";
 import { afterEach, describe, expect, it } from "vitest";
-import { handleChatRequest } from "../server/chat-handler";
+import {
+	handleChatRequest,
+	handleChatSteerRequest,
+} from "../server/chat-handler";
 
 const previousOpenAiApiKey = process.env.OPENAI_API_KEY;
 
@@ -26,17 +29,18 @@ const postChatRequest = async ({
 	process.env.OPENAI_API_KEY = "test-key";
 
 	const server = createServer((request, response) => {
-		void handleChatRequest(request, response, { isSteerRoute }).catch(
-			(error: unknown) => {
-				response.statusCode = 500;
-				response.setHeader("Content-Type", "application/json");
-				response.end(
-					JSON.stringify({
-						error: error instanceof Error ? error.message : String(error),
-					}),
-				);
-			},
-		);
+		void (isSteerRoute ? handleChatSteerRequest : handleChatRequest)(
+			request,
+			response,
+		).catch((error: unknown) => {
+			response.statusCode = 500;
+			response.setHeader("Content-Type", "application/json");
+			response.end(
+				JSON.stringify({
+					error: error instanceof Error ? error.message : String(error),
+				}),
+			);
+		});
 	});
 
 	await new Promise<void>((resolve) => {

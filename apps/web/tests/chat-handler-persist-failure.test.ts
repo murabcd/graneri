@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultChatModel } from "@/lib/ai/models";
 import {
 	handleChatRequest,
+	handleChatSteerRequest,
 	handleChatStopRequest,
 } from "../server/chat-handler";
 import type { JsonObject } from "../server/http-utils";
@@ -38,14 +39,20 @@ vi.mock("convex/browser", () => ({
 			getFunctionName(functionReference) === "aiAccess:authorizeChatTurn"
 				? convexMock.authorizeChatTurn(functionReference, args[0])
 				: convexMock.mutation(functionReference, args[0]);
+		// Every turn loads the workspace's app sources; these tests have none.
+		action = async () => [];
 		query = <Query extends FunctionReference<"query">>(
 			functionReference: Query,
 			...args: OptionalRestArgs<Query>
-		) =>
-			getFunctionName(functionReference) ===
-			"chatContextCompactions:getPreparationState"
+		) => {
+			const functionName = getFunctionName(functionReference);
+			if (functionName === "appConnections:listSources") {
+				return Promise.resolve([]);
+			}
+			return functionName === "chatContextCompactions:getPreparationState"
 				? convexMock.contextState(functionReference, args[0])
 				: convexMock.query(functionReference, args[0]);
+		};
 	},
 }));
 
@@ -113,9 +120,10 @@ const postChatRequest = async (
 	options: { includeHeaders?: boolean; isSteerRoute?: boolean } = {},
 ) => {
 	const server = createServer((request, response) => {
-		void handleChatRequest(request, response, {
-			isSteerRoute: options.isSteerRoute,
-		}).catch((error: unknown) => {
+		const handler = options.isSteerRoute
+			? handleChatSteerRequest
+			: handleChatRequest;
+		void handler(request, response).catch((error: unknown) => {
 			response.statusCode = 500;
 			response.setHeader("Content-Type", "application/json");
 			response.end(
@@ -233,7 +241,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				localCapabilitySession: "",
 				message: {
 					id: "message_1",
@@ -271,7 +278,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -305,7 +311,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				message: {
 					id: "message_1",
 					role: "user",
@@ -343,7 +348,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				replayQueuedMessageId: "queued_1",
 				replayQueuedMessageStatus: "queued",
 			}),
@@ -356,31 +360,6 @@ describe("chat handler persistence failures", () => {
 		});
 	});
 
-	it("returns structured lifecycle errors when stop lookup fails closed", async () => {
-		convexMock.query.mockRejectedValueOnce({
-			data: {
-				code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-				message: "Chat has multiple active assistant runs.",
-			},
-		});
-
-		await expect(
-			postChatStopRequest({
-				id: "chat_1",
-				workspaceId: "workspace_1",
-				convexToken: "token_1",
-				runId: "run_1",
-			}),
-		).resolves.toEqual({
-			status: 409,
-			body: {
-				error: "Chat has multiple active assistant runs.",
-				errorCode: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-			},
-		});
-		expect(convexMock.authorizeChatTurn).not.toHaveBeenCalled();
-	});
-
 	it("rejects empty direct input before loading chat state", async () => {
 		await expect(
 			postChatRequest({
@@ -388,7 +367,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				message: {
 					id: "message_1",
 					role: "user",
@@ -420,7 +398,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				message: {
 					id: "message_1",
 					role: "user",
@@ -474,7 +451,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				chatMode,
 				message: {
 					id: "message_1",
@@ -525,7 +501,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				localCapabilitySession: {
 					id: "capability_1",
 					label: "Project",
@@ -584,7 +559,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					localCapabilitySession: requestSession,
 					steerQueuedMessageId: "queued_1",
@@ -654,7 +628,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				localCapabilitySession: {
 					id: "capability_1",
 					label: "Project",
@@ -776,7 +749,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				continueRunId: "run_1",
 				trigger: "submit-message",
 				messageId: "assistant_1",
@@ -840,7 +812,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				trigger: "submit-message",
 				messageId: "msg-2",
 				message: {
@@ -890,7 +861,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				replayQueuedMessageId: "queued_1",
 				replayQueuedMessageStatus: "queued",
 			},
@@ -945,7 +915,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				replayQueuedMessageId: "queued_1",
 				replayQueuedMessageStatus: "queued",
 				message: {
@@ -996,7 +965,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -1053,7 +1021,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -1109,7 +1076,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -1163,7 +1129,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -1218,7 +1183,6 @@ describe("chat handler persistence failures", () => {
 				workspaceId: "workspace_1",
 				convexToken: "token_1",
 				model: defaultChatModelId,
-				appsEnabled: false,
 				continueRunId: "run_1",
 				steerQueuedMessageId: "queued_1",
 			},
@@ -1279,7 +1243,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -1331,7 +1294,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -1394,7 +1356,6 @@ describe("chat handler persistence failures", () => {
 					workspaceId: "workspace_1",
 					convexToken: "token_1",
 					model: defaultChatModelId,
-					appsEnabled: false,
 					continueRunId: "run_1",
 					steerQueuedMessageId: "queued_1",
 				},
@@ -1445,16 +1406,14 @@ describe("chat handler persistence failures", () => {
 		expect(convexMock.query).not.toHaveBeenCalled();
 	});
 
-	it("keeps manual stops retryable when durable active stream cleanup fails", async () => {
+	it("keeps manual stops retryable when the durable stop fails", async () => {
 		convexMock.query.mockResolvedValueOnce({
 			_id: "run_1",
 			status: "running",
 			assistantMessageId: "assistant_1",
 		});
 		convexMock.mutation.mockResolvedValueOnce(null);
-		convexMock.mutation.mockRejectedValueOnce(
-			new Error("active stream cleanup failed"),
-		);
+		convexMock.mutation.mockRejectedValueOnce(new Error("durable stop failed"));
 
 		await expect(
 			postChatStopRequest({
@@ -1465,7 +1424,7 @@ describe("chat handler persistence failures", () => {
 			}),
 		).resolves.toEqual({
 			status: 500,
-			body: { error: "active stream cleanup failed" },
+			body: { error: "durable stop failed" },
 		});
 
 		expect(convexMock.mutation).toHaveBeenCalledTimes(2);
@@ -1482,6 +1441,6 @@ describe("chat handler persistence failures", () => {
 		});
 		expect(
 			getMutationCalls("assistantRuns:finishStoppedAssistantRun"),
-		).toHaveLength(0);
+		).toHaveLength(1);
 	});
 });

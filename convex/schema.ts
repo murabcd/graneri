@@ -35,7 +35,7 @@ import {
 	calendarEventSnapshotValidator,
 } from "./calendarValidators";
 import { chatPayloadReferenceValidator } from "./chatPayloadModel";
-import { storedChatSettingsFields } from "./chatSettingsModel";
+import { chatModelValidator, chatSettingsFields } from "./chatSettingsModel";
 import {
 	projectColorValidator,
 	projectIconValidator,
@@ -161,7 +161,7 @@ export default defineSchema({
 	}).index("by_ownerTokenIdentifier", ["ownerTokenIdentifier"]),
 	chatPreferences: defineTable({
 		ownerTokenIdentifier: v.string(),
-		...storedChatSettingsFields,
+		...chatSettingsFields,
 		createdAt: v.number(),
 		updatedAt: v.number(),
 	}).index("by_ownerTokenIdentifier", ["ownerTokenIdentifier"]),
@@ -395,8 +395,6 @@ export default defineSchema({
 		noteId: v.id("notes"),
 		projectId: v.optional(v.id("projects")),
 		isArchived: v.boolean(),
-		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
-		content: v.optional(v.string()),
 		searchableText: v.string(),
 		createdAt: v.number(),
 		updatedAt: v.number(),
@@ -507,9 +505,6 @@ export default defineSchema({
 		noteId: v.id("notes"),
 		authorName: v.string(),
 		title: v.string(),
-		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
-		content: v.optional(v.string()),
-		searchableText: v.optional(v.string()),
 		createdAt: v.number(),
 	})
 		.index("by_owner_ws_note_createdAt", [
@@ -642,7 +637,7 @@ export default defineSchema({
 		starredSortOrder: v.number(),
 		title: v.string(),
 		preview: v.string(),
-		...storedChatSettingsFields,
+		...chatSettingsFields,
 		unreadAssistantCompletedAt: v.optional(v.number()),
 		isArchived: v.boolean(),
 		archivedAt: v.optional(v.number()),
@@ -760,9 +755,8 @@ export default defineSchema({
 		runId: v.optional(v.id("assistantRuns")),
 		idempotencyKey: v.string(),
 		requestHash: v.string(),
-		/** Legacy: jobs created before `outputs` existed. Expires with job retention. */
-		operationJson: v.optional(v.string()),
-		outputs: v.optional(v.array(artifactJobOutputSpecValidator)),
+		/** Expected outputs, so worker callbacks never parse the authoring operation. */
+		outputs: v.array(artifactJobOutputSpecValidator),
 		callbackToken: v.string(),
 		status: v.union(
 			v.literal("processing"),
@@ -865,12 +859,9 @@ export default defineSchema({
 		runId: v.id("assistantRuns"),
 		authorName: v.string(),
 		googleAuthUserId: v.union(v.string(), v.null()),
-		job: assistantRunJobValidator.omit("messagesJson", "instructions").extend({
-			/** Legacy: moved to a side table; cleared by documentSplitMigration. */
-			instructions: v.optional(v.string()),
-		}),
+		job: assistantRunJobValidator.omit("messagesJson", "instructions"),
 		messages: chatPayloadReferenceValidator,
-		instructions: v.optional(chatPayloadReferenceValidator),
+		instructions: chatPayloadReferenceValidator,
 		execution: assistantRunExecutionValidator,
 		createdAt: v.number(),
 		updatedAt: v.number(),
@@ -980,22 +971,20 @@ export default defineSchema({
 		ownerTokenIdentifier: v.string(),
 		workspaceId: v.id("workspaces"),
 		projectId: v.union(v.id("projects"), v.null()),
-		authorName: v.optional(v.string()),
+		authorName: v.string(),
 		title: v.string(),
 		prompt: v.string(),
-		model: v.string(),
+		model: chatModelValidator,
 		reasoningEffort: reasoningEffortValidator,
 		serviceTier: serviceTierValidator,
 		webSearchEnabled: v.boolean(),
-		appsEnabled: v.optional(v.boolean()),
-		appSources: v.optional(
-			v.array(
-				v.object({
-					id: v.string(),
-					label: v.string(),
-					provider: automationAppSourceProviderValidator,
-				}),
-			),
+		appsEnabled: v.boolean(),
+		appSources: v.array(
+			v.object({
+				id: v.string(),
+				label: v.string(),
+				provider: automationAppSourceProviderValidator,
+			}),
 		),
 		schedule: automationScheduleValidator,
 		targetKind: v.union(v.literal("notes"), v.literal("workspace")),
@@ -1004,8 +993,6 @@ export default defineSchema({
 		destination: automationDestinationValidator,
 		deliveryPolicy: automationDeliveryPolicyValidator,
 		stopCondition: v.optional(v.string()),
-		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
-		lastObservedResult: v.optional(v.string()),
 		chatId: v.string(),
 		isPaused: v.boolean(),
 		isCompleted: v.boolean(),
@@ -1059,8 +1046,6 @@ export default defineSchema({
 		assistantMessageId: v.optional(v.string()),
 		assistantRunId: v.optional(v.id("assistantRuns")),
 		deliveryWorkflowId: v.optional(vWorkflowId),
-		/** Legacy: moved to a side table; cleared by documentSplitMigration. */
-		resultText: v.optional(v.string()),
 		resultSummary: v.optional(v.string()),
 		deliveryStatus: v.optional(automationDeliveryStatusValidator),
 		isUnread: v.boolean(),

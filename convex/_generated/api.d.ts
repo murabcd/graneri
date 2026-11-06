@@ -33,7 +33,6 @@ import type * as assistantRunAutomationActions from "../assistantRunAutomationAc
 import type * as assistantRunBackground from "../assistantRunBackground.js";
 import type * as assistantRunBackgroundState from "../assistantRunBackgroundState.js";
 import type * as assistantRunCancellation from "../assistantRunCancellation.js";
-import type * as assistantRunCleanup from "../assistantRunCleanup.js";
 import type * as assistantRunEventModel from "../assistantRunEventModel.js";
 import type * as assistantRunEvents from "../assistantRunEvents.js";
 import type * as assistantRunGeneratedImage from "../assistantRunGeneratedImage.js";
@@ -114,7 +113,6 @@ import type * as dictationActions from "../dictationActions.js";
 import type * as dictationHttp from "../dictationHttp.js";
 import type * as dictationStorage from "../dictationStorage.js";
 import type * as documentSize from "../documentSize.js";
-import type * as documentSplitMigration from "../documentSplitMigration.js";
 import type * as domain from "../domain.js";
 import type * as fileStorageReferences from "../fileStorageReferences.js";
 import type * as googleApiUrls from "../googleApiUrls.js";
@@ -212,7 +210,6 @@ declare const fullApi: ApiFromModules<{
   assistantRunBackground: typeof assistantRunBackground;
   assistantRunBackgroundState: typeof assistantRunBackgroundState;
   assistantRunCancellation: typeof assistantRunCancellation;
-  assistantRunCleanup: typeof assistantRunCleanup;
   assistantRunEventModel: typeof assistantRunEventModel;
   assistantRunEvents: typeof assistantRunEvents;
   assistantRunGeneratedImage: typeof assistantRunGeneratedImage;
@@ -293,7 +290,6 @@ declare const fullApi: ApiFromModules<{
   dictationHttp: typeof dictationHttp;
   dictationStorage: typeof dictationStorage;
   documentSize: typeof documentSize;
-  documentSplitMigration: typeof documentSplitMigration;
   domain: typeof domain;
   fileStorageReferences: typeof fileStorageReferences;
   googleApiUrls: typeof googleApiUrls;

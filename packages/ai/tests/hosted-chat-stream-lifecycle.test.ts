@@ -1,8 +1,8 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import {
-	buildHostedSteeredGenerationTranscript,
 	createHostedChatRunResponseStream,
+	projectHostedSteeredGenerationBoundary,
 } from "../src/hosted-chat-stream-lifecycle.mjs";
 
 const createActiveStreamSession = ({
@@ -61,16 +61,22 @@ const createActiveStreamSession = ({
 		},
 		session: {
 			abortSignal: abortController.signal,
-			append: (delta: string) => persistedText.push(delta),
-			replaceParts: (parts: unknown[]) => {
-				persistedParts.push(parts);
-				replaceParts?.(parts);
+			persister: {
+				append: (delta: string) => persistedText.push(delta),
+				replaceParts: (parts: unknown[]) => {
+					persistedParts.push(parts);
+					replaceParts?.(parts);
+				},
+				closePersistence: async () => {
+					persistenceClosed = true;
+				},
+				transitionGeneration: async (args: unknown) => {
+					generationTransitions.push(args);
+					await transitionGeneration?.(args);
+				},
 			},
 			cleanup: () => {
 				cleanedUp = true;
-			},
-			closePersistence: async () => {
-				persistenceClosed = true;
 			},
 			closeSteeredUserMessageAcceptance: () => {
 				steerAcceptanceClosed = true;
@@ -95,10 +101,6 @@ const createActiveStreamSession = ({
 							pending: takePendingSteeredUserMessages(),
 							steerAcceptances: [],
 						}),
-			transitionGeneration: async (args: unknown) => {
-				generationTransitions.push(args);
-				await transitionGeneration?.(args);
-			},
 			waitForSteeredUserMessageReservations,
 		},
 	};
@@ -111,7 +113,8 @@ const createStreamLatencyTracker = () => ({
 
 describe("hosted chat stream lifecycle", () => {
 	it("interleaves consumed B and pending C at their generation boundaries", () => {
-		const transcript = buildHostedSteeredGenerationTranscript({
+		const { transcript } = projectHostedSteeredGenerationBoundary({
+			continuesGeneration: false,
 			consumed: [
 				{
 					input: [
@@ -163,6 +166,48 @@ describe("hosted chat stream lifecycle", () => {
 			{ type: "step-start" },
 			{ type: "text", text: "B response" },
 		]);
+	});
+
+	it("drops content-less completed segments but keeps the live segment", () => {
+		const consumed = [
+			{
+				input: [
+					{
+						id: "user-b",
+						role: "user" as const,
+						parts: [{ type: "text" as const, text: "B" }],
+					},
+				],
+				stepNumber: 1,
+			},
+		];
+		const responseMessage = {
+			id: "assistant-a",
+			role: "assistant" as const,
+			parts: [{ type: "step-start" as const }, { type: "step-start" as const }],
+		};
+
+		const continuing = projectHostedSteeredGenerationBoundary({
+			consumed,
+			continuesGeneration: true,
+			pending: [],
+			responseMessage,
+		});
+		expect(continuing.completedAssistantMessages).toEqual([]);
+		expect(continuing.liveAssistantMessage?.id).toMatch(/^stream-/);
+		expect(continuing.orderedMessageIds).toEqual([
+			"user-b",
+			continuing.liveAssistantMessage?.id,
+		]);
+
+		const stopped = projectHostedSteeredGenerationBoundary({
+			consumed,
+			continuesGeneration: false,
+			pending: [],
+			responseMessage,
+		});
+		expect(stopped.liveAssistantMessage).toBeNull();
+		expect(stopped.orderedMessageIds).toEqual(["user-b"]);
 	});
 
 	it("creates a broadcast stream and flushes completed finalization after the stream is consumed", async () => {

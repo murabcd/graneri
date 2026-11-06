@@ -1,7 +1,5 @@
 import * as React from "react";
-import { toast } from "sonner";
 import { ChatStopFence } from "@/lib/chat-request-coordinator";
-import { logError } from "@/lib/logger";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
 /**
@@ -12,20 +10,18 @@ export const useChatStop = ({
 	activeRunId,
 	cancelPreparedRequests,
 	captureLocalStop,
-	contextLabel,
 	stopExternalRun,
 	stopRequests,
 }: {
 	activeRunId: Id<"assistantRuns"> | null;
 	cancelPreparedRequests: (fence: ChatStopFence) => void;
 	captureLocalStop: () => () => void;
-	contextLabel: string;
 	stopExternalRun?: () => Promise<boolean>;
 	stopRequests: (
 		activeRunId: Id<"assistantRuns"> | null,
 	) => Promise<readonly Id<"assistantRuns">[]>;
 }) => {
-	const stopCurrentStream = React.useCallback(async () => {
+	return React.useCallback(async () => {
 		const stopLocalStream = captureLocalStop();
 		// Capture dispatched requests before waiting on another stop operation.
 		const stoppingRequests = stopRequests(activeRunId);
@@ -48,12 +44,4 @@ export const useChatStop = ({
 		stopExternalRun,
 		stopRequests,
 	]);
-	const handleStop = React.useCallback(() => {
-		void stopCurrentStream().catch((error) => {
-			const message = `Failed to stop ${contextLabel} stream`;
-			logError({ event: "client.error", error, message });
-			toast.error(error instanceof Error ? error.message : message);
-		});
-	}, [contextLabel, stopCurrentStream]);
-	return { handleStop, stopCurrentStream };
 };

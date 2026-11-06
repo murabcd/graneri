@@ -112,7 +112,9 @@ exposes only the selected chat's optimistic messages, and cancellation releases
 only the canceled request's preparation lease;
 `use-renderer-chat-session.ts` composes that state with AI SDK streaming,
 durable queued follow-ups, branch persistence, stop arbitration, and intent-level
-submit, queued-edit, approval, delete, and regenerate commands. Prepared
+submit, queued-edit, approval, delete, regenerate, retry, and Stop commands.
+Those commands report their own failures in one place (log and toast, named
+with the surface's context label), so surfaces call them without wrapping. Prepared
 operations release their lease on both success and failure, optimistic submit
 rollback stays inside the session, and pending branch replacement is reconciled
 before persisted messages enter the controller. Persisted/external/local stop
@@ -157,7 +159,9 @@ head, rechecks eligibility after token preparation and backs off transient
 failures. Convex claims fence competing windows and manual sends.
 [[apps/web/src/hooks/use-workspace-chat-client.ts]] constructs the shared AI SDK
 client and desktop-local tool callbacks for visible and background requests.
-Each in-flight request retains those callbacks across view unmounts. A local
+Each in-flight request retains those callbacks across view unmounts. The
+client records the body of every send it makes; an automatic local tool
+continuation carries no body, so it continues from that latest request. A local
 continuation resolves the current run and generation, retains its capability,
 and removes consumed queue routing before sending tool output. No view-local
 automatic dispatcher remains.
@@ -220,7 +224,8 @@ holding that distance while the transcript fills in until the reader scrolls or
 presses inside it.
 History loads within 64 px of the start.
 [[apps/web/src/components/chat/chat-thread-scroller.tsx]] supplies the React
-parts, the search and navigation-rail hooks, and the composer clearance.
+parts, the search and navigation-rail hooks, and the composer clearance; the
+composer frame is measured through the engine's own resize seam.
 A
 [[apps/web/src/components/chat/chat-reconnect-marker.tsx|reconnect marker]]
 below the active reply shows retry progress with a shimmering label (static

@@ -11,7 +11,7 @@ import * as React from "react";
 import type { QueuedReplayOrigin } from "@/lib/chat-request-preparation";
 import { connectChatStream } from "@/lib/chat-resume";
 import { FrameBudgetedChatTransport } from "@/lib/frame-budgeted-chat-transport";
-import { readHostedApiError } from "@/lib/hosted-api-error";
+import { readHostedApiErrorCode } from "@/lib/hosted-api-error";
 import type { QueuedChatAcceptance } from "@/lib/queued-chat-session";
 import {
 	ResumableChatTransport,
@@ -109,8 +109,10 @@ const isStaleAutomaticQueuedReplay = async ({
 		return false;
 	}
 
-	const { errorCode } = readHostedApiError(await response.clone().text(), "");
-	return errorCode === "QUEUED_MESSAGE_NOT_FOUND";
+	return (
+		readHostedApiErrorCode(await response.clone().text()) ===
+		"QUEUED_MESSAGE_NOT_FOUND"
+	);
 };
 
 export const createWorkspaceChatFetch =

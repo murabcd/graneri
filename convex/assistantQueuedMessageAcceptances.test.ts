@@ -55,7 +55,6 @@ const createFixture = async (chatId: string) => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -370,7 +369,6 @@ test("steer acceptance persists one selected row and recovers idempotently", asy
 		chatId,
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
-		preview: claimedMessage.text,
 		queuedMessageId: claimedMessage._id,
 		claimVersion: claimedMessage.claimVersion,
 		message: {
@@ -463,7 +461,6 @@ test("replay acceptance persists the new run and expires its receipt after the r
 		chatId,
 		queuedMessageId: claimedMessage._id,
 		claimVersion: claimedMessage.claimVersion,
-		preview: claimedMessage.text,
 		run: {
 			producer: "web" as const,
 			assistantMessageId: "stream-replay",

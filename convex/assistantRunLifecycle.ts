@@ -79,7 +79,29 @@ export const requireOwnedActiveChatAndRun = async (
 	return { chat, run };
 };
 
-export const getNonTerminalRunsForChat = async (
+export const requireOwnedRun = async (
+	ctx: QueryCtx | MutationCtx,
+	ownerTokenIdentifier: string,
+	runId: Id<"assistantRuns">,
+) => {
+	const run = await ctx.db.get(runId);
+	if (!run || run.ownerTokenIdentifier !== ownerTokenIdentifier) {
+		throw new ConvexError({
+			code: "ASSISTANT_RUN_NOT_FOUND",
+			message: "Assistant run not found.",
+		});
+	}
+	return run;
+};
+
+export const duplicateActiveRunsError = () =>
+	new ConvexError({
+		code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
+		message: "Chat has multiple active assistant runs.",
+	});
+
+/** The chat's single active run, failing closed when the invariant is broken. */
+export const getActiveRunForChat = async (
 	ctx: QueryCtx | MutationCtx,
 	chatId: Id<"chats">,
 ) => {
@@ -90,26 +112,12 @@ export const getNonTerminalRunsForChat = async (
 				.withIndex("by_chatId_and_status", (q) =>
 					q.eq("chatId", chatId).eq("status", status),
 				)
-				.collect(),
+				.take(2),
 		),
 	);
-
-	return runsByStatus
-		.flat()
-		.sort(
-			(left, right) =>
-				right.startedAt - left.startedAt ||
-				right._creationTime - left._creationTime,
-		);
-};
-
-export const requireSingleNonTerminalRun = (runs: Doc<"assistantRuns">[]) => {
-	if (runs.length <= 1) {
-		return runs[0] ?? null;
+	const runs = runsByStatus.flat();
+	if (runs.length > 1) {
+		throw duplicateActiveRunsError();
 	}
-
-	throw new ConvexError({
-		code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-		message: "Chat has multiple active assistant runs.",
-	});
+	return runs[0] ?? null;
 };

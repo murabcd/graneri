@@ -16,7 +16,6 @@ type FollowUpInput = Pick<
 	| "session"
 	| "chatId"
 	| "contextLabel"
-	| "latestRequestBodyRef"
 	| "localMessageIds"
 	| "onEditMessage"
 	| "removeSentMessage"
@@ -25,21 +24,19 @@ type FollowUpInput = Pick<
 > & {
 	activeRun: AttachableAssistantRunQueryResult;
 	isChatRequestPending: boolean;
+	// From the session snapshot the caller already subscribes to.
+	isReplayPending: boolean;
 	error: Error | undefined;
 };
 
 export const useQueuedFollowUps = ({
 	activeRun,
 	isChatRequestPending,
+	isReplayPending,
 	error,
 	...input
 }: FollowUpInput) => {
 	const { session } = input;
-	const { isReplayPending } = React.useSyncExternalStore(
-		session.subscribe,
-		session.getSnapshot,
-		session.getSnapshot,
-	);
 	React.useEffect(() => {
 		if (error) session.invalidateReplay();
 	}, [error, session]);

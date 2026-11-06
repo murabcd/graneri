@@ -10,11 +10,6 @@ import {
 } from "../src/chat-settings.mjs";
 
 describe("chat settings contract", () => {
-	it("upgrades a stored model without changing the other settings", () => {
-		expect(
-			selectChatSettings({ ...DEFAULT_CHAT_SETTINGS, model: "gpt-5.6-terra" }),
-		).toEqual({ ...DEFAULT_CHAT_SETTINGS, model: "gpt-6-astra" });
-	});
 	it("projects stored objects to the five-field contract", () => {
 		const storedSettings = {
 			...DEFAULT_CHAT_SETTINGS,

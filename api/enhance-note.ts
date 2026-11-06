@@ -1,15 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleEnhanceNoteRequest } from "../apps/web/server/enhance-note-handler.js";
-import { handleHostedApiRoute } from "./_hosted-route.js";
+import { runHostedRoute } from "../apps/web/server/hosted-route-response.js";
 
-export default async function handler(
-	request: IncomingMessage,
-	response: ServerResponse,
-) {
-	await handleHostedApiRoute({
-		handler: handleEnhanceNoteRequest,
-		request,
-		response,
-		routeId: "enhanceNote",
-	});
-}
+export default (request: IncomingMessage, response: ServerResponse) =>
+	runHostedRoute("enhanceNote", handleEnhanceNoteRequest, request, response);

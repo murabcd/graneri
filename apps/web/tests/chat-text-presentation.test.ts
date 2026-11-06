@@ -28,19 +28,6 @@ const createHarness = (initial = "") => {
 };
 
 describe("chat text presentation", () => {
-	it("does not accumulate a reveal backlog behind incoming snapshots", () => {
-		const h = createHarness();
-		for (let frame = 1; frame <= 60; frame++) {
-			const latest = "x".repeat(frame * 100);
-			h.presentation.update(latest, true);
-			h.frame();
-			expect(h.presentation.getSnapshot().text).toBe(latest);
-		}
-		h.presentation.update(`${"x".repeat(6000)}FINAL`, false);
-		h.frame();
-		expect(h.presentation.getSnapshot().isPending).toBe(false);
-	});
-
 	it("batches both tiny SSE deltas and whole Convex snapshots into the latest frame", () => {
 		const deltas = createHarness();
 		const snapshots = createHarness();
@@ -58,19 +45,6 @@ describe("chat text presentation", () => {
 		);
 		expect(deltas.presentation.getSnapshot().text).toBe(full);
 		expect(deltas.pending()).toBe(0);
-	});
-
-	it("flushes completion immediately without leaving a stale unfinished answer", () => {
-		const h = createHarness();
-		const full = `${"x".repeat(100_000)}FINAL`;
-		h.presentation.update(full, true);
-		expect(h.pending()).toBe(1);
-		h.presentation.update(full, false);
-		expect(h.presentation.getSnapshot()).toEqual({
-			text: full,
-			isPending: false,
-		});
-		expect(h.pending()).toBe(0);
 	});
 
 	it("catches up while hidden and cancels callbacks when the view unmounts", () => {

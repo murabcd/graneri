@@ -5,7 +5,10 @@ import type {
 	ChatRequestBody,
 	TurnRequestBody,
 } from "@/lib/chat-request-preparation";
-import type { SubmitChatTurnResult } from "@/lib/chat-submit-session";
+import type {
+	ChatTurnOrigin,
+	SubmitChatTurnResult,
+} from "@/lib/chat-submit-session";
 import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 
 type PreparedComposerTurn = {
@@ -23,8 +26,8 @@ type SubmitComposerTurn = (
 	input: PreparedComposerTurn & {
 		followUpBehaviorOverride?: FollowUpBehavior;
 		attachedFiles: ChatAttachment[];
-		editingMessageId: string | null;
 		onRequestPrepared: RequestPrepared;
+		origin: ChatTurnOrigin;
 	},
 ) => Promise<SubmitChatTurnResult>;
 
@@ -142,8 +145,10 @@ export const commitChatComposerTurnIntent = async ({
 			followUpBehaviorOverride,
 			...preparedTurn,
 			attachedFiles,
-			editingMessageId,
 			onRequestPrepared,
+			origin: editingMessageId
+				? { kind: "edit", messageId: editingMessageId }
+				: { kind: "new" },
 		});
 		if (result.status === "canceled") {
 			intentClaim.restoreIfCurrent();

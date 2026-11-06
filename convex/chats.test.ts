@@ -7,7 +7,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { createQueuedRequestBodyJson } from "./assistantQueuedMessage.fixtures";
-import { transitionAssistantRun } from "./assistantRunStateMachine";
+import { preserveInterruptedAssistantMessage } from "./assistantRunInterruptedMessage";
+import {
+	cleanupAssistantRunSnapshots,
+	transitionAssistantRun,
+} from "./assistantRunStateMachine";
 import {
 	hydrateActiveStream,
 	writeActiveStreamContent,
@@ -150,6 +154,34 @@ const startRunAndStream = async ({
 	return run;
 };
 
+const stopRun = async ({
+	asOwner,
+	chatId,
+	run,
+	steeredGenerationBoundary,
+	workspaceId,
+}: {
+	asOwner: AsOwner;
+	chatId: string;
+	run: Awaited<ReturnType<typeof startRunAndStream>>;
+	steeredGenerationBoundary?: FunctionArgs<
+		typeof api.assistantRuns.finishStoppedAssistantRun
+	>["steeredGenerationBoundary"];
+	workspaceId: WorkspaceId;
+}) => {
+	await asOwner.mutation(api.assistantRuns.requestStopAssistantRun, {
+		runId: run._id,
+		assistantMessageId: run.assistantMessageId,
+	});
+	return await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		workspaceId,
+		chatId,
+		runId: run._id,
+		assistantMessageId: run.assistantMessageId,
+		steeredGenerationBoundary,
+	});
+};
+
 const steerRunToGeneration = async ({
 	asOwner,
 	chatId,
@@ -187,11 +219,13 @@ const steerRunToGeneration = async ({
 			queuedMessageId: queuedMessage._id,
 		},
 	);
-	await asOwner.mutation(api.chats.stopActiveStream, {
-		workspaceId,
-		chatId,
-		runId: run._id,
-		assistantMessageId: run.assistantMessageId,
+	await t.run(async (ctx) => {
+		const currentRun = await ctx.db.get(run._id);
+		if (!currentRun) {
+			throw new Error("Expected assistant run.");
+		}
+		await preserveInterruptedAssistantMessage(ctx, currentRun, "stopped");
+		await cleanupAssistantRunSnapshots(ctx, run._id);
 	});
 
 	await asOwner.mutation(
@@ -203,7 +237,6 @@ const steerRunToGeneration = async ({
 			chatId,
 			runId: run._id,
 			assistantMessageId: run.assistantMessageId,
-			preview: text,
 			queuedMessageId: claimedMessage._id,
 			claimVersion: claimedMessage.claimVersion,
 			message: {
@@ -242,7 +275,6 @@ test("chat titles preserve organization and person name capitalization", async (
 		workspaceId,
 		chatId: "chat-1",
 		title: "openAI acquisition of Cirrus Labs",
-		preview: "Why did OpenAI acquire Cirrus Labs?",
 		message: {
 			id: "msg-1",
 			role: "user",
@@ -407,7 +439,6 @@ test("oversized user messages are rejected before chat persistence", async () =>
 			settings: DEFAULT_CHAT_SETTINGS,
 			workspaceId,
 			chatId: "chat-large-input",
-			preview: "large input",
 			message: {
 				id: "msg-large-input",
 				role: "user",
@@ -563,7 +594,6 @@ test("local file tool continuations retain and release stored document bytes", a
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-local-file",
-		preview: "Inspect image",
 		message: {
 			id: "assistant-local-file",
 			role: "assistant",
@@ -643,7 +673,6 @@ test("chat attachment ownership never derives a storage id from its URL", async 
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-url-only-attachment",
-		preview: "URL-only attachment",
 		message: {
 			id: "user-url-only-attachment",
 			role: "user",
@@ -679,7 +708,6 @@ test("branching from an edited message preserves the replaced branch", async () 
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-edit",
-		preview: "First prompt",
 		message: {
 			id: "msg-1",
 			role: "user",
@@ -693,7 +721,6 @@ test("branching from an edited message preserves the replaced branch", async () 
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-edit",
-		preview: "First answer",
 		message: {
 			id: "msg-2",
 			role: "assistant",
@@ -707,7 +734,6 @@ test("branching from an edited message preserves the replaced branch", async () 
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-edit",
-		preview: "Second prompt",
 		message: {
 			id: "msg-3",
 			role: "user",
@@ -920,7 +946,6 @@ test("branching fails closed when the target is unavailable", async () => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-stale-branch",
-		preview: "Current prompt",
 		message: {
 			id: "current-message",
 			role: "user",
@@ -954,7 +979,6 @@ test("updateActiveStream rejects missing snapshots for detached running streams"
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-missing-stream",
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -993,7 +1017,6 @@ test("updateActiveStream exposes complete in-progress assistant state", async ()
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -1041,7 +1064,6 @@ test("updateActiveStream rejects malformed snapshots", async () => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -1070,7 +1092,6 @@ const startPromptedRun = async (chatId: string) => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId: fixture.workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -1260,12 +1281,14 @@ test("stale stream operations cannot mutate a replacement generation", async () 
 			},
 		}),
 	).rejects.toThrow("Active stream snapshot not found.");
-	await asOwner.mutation(api.chats.stopActiveStream, {
-		workspaceId,
-		chatId,
-		runId: run._id,
-		assistantMessageId: staleAssistantMessageId,
-	});
+	await expect(
+		asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+			workspaceId,
+			chatId,
+			runId: run._id,
+			assistantMessageId: staleAssistantMessageId,
+		}),
+	).rejects.toThrow("Assistant run generation is no longer active.");
 
 	const state = await t.run(async (ctx) => ({
 		run: await ctx.db.get(run._id),
@@ -1356,7 +1379,7 @@ test("stale finalizer mutations cannot terminalize a replacement generation", as
 	expect(savedRun?.pendingDecision).toBeUndefined();
 });
 
-test("stopActiveStream rejects a run from another chat", async () => {
+test("finishStoppedAssistantRun rejects a run from another chat", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 
 	for (const chatId of ["chat-stop-owner", "chat-stop-other"]) {
@@ -1365,7 +1388,6 @@ test("stopActiveStream rejects a run from another chat", async () => {
 			settings: DEFAULT_CHAT_SETTINGS,
 			workspaceId,
 			chatId,
-			preview: "Prompt",
 			message: {
 				id: `msg-${chatId}`,
 				role: "user",
@@ -1383,7 +1405,7 @@ test("stopActiveStream rejects a run from another chat", async () => {
 	});
 
 	await expect(
-		asOwner.mutation(api.chats.stopActiveStream, {
+		asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
 			workspaceId,
 			chatId: "chat-stop-owner",
 			runId: otherRun._id,
@@ -1402,7 +1424,7 @@ test("stopActiveStream rejects a run from another chat", async () => {
 	expect(remainingSnapshotCount).toBe(1);
 });
 
-test("stopActiveStream saves interrupted assistant text before deleting the snapshot", async () => {
+test("finishStoppedAssistantRun saves interrupted assistant text before deleting the snapshot", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	const chatId = "chat-stop-save-partial";
 
@@ -1411,7 +1433,6 @@ test("stopActiveStream saves interrupted assistant text before deleting the snap
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -1448,12 +1469,7 @@ test("stopActiveStream saves interrupted assistant text before deleting the snap
 		partsJson: JSON.stringify(interruptedParts),
 	});
 
-	await asOwner.mutation(api.chats.stopActiveStream, {
-		workspaceId,
-		chatId,
-		runId: run._id,
-		assistantMessageId: run.assistantMessageId,
-	});
+	await stopRun({ asOwner, chatId, run, workspaceId });
 
 	const state = await t.run(async (ctx) => {
 		const chat = await ctx.db
@@ -1499,7 +1515,7 @@ test("stopActiveStream saves interrupted assistant text before deleting the snap
 	});
 });
 
-test("stopActiveStream preserves a consumed steer generation boundary", async () => {
+test("finishStoppedAssistantRun preserves a consumed steer generation boundary", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	const chatId = "chat-stop-consumed-steer";
 
@@ -1508,7 +1524,6 @@ test("stopActiveStream preserves a consumed steer generation boundary", async ()
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "A",
 		message: {
 			id: "user-a",
 			role: "user",
@@ -1551,7 +1566,6 @@ test("stopActiveStream preserves a consumed steer generation boundary", async ()
 			chatId,
 			runId: run._id,
 			assistantMessageId: run.assistantMessageId,
-			preview: "B",
 			queuedMessageId: claimedMessage._id,
 			claimVersion: claimedMessage.claimVersion,
 			message: {
@@ -1596,7 +1610,6 @@ test("stopActiveStream preserves a consumed steer generation boundary", async ()
 			chatId,
 			runId: run._id,
 			assistantMessageId: run.assistantMessageId,
-			preview: "C",
 			queuedMessageId: pendingClaimedMessage._id,
 			claimVersion: pendingClaimedMessage.claimVersion,
 			message: {
@@ -1621,11 +1634,11 @@ test("stopActiveStream preserves a consumed steer generation boundary", async ()
 			{ type: "text", text: "B response" },
 		]),
 	});
-	await asOwner.mutation(api.chats.stopActiveStream, {
-		workspaceId,
+	await stopRun({
+		asOwner,
 		chatId,
-		runId: run._id,
-		assistantMessageId: run.assistantMessageId,
+		run,
+		workspaceId,
 		steeredGenerationBoundary: {
 			orderedMessageIds: [
 				run.assistantMessageId,
@@ -1715,7 +1728,7 @@ test("stopActiveStream preserves a consumed steer generation boundary", async ()
 	expect(runtime.steerInputs).toEqual([]);
 });
 
-test("stopActiveStream discards late snapshots and keeps the output saved at failure", async () => {
+test("finishStoppedAssistantRun discards late snapshots and keeps the output saved at failure", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	const chatId = "chat-stop-terminal-snapshot";
 
@@ -1724,7 +1737,6 @@ test("stopActiveStream discards late snapshots and keeps the output saved at fai
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -1766,7 +1778,7 @@ test("stopActiveStream discards late snapshots and keeps the output saved at fai
 		});
 	});
 
-	await asOwner.mutation(api.chats.stopActiveStream, {
+	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
 		workspaceId,
 		chatId,
 		runId: run._id,
@@ -1831,7 +1843,6 @@ test("web steer completion preserves the durable assistant-user-assistant genera
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -1886,7 +1897,6 @@ test("web steer completion preserves the durable assistant-user-assistant genera
 			chatId,
 			runId: run._id,
 			assistantMessageId: run.assistantMessageId,
-			preview: "Steer",
 			queuedMessageId: claimedMessage._id,
 			claimVersion: claimedMessage.claimVersion,
 			message: {
@@ -2076,7 +2086,6 @@ test("failed web replacement setup does not restore the accepted steer row", asy
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: "user-a",
 			role: "user",
@@ -2119,7 +2128,6 @@ test("failed web replacement setup does not restore the accepted steer row", asy
 			chatId,
 			runId: run._id,
 			assistantMessageId: run.assistantMessageId,
-			preview: "B",
 			queuedMessageId: claimedMessage._id,
 			claimVersion: claimedMessage.claimVersion,
 			message: {
@@ -2201,7 +2209,6 @@ test("removing a chat deletes assistant run runtime records", async () => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-remove-runtime",
-		preview: "Search",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -2222,8 +2229,12 @@ test("removing a chat deletes assistant run runtime records", async () => {
 			authorName: "Owner",
 			googleAuthUserId: null,
 			messages: await writeChatPayload(ctx, `${run._id}:messages`, "[]"),
+			instructions: await writeChatPayload(
+				ctx,
+				`${run._id}:instructions`,
+				"Test",
+			),
 			job: {
-				instructions: "Test",
 				chatMode: CHAT_MODE.DEFAULT,
 				webSearchEnabled: false,
 				appToolScope: "disabled",
@@ -2296,7 +2307,6 @@ test("saving a chat fails closed on malformed attachment storage ids", async () 
 			settings: DEFAULT_CHAT_SETTINGS,
 			workspaceId,
 			chatId: "chat-with-invalid-attachment",
-			preview: "Invalid attachment",
 			message: {
 				id: "msg-invalid-attachment",
 				role: "user",
@@ -2352,12 +2362,7 @@ test("Stop promotes an assistant snapshot larger than one document without trunc
 		delta: text,
 		partsJson: JSON.stringify([{ type: "text", text }]),
 	});
-	await asOwner.mutation(api.chats.stopActiveStream, {
-		workspaceId,
-		chatId,
-		runId: run._id,
-		assistantMessageId: run.assistantMessageId,
-	});
+	await stopRun({ asOwner, chatId, run, workspaceId });
 	const message = await asOwner.query(api.chatThreads.readMessage, {
 		workspaceId,
 		chatId,

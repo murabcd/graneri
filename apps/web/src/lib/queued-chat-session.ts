@@ -1,7 +1,6 @@
 import type { UIMessage } from "ai";
 import { createChatUserMessage } from "./chat-message-state";
 import type { QueuedFollowUpMessage } from "./chat-queued-followups";
-import type { ChatRequestContext } from "./chat-request-preparation";
 import { logError } from "./logger";
 import {
 	prepareQueuedReplayIntent,
@@ -38,7 +37,6 @@ type SendEnvironment = {
 	removeSentMessage?: (messageId: string) => void;
 	resolveConvexToken: () => Promise<string | null>;
 	sendMessage: QueuedChatSendMessage;
-	setLatestRequestBody: (body: ChatRequestContext) => void;
 };
 
 type SendResult =
@@ -239,7 +237,6 @@ export const createQueuedChatSession = (scopeKey: string) => {
 					environment.signal?.aborted
 				)
 					return { status: "canceled" };
-				environment.setLatestRequestBody(prepared.body);
 				const message = createChatUserMessage({
 					...prepared.message,
 					id: intent.queuedMessage.messageId,

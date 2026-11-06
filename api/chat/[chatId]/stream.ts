@@ -1,15 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleChatReconnectRequest } from "../../../apps/web/server/chat-handler.js";
-import { handleHostedApiRoute } from "../../_hosted-route.js";
+import { runHostedRoute } from "../../../apps/web/server/hosted-route-response.js";
 
-export default async function handler(
-	request: IncomingMessage,
-	response: ServerResponse,
-) {
-	await handleHostedApiRoute({
-		handler: handleChatReconnectRequest,
-		request,
-		response,
-		routeId: "chatStream",
-	});
-}
+export default (request: IncomingMessage, response: ServerResponse) =>
+	runHostedRoute("chatStream", handleChatReconnectRequest, request, response);

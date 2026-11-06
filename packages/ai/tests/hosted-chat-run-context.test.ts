@@ -51,7 +51,6 @@ describe("hosted chat run context", () => {
 			throw new Error("Expected Assistant Run input preparation to succeed.");
 		}
 		const context = await preparedInput.complete({
-			appsEnabled: false,
 			artifactAuthoringApi: {},
 			automationActions: {
 				createAutomation: async (automation) => {
@@ -78,11 +77,7 @@ describe("hosted chat run context", () => {
 				description: "Design engineering",
 			}),
 			getNotesContext: async () => "notes",
-			getAppConnections: async () => {
-				throw new Error(
-					"app connections should not load when apps are disabled",
-				);
-			},
+			getAppConnections: async () => [],
 			getSelectedRecipe: async () => ({
 				name: "Daily",
 				prompt: "Summarize the day.",
@@ -146,7 +141,6 @@ describe("hosted chat run context", () => {
 
 	it("builds client-executed tools when local folders belong to the desktop", async () => {
 		const context = await buildHostedChatRunContext({
-			appsEnabled: false,
 			artifactAuthoringApi: {},
 			chatAttachmentsApi: {},
 			chatId: "chat-1",
@@ -176,7 +170,6 @@ describe("hosted chat run context", () => {
 
 	it("keeps every connected app searchable while mentions only add guidance", async () => {
 		const context = await buildHostedChatRunContext({
-			appsEnabled: true,
 			artifactAuthoringApi: {},
 			chatAttachmentsApi: {},
 			chatId: "chat-1",

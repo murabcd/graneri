@@ -123,7 +123,6 @@ import {
 	claimChatComposerTurnIntent,
 	commitChatComposerTurnIntent,
 } from "@/lib/chat-composer-turn-intent";
-import { getChatErrorDisplayMessage } from "@/lib/chat-error-message";
 import {
 	getActiveEditingMessageId,
 	getChatMessageEditDraft,
@@ -235,8 +234,6 @@ type NoteComposerProps = {
 		transcriptionLanguage: string | null,
 	) => Promise<void>;
 };
-
-type ComposerKeyboardEvent = KeyboardEvent;
 
 type NoteComposerDraftMetadata = {
 	selectedRecipeSlug: RecipeSlug;
@@ -677,8 +674,7 @@ const useNoteComposerController = ({
 			setAttachedFiles(getQueuedChatAttachments(queuedMessage));
 			pendingComposerFocusRef.current = true;
 		},
-		historyEnabled: hasStoredCurrentChat,
-		resumeEnabled: hasStoredCurrentChat,
+		isStoredChat: hasStoredCurrentChat,
 		workspaceId: activeWorkspaceId,
 	});
 	const editingMessageId = getActiveEditingMessageId(
@@ -1331,7 +1327,7 @@ const useNoteComposerController = ({
 	const keyboardStop = useKeyboardStop({ canStop, onStop: handleStop });
 	// The recipe picker handles its keys before this runs; Escape while editing
 	// a sent message cancels the edit (window listener) instead of stopping.
-	const handleComposerKeyDown = (event: ComposerKeyboardEvent) => {
+	const handleComposerKeyDown = (event: KeyboardEvent) => {
 		const behavior = resolveComposerKeyboardSubmit(event, {
 			shortcut: userPreferences?.sendShortcut ?? DEFAULT_SEND_SHORTCUT,
 			followUpBehavior:
@@ -1400,22 +1396,8 @@ const useNoteComposerController = ({
 				openRightSidebar(presentationMode);
 			}
 
-			try {
-				await submitHumanDecision({ response });
-			} catch (error) {
-				logError({
-					event: "client.error",
-					error,
-					message: "Failed to submit human decision",
-				});
-				toast.error(
-					error instanceof Error
-						? error.message
-						: "Failed to submit human decision",
-				);
-			} finally {
-				requestComposerFocus();
-			}
+			await submitHumanDecision(response);
+			requestComposerFocus();
 		},
 		[
 			isPreparingRequest,
@@ -1427,20 +1409,6 @@ const useNoteComposerController = ({
 		],
 	);
 
-	const handleDeleteMessage = React.useCallback(
-		(messageId: string) => {
-			void deleteMessage(messageId).catch((error) => {
-				logError({
-					event: "client.error",
-					error: error,
-					message: "Failed to delete note chat message",
-				});
-				toast.error("Failed to delete message");
-			});
-		},
-		[deleteMessage],
-	);
-
 	const handleRegenerateMessage = React.useCallback(
 		async (assistantMessageId: string) => {
 			if (presentationMode === "inline") {
@@ -1449,39 +1417,10 @@ const useNoteComposerController = ({
 				openRightSidebar(presentationMode);
 			}
 
-			try {
-				await regenerateTurn({ assistantMessageId });
-			} catch (error) {
-				logError({
-					event: "client.error",
-					error: error,
-					message: "Failed to regenerate note chat message",
-				});
-				toast.error(
-					error instanceof Error
-						? error.message
-						: "Failed to regenerate message",
-				);
-			}
+			await regenerateTurn(assistantMessageId);
 		},
 		[openRightSidebar, presentationMode, regenerateTurn, setPanelMode],
 	);
-	const handleRetryFailedTurn = React.useCallback(async () => {
-		try {
-			await retryFailedTurn();
-		} catch (error) {
-			logError({
-				event: "client.error",
-				error: error,
-				message: "Failed to retry note chat reply",
-			});
-			toast.error(
-				getChatErrorDisplayMessage(
-					error instanceof Error ? error : new Error(String(error)),
-				),
-			);
-		}
-	}, [retryFailedTurn]);
 	const handleForkMessage = useAssistantMessageFork({
 		workspaceId: activeWorkspaceId,
 		chatId: currentChatId,
@@ -1621,7 +1560,7 @@ const useNoteComposerController = ({
 		handleCancelEdit,
 		handleComposerFocus,
 		handleComposerPointerDown,
-		handleDeleteMessage,
+		handleDeleteMessage: deleteMessage,
 		handleEditMessage,
 		handleForkMessage,
 		handleGenerateNotes: transcriptSession.handleGenerateNotes,
@@ -1638,7 +1577,7 @@ const useNoteComposerController = ({
 		handleSelectInlinePresentation,
 		handleSelectRightPresentation,
 		handleRegenerateMessage,
-		handleRetryFailedTurn,
+		handleRetryFailedTurn: retryFailedTurn,
 		handleSidebarResizeKeyDown,
 		handleSidebarResizeStart,
 		handleSubmit,
@@ -1999,7 +1938,7 @@ type ChatInlinePopoverFooterProps = {
 	composerPlaceholder: string;
 	handleComposerFocus: () => void;
 	handleComposerPointerDown: () => void;
-	handleComposerKeyDown: (event: ComposerKeyboardEvent) => void;
+	handleComposerKeyDown: (event: KeyboardEvent) => void;
 	handleComposerValueChange: (nextValue: string) => void;
 	onResume: () => void;
 	onStop: () => void;

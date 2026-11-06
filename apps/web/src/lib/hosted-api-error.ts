@@ -12,20 +12,30 @@ export type HostedApiError = {
 	message: string;
 };
 
-// Reads a failed hosted response body. Any other body (empty, or a proxy's
-// HTML error page) carries no readable text, so it becomes `fallback`.
-export const readHostedApiError = (
-	body: string,
-	fallback: string,
-): HostedApiError => {
+// Any other body (empty, or a proxy's HTML error page) carries no error.
+const parseHostedApiErrorBody = (body: string) => {
 	let payload: unknown;
 	try {
 		payload = JSON.parse(body);
 	} catch {
-		return { errorCode: null, message: fallback };
+		return null;
 	}
 	const parsed = hostedApiErrorBodySchema.safeParse(payload);
-	return parsed.success
-		? { errorCode: parsed.data.errorCode ?? null, message: parsed.data.error }
+	return parsed.success ? parsed.data : null;
+};
+
+// Reads a failed hosted response body. A body without a readable error
+// becomes `fallback`.
+export const readHostedApiError = (
+	body: string,
+	fallback: string,
+): HostedApiError => {
+	const parsed = parseHostedApiErrorBody(body);
+	return parsed
+		? { errorCode: parsed.errorCode ?? null, message: parsed.error }
 		: { errorCode: null, message: fallback };
 };
+
+// Reads only the error code of a failed hosted response body.
+export const readHostedApiErrorCode = (body: string) =>
+	parseHostedApiErrorBody(body)?.errorCode ?? null;

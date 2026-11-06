@@ -39,18 +39,8 @@ if (!defaultChatModel) {
 	);
 }
 
-export const LEGACY_CHAT_MODEL_IDS = Object.freeze({
-	"gpt-5.6-sol": GPT_6_SOL_MODEL_ID,
-	"gpt-5.6-terra": GPT_6_ASTRA_MODEL_ID,
-	"gpt-5.6-luna": GPT_6_LUNA_MODEL_ID,
-});
-
-export const findChatModel = (value) => {
-	const resolved = Object.hasOwn(LEGACY_CHAT_MODEL_IDS, value)
-		? LEGACY_CHAT_MODEL_IDS[value]
-		: value;
-	return CHAT_MODELS.find((model) => model.id === resolved);
-};
+export const findChatModel = (value) =>
+	CHAT_MODELS.find((model) => model.id === value);
 
 export const getChatModel = (value) => {
 	const model = findChatModel(value);

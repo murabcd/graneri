@@ -1,5 +1,5 @@
 import type { ChatSettings } from "@workspace/ai/chat-settings";
-import { isConvexErrorCode } from "@workspace/ai/convex-error";
+import { isRunNoLongerSteerable } from "@workspace/ai/convex-error";
 import {
 	getHostedChatReplayAcceptanceHeaders,
 	getHostedChatSteerAcceptanceHeaders,
@@ -11,6 +11,7 @@ import {
 } from "@workspace/ai/hosted-chat-runtime";
 import {
 	type createHostedChatTurnInput,
+	getHostedChatRunStartPolicy,
 	persistHostedChatUserMessage,
 } from "@workspace/ai/hosted-chat-turn";
 import type { LocalCapabilitySession } from "@workspace/ai/local-capability-session";
@@ -83,12 +84,6 @@ type HostedChatTurnPersistence = {
 	startBackgroundRun: MutationCall<typeof api.assistantRunBackground.start>;
 };
 
-// The run finished, failed, or moved to another generation between the steer
-// preflight, claim, or acceptance.
-export const isRunNoLongerSteerable = (error: unknown) =>
-	isConvexErrorCode(error, "INVALID_ASSISTANT_RUN_TRANSITION") ||
-	isConvexErrorCode(error, "ASSISTANT_RUN_NOT_ACTIVE");
-
 export const createHostedChatTurnPersistence = (
 	client: ConvexHttpClient,
 ): HostedChatTurnPersistence => ({
@@ -142,13 +137,12 @@ export type HostedChatTurnPreparedPersistence = Pick<
 > & {
 	assistantContinuationMessageId?: string;
 	lastUserMessage?: UIMessage;
-	localFolderContinuationMessage?: UIMessage;
+	localFolderContinuationMessage: UIMessage | null;
 	shouldGenerateChatTitle: boolean;
 };
 
 export type HostedChatTurnAcceptancePolicy = {
 	admissionReservationId?: Id<"aiAdmissionReservations">;
-	appsEnabled: boolean;
 	chatId: string;
 	defaultTimezone: string;
 	localCapabilitySession: LocalCapabilitySession | null;
@@ -156,7 +150,6 @@ export type HostedChatTurnAcceptancePolicy = {
 	projectId: Id<"projects"> | null;
 	selectedSourceIds: string[];
 	settings: ChatSettings;
-	supersedeActiveRun?: boolean;
 	trigger?: "submit-message" | "regenerate-message";
 	workspaceId: Id<"workspaces">;
 };
@@ -239,15 +232,9 @@ export const acceptHostedChatTurn = async ({
 		turnController,
 		userQuestionAnswer,
 	} = acceptedInput;
-	const continueRunId =
-		turnIntent.type === "steer"
-			? turnIntent.runId
-			: turnIntent.type === "direct"
-				? turnIntent.continueRunId
-				: null;
+	const { continueRunId } = turnIntent;
 	const {
 		admissionReservationId,
-		appsEnabled,
 		chatId,
 		defaultTimezone,
 		localCapabilitySession,
@@ -255,7 +242,6 @@ export const acceptHostedChatTurn = async ({
 		projectId,
 		selectedSourceIds,
 		settings,
-		supersedeActiveRun,
 		trigger,
 		workspaceId,
 	} = policy;
@@ -272,7 +258,6 @@ export const acceptHostedChatTurn = async ({
 	const activeRunPolicyError = validateHostedChatActiveRunPolicy({
 		attachableRun,
 		continueRunId,
-		supersedeActiveRun,
 		trigger,
 	});
 	if (activeRunPolicyError) {
@@ -335,9 +320,9 @@ export const acceptHostedChatTurn = async ({
 		instructions,
 		chatMode: settings.chatMode,
 		webSearchEnabled: settings.webSearchEnabled,
-		appToolScope: appsEnabled ? ("available" as const) : ("disabled" as const),
+		appToolScope: "available" as const,
 		shouldGenerateChatTitle,
-		selectedSourceIds: appsEnabled ? selectedSourceIds : [],
+		selectedSourceIds,
 		defaultTimezone,
 		model: settings.model,
 		reasoningEffort: settings.reasoningEffort,
@@ -603,7 +588,10 @@ export const acceptHostedChatTurn = async ({
 		};
 	}
 
-	if (!admissionReservationId && !acceptedReplayRun) {
+	let assistantRun: HostedAssistantRunIdentity;
+	if (acceptedReplayRun) {
+		assistantRun = acceptedReplayRun;
+	} else if (!admissionReservationId) {
 		return {
 			ok: false,
 			failure: {
@@ -611,11 +599,6 @@ export const acceptHostedChatTurn = async ({
 				pendingQueuedAcceptanceHeaders,
 			},
 		};
-	}
-
-	let assistantRun: HostedAssistantRunIdentity;
-	if (acceptedReplayRun) {
-		assistantRun = acceptedReplayRun;
 	} else if (attachableRun) {
 		assistantRun = {
 			_id: attachableRun._id,
@@ -623,15 +606,12 @@ export const acceptHostedChatTurn = async ({
 		};
 	} else {
 		try {
-			if (!admissionReservationId) {
-				throw new Error("Assistant run admission reservation is missing.");
-			}
 			const startedRun = await persistence.startBackgroundRun({
 				workspaceId,
 				chatId,
 				assistantMessageId,
 				admissionReservationId,
-				policy: supersedeActiveRun ? "supersede" : "reject",
+				policy: getHostedChatRunStartPolicy({ trigger }),
 				job: backgroundRunJob,
 			});
 			assistantRun = {

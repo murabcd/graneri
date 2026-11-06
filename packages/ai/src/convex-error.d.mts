@@ -12,4 +12,6 @@ export declare const isConvexErrorCode: (
 	code: string,
 ) => boolean;
 
+export declare const isRunNoLongerSteerable: (error: unknown) => boolean;
+
 export declare const getConvexRetryAfterSeconds: (error: unknown) => number;

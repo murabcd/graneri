@@ -1,5 +1,6 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { getActiveRunForChat } from "./assistantRunLifecycle";
 import { transitionAssistantRun } from "./assistantRunStateMachine";
 import { scheduleAutomationDelivery } from "./automationDeliveryScheduling";
 import { hasAutomationCapacity } from "./automationLimits";
@@ -57,26 +58,6 @@ const getAutomationChat = async (
 		)
 		.unique();
 
-const chatHasActiveAssistantRun = async (
-	ctx: MutationCtx,
-	chatId: Id<"chats">,
-) => {
-	const activeStatuses = ["running", "waiting_for_user", "stopping"] as const;
-	const runs = await Promise.all(
-		activeStatuses.map(
-			async (status) =>
-				await ctx.db
-					.query("assistantRuns")
-					.withIndex("by_chatId_and_status", (q) =>
-						q.eq("chatId", chatId).eq("status", status),
-					)
-					.first(),
-		),
-	);
-
-	return runs.some(Boolean);
-};
-
 /** Standalone runs each start a fresh chat; attached runs continue their chat. */
 export const automationOwnsRunChat = (
 	automation: Pick<Doc<"automations">, "destination">,
@@ -106,7 +87,7 @@ export const reserveAutomationRun = async (
 
 	const ownsRunChat = automationOwnsRunChat(automation);
 	const chat = ownsRunChat ? null : await getAutomationChat(ctx, automation);
-	if (chat && (await chatHasActiveAssistantRun(ctx, chat._id))) {
+	if (chat && (await getActiveRunForChat(ctx, chat._id))) {
 		return { status: "chat_busy" as const, chatId: automation.chatId };
 	}
 

@@ -16,7 +16,6 @@ import {
 } from "./local-folder-tools.mjs";
 
 export const buildHostedChatRunContext = async ({
-	appsEnabled = false,
 	artifactAuthoringApi,
 	chatMode = CHAT_MODE.DEFAULT,
 	automationActions,
@@ -64,7 +63,7 @@ export const buildHostedChatRunContext = async ({
 				}),
 		getSelectedRecipe({ recipeSlug, workspaceId }),
 		getUserProfileContext(),
-		appsEnabled ? getAppConnections({ workspaceId }) : [],
+		getAppConnections({ workspaceId }),
 	]);
 	const recipeContext = getHostedChatRecipeContext(selectedRecipe);
 	const workspaceToolCatalog = await buildConvexWorkspaceToolSet({
@@ -79,7 +78,7 @@ export const buildHostedChatRunContext = async ({
 			};
 		},
 		convexClient,
-		scope: appsEnabled ? "available" : "disabled",
+		scope: "available",
 		selectedSourceIds,
 		workspaceId,
 	});

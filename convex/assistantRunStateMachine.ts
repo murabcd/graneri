@@ -1,12 +1,11 @@
+import type { ChatInterruptReason } from "@workspace/ai/chat-message-metadata";
 import type { WithoutSystemFields } from "convex/server";
 import type { Infer } from "convex/values";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { deleteQueuedMessage } from "./assistantQueuedMessageAttachments";
-import type { AssistantQueuedMessagePauseReason } from "./assistantQueuedMessageModel";
 import {
-	isCurrentNonTerminalRunForChat,
 	pauseQueuedForChatInternal,
 	releaseClaimedForRunInternal,
 } from "./assistantQueuedMessageStateMachine";
@@ -20,6 +19,7 @@ import {
 	preserveInterruptedAssistantMessage,
 } from "./assistantRunInterruptedMessage";
 import { deleteAssistantRunJob } from "./assistantRunJobState";
+import { getActiveRunForChat } from "./assistantRunLifecycle";
 import type {
 	AssistantRunPendingDecision,
 	assistantRunProducerValidator,
@@ -31,7 +31,6 @@ import type {
 import { deleteAssistantRunSteerInputsForRun } from "./assistantRunSteerInputState";
 import { releaseActiveStreamContent } from "./assistantRunStreamState";
 import { releaseChatContent } from "./chatContentStorage";
-
 import { markUnreadAssistantCompletion } from "./chatUnreadState";
 
 type AssistantRunProducer = Infer<typeof assistantRunProducerValidator>;
@@ -68,23 +67,6 @@ type AssistantRunTransition =
 const ASSISTANT_RUN_RUNTIME_DELETE_BATCH_SIZE = 100;
 const EXPIRED_RUN_ERROR =
 	"Assistant run expired after its stream producer stopped.";
-
-const requireSavedRun = async (
-	ctx: MutationCtx,
-	runId: Id<"assistantRuns">,
-	message = "Failed to save assistant run.",
-) => {
-	const run = await ctx.db.get(runId);
-
-	if (!run) {
-		throw new ConvexError({
-			code: "ASSISTANT_RUN_SAVE_FAILED",
-			message,
-		});
-	}
-
-	return run;
-};
 
 export const cleanupAssistantRunToolExecutions = async (
 	ctx: MutationCtx,
@@ -130,34 +112,16 @@ export const cleanupAssistantRunSnapshots = async (
 	]);
 };
 
-const cleanupTerminalRunScopedRuntime = async (
+/** Deletes the run-scoped runtime rows a run no longer needs once it settles. */
+const cleanupRunRuntime = async (
 	ctx: MutationCtx,
-	run: Doc<"assistantRuns">,
+	runId: Id<"assistantRuns">,
 ) => {
-	await cleanupAssistantRunSnapshots(ctx, run._id);
+	await cleanupAssistantRunSnapshots(ctx, runId);
 	await Promise.all([
-		deleteAssistantRunJob(ctx, run._id),
-		deleteAssistantRunSteerInputsForRun(ctx, run._id),
+		deleteAssistantRunJob(ctx, runId),
+		deleteAssistantRunSteerInputsForRun(ctx, runId),
 	]);
-	if (run.status === "completed") {
-		await releaseClaimedForRunInternal(ctx, run._id);
-		return;
-	}
-};
-
-const cleanupNonSuccessTerminalTransition = async (
-	ctx: MutationCtx,
-	run: Doc<"assistantRuns">,
-	pauseQueueReason: AssistantQueuedMessagePauseReason | null,
-) => {
-	await cleanupAssistantRunSnapshots(ctx, run._id);
-	await Promise.all([
-		deleteAssistantRunJob(ctx, run._id),
-		deleteAssistantRunSteerInputsForRun(ctx, run._id),
-	]);
-	if (pauseQueueReason) {
-		await pauseQueuedForChatInternal(ctx, run.chatId, pauseQueueReason);
-	}
 };
 
 const invalidTransition = (message: string): never => {
@@ -181,13 +145,64 @@ const requireRotatedAssistantMessageId = (
 	}
 };
 
-const patchAndReloadRun = async (
+const patchRun = async (
 	ctx: MutationCtx,
 	run: Doc<"assistantRuns">,
 	patch: AssistantRunPatch,
-) => {
+): Promise<Doc<"assistantRuns">> => {
 	await ctx.db.patch(run._id, patch);
-	return await requireSavedRun(ctx, run._id);
+	return { ...run, ...patch };
+};
+
+const requireStopReason = (run: Doc<"assistantRuns">) => {
+	if (!run.stopReason) {
+		throw new ConvexError({
+			code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
+			message: "Stopping assistant run has no stop reason.",
+		});
+	}
+	return run.stopReason;
+};
+
+type UnsuccessfulRunEnding =
+	| { status: "failed"; errorText: string | undefined }
+	| { status: "stopped"; stopReason: StopReason };
+
+/**
+ * Ends the chat's active run without success: keeps any interrupted reply,
+ * records the outcome, releases the runtime, and pauses the chat's queue.
+ */
+const endRunUnsuccessfully = async (
+	ctx: MutationCtx,
+	run: Doc<"assistantRuns">,
+	ending: UnsuccessfulRunEnding,
+	interruptReason: ChatInterruptReason | null,
+) => {
+	if (interruptReason) {
+		await preserveInterruptedAssistantMessage(ctx, run, interruptReason);
+	}
+	const now = Date.now();
+	const endedRun = await patchRun(ctx, run, {
+		errorText: undefined,
+		...ending,
+		pendingDecision: undefined,
+		updatedAt: now,
+		finishedAt: now,
+	});
+	await appendAssistantRunEvent(
+		ctx,
+		run,
+		ending.status === "failed"
+			? { type: "run.failed", errorText: ending.errorText }
+			: { type: "run.stopped", stopReason: ending.stopReason },
+	);
+	await cleanupRunRuntime(ctx, run._id);
+	await pauseQueuedForChatInternal(
+		ctx,
+		run.chatId,
+		ending.status === "failed" ? "failed" : "interrupted",
+	);
+	return endedRun;
 };
 
 export const createAssistantRun = async (
@@ -216,11 +231,10 @@ export const createAssistantRun = async (
 		updatedAt: now,
 		finishedAt: undefined,
 	});
-	const run = await requireSavedRun(
-		ctx,
-		runId,
-		"Failed to start assistant run.",
-	);
+	const run = await ctx.db.get(runId);
+	if (!run) {
+		throw new Error("Inserted assistant run is missing.");
+	}
 
 	await appendAssistantRunEvent(ctx, run, {
 		type: "run.started",
@@ -248,19 +262,21 @@ export const transitionAssistantRun = async (
 				);
 			}
 			requireRotatedAssistantMessageId(run, transition.assistantMessageId);
-			return await patchAndReloadRun(ctx, run, {
+			return await patchRun(ctx, run, {
 				assistantMessageId: transition.assistantMessageId,
 				updatedAt: now,
 			});
 
 		case "wait_for_user": {
+			if (run.status === "stopping") {
+				return run;
+			}
 			if (
 				run.status === "completed" ||
 				run.status === "stopped" ||
-				run.status === "failed" ||
-				run.status === "stopping"
+				run.status === "failed"
 			) {
-				await cleanupTerminalRunScopedRuntime(ctx, run);
+				await cleanupRunRuntime(ctx, run._id);
 				return run;
 			}
 			if (run.status !== "running") {
@@ -269,7 +285,7 @@ export const transitionAssistantRun = async (
 				);
 			}
 
-			const savedRun = await patchAndReloadRun(ctx, run, {
+			const savedRun = await patchRun(ctx, run, {
 				status: "waiting_for_user",
 				pendingDecision: transition.pendingDecision,
 				phase: transition.phase,
@@ -307,7 +323,7 @@ export const transitionAssistantRun = async (
 				type: "input.resolved",
 				resolution: transition.resolution,
 			});
-			return await patchAndReloadRun(ctx, run, {
+			return await patchRun(ctx, run, {
 				assistantMessageId: transition.assistantMessageId,
 				status: "running",
 				pendingDecision: undefined,
@@ -340,7 +356,7 @@ export const transitionAssistantRun = async (
 			if (run.status !== "running") {
 				return invalidTransition("Assistant run cannot be completed.");
 			}
-			await ctx.db.patch(run._id, {
+			const completedRun = await patchRun(ctx, run, {
 				status: "completed",
 				errorText: undefined,
 				stopReason: undefined,
@@ -350,45 +366,29 @@ export const transitionAssistantRun = async (
 			});
 			await markUnreadAssistantCompletion(ctx, run, now);
 			await appendAssistantRunEvent(ctx, run, { type: "run.completed" });
-			const completedRun = await requireSavedRun(ctx, run._id);
-			await cleanupTerminalRunScopedRuntime(ctx, completedRun);
+			await cleanupRunRuntime(ctx, run._id);
+			await releaseClaimedForRunInternal(ctx, run._id);
 			return completedRun;
 		}
 
 		case "fail":
+			if (run.status === "failed") {
+				await cleanupRunRuntime(ctx, run._id);
+				return run;
+			}
 			if (
 				run.status !== "running" &&
 				run.status !== "waiting_for_user" &&
-				run.status !== "stopping" &&
-				run.status !== "failed"
+				run.status !== "stopping"
 			) {
 				return invalidTransition("Assistant run cannot be failed.");
 			}
-			if (run.status === "failed") {
-				await cleanupTerminalRunScopedRuntime(ctx, run);
-				return run;
-			}
-			{
-				await preserveInterruptedAssistantMessage(ctx, run, "failed");
-				const shouldPauseQueue = await isCurrentNonTerminalRunForChat(ctx, run);
-				await ctx.db.patch(run._id, {
-					status: "failed",
-					errorText: transition.errorText,
-					pendingDecision: undefined,
-					updatedAt: now,
-					finishedAt: now,
-				});
-				await appendAssistantRunEvent(ctx, run, {
-					type: "run.failed",
-					errorText: transition.errorText,
-				});
-				await cleanupNonSuccessTerminalTransition(
-					ctx,
-					run,
-					shouldPauseQueue ? "failed" : null,
-				);
-			}
-			return await requireSavedRun(ctx, run._id);
+			return await endRunUnsuccessfully(
+				ctx,
+				run,
+				{ status: "failed", errorText: transition.errorText },
+				"failed",
+			);
 
 		case "request_stop":
 			if (run.status === "stopping") {
@@ -397,7 +397,7 @@ export const transitionAssistantRun = async (
 			if (run.status !== "running" && run.status !== "waiting_for_user") {
 				return invalidTransition("Assistant run cannot be stopped.");
 			}
-			return await patchAndReloadRun(ctx, run, {
+			return await patchRun(ctx, run, {
 				status: "stopping",
 				stopReason: transition.stopReason ?? "user_requested",
 				pendingDecision: undefined,
@@ -410,35 +410,18 @@ export const transitionAssistantRun = async (
 				run.status === "completed" ||
 				run.status === "failed"
 			) {
-				await cleanupTerminalRunScopedRuntime(ctx, run);
+				await cleanupRunRuntime(ctx, run._id);
 				return run;
 			}
 			if (run.status !== "stopping") {
 				return invalidTransition("Assistant run stop has not been requested.");
 			}
-			{
-				await preserveInterruptedAssistantMessage(
-					ctx,
-					run,
-					getStoppedRunInterruptReason(run),
-				);
-				const shouldPauseQueue = await isCurrentNonTerminalRunForChat(ctx, run);
-				await ctx.db.patch(run._id, {
-					status: "stopped",
-					updatedAt: now,
-					finishedAt: now,
-				});
-				await appendAssistantRunEvent(ctx, run, {
-					type: "run.stopped",
-					stopReason: run.stopReason,
-				});
-				await cleanupNonSuccessTerminalTransition(
-					ctx,
-					run,
-					shouldPauseQueue ? "interrupted" : null,
-				);
-			}
-			return await requireSavedRun(ctx, run._id);
+			return await endRunUnsuccessfully(
+				ctx,
+				run,
+				{ status: "stopped", stopReason: requireStopReason(run) },
+				getStoppedRunInterruptReason(run),
+			);
 
 		case "supersede":
 			if (
@@ -448,76 +431,44 @@ export const transitionAssistantRun = async (
 			) {
 				return invalidTransition("Assistant run cannot be superseded.");
 			}
-			{
-				const shouldPauseQueue = await isCurrentNonTerminalRunForChat(ctx, run);
-				await ctx.db.patch(run._id, {
-					status: "stopped",
-					stopReason: "superseded",
-					errorText: undefined,
-					pendingDecision: undefined,
-					updatedAt: now,
-					finishedAt: now,
-				});
-				await appendAssistantRunEvent(ctx, run, {
-					type: "run.stopped",
-					stopReason: "superseded",
-				});
-				await cleanupNonSuccessTerminalTransition(
-					ctx,
-					run,
-					shouldPauseQueue ? "interrupted" : null,
-				);
-			}
-			return await requireSavedRun(ctx, run._id);
+			return await endRunUnsuccessfully(
+				ctx,
+				run,
+				{ status: "stopped", stopReason: "superseded" },
+				null,
+			);
 
 		case "expire":
-			if (run.status !== "running" && run.status !== "stopping") {
-				return invalidTransition("Assistant run cannot expire.");
-			}
-			{
-				await preserveInterruptedAssistantMessage(ctx, run, "expired");
-				const shouldPauseQueue = await isCurrentNonTerminalRunForChat(ctx, run);
-				if (run.status === "stopping") {
-					const stopReason = run.stopReason ?? "cleanup_failed";
-					await ctx.db.patch(run._id, {
-						status: "stopped",
-						stopReason,
-						pendingDecision: undefined,
-						errorText: undefined,
-						updatedAt: now,
-						finishedAt: now,
-					});
-					await appendAssistantRunEvent(ctx, run, {
-						type: "run.stopped",
-						stopReason,
-					});
-				} else {
-					await ctx.db.patch(run._id, {
-						status: "failed",
-						pendingDecision: undefined,
-						errorText: EXPIRED_RUN_ERROR,
-						updatedAt: now,
-						finishedAt: now,
-					});
-					await appendAssistantRunEvent(ctx, run, {
-						type: "run.failed",
-						errorText: EXPIRED_RUN_ERROR,
-					});
-				}
-				await cleanupNonSuccessTerminalTransition(
+			if (run.status === "stopping") {
+				return await endRunUnsuccessfully(
 					ctx,
 					run,
-					shouldPauseQueue
-						? run.status === "stopping"
-							? "interrupted"
-							: "failed"
-						: null,
+					{ status: "stopped", stopReason: requireStopReason(run) },
+					"expired",
 				);
 			}
-			return await requireSavedRun(ctx, run._id);
+			if (run.status !== "running") {
+				return invalidTransition("Assistant run cannot expire.");
+			}
+			return await endRunUnsuccessfully(
+				ctx,
+				run,
+				{ status: "failed", errorText: EXPIRED_RUN_ERROR },
+				"expired",
+			);
 	}
 };
 
+/** Supersedes the chat's active run so a new run or history rewrite owns it. */
+export const supersedeActiveRunForChat = async (
+	ctx: MutationCtx,
+	chatId: Id<"chats">,
+) => {
+	const activeRun = await getActiveRunForChat(ctx, chatId);
+	if (activeRun) {
+		await transitionAssistantRun(ctx, activeRun, { type: "supersede" });
+	}
+};
 const deleteQueuedMessagesBatch = async (
 	ctx: MutationCtx,
 	runId: Id<"assistantRuns">,
@@ -553,11 +504,7 @@ export const deleteAssistantRunRuntimeBatch = async (
 		deleteQueuedMessagesBatch(ctx, runId),
 	]);
 
-	await cleanupAssistantRunSnapshots(ctx, runId);
-	await Promise.all([
-		deleteAssistantRunJob(ctx, runId),
-		deleteAssistantRunSteerInputsForRun(ctx, runId),
-	]);
+	await cleanupRunRuntime(ctx, runId);
 
 	return eventsHaveMore || queuedMessagesHaveMore;
 };

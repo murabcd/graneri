@@ -25,7 +25,7 @@ const acceptedThenBroken = async () =>
 	});
 
 describe("sendChatMessage", () => {
-	it("fails the submission when no acceptance receipt arrived", async () => {
+	it("reports a send unconfirmed when no acceptance receipt arrived", async () => {
 		const unconfirmed = new ChatSendUnconfirmedError(
 			"Something went wrong.",
 			null,
@@ -34,17 +34,18 @@ describe("sendChatMessage", () => {
 			throw unconfirmed;
 		});
 
-		await expect(sendChatMessage(chat, { text: "Hello" })).rejects.toBe(
-			unconfirmed,
+		await expect(sendChatMessage(chat, { text: "Hello" })).resolves.toBe(
+			"unconfirmed",
 		);
+		expect(chat.error).toBe(unconfirmed);
 	});
 
 	it("keeps an accepted turn sent and its stream error on the reply", async () => {
 		const chat = chatWith(acceptedThenBroken);
 
-		await expect(
-			sendChatMessage(chat, { text: "Hello" }),
-		).resolves.toBeUndefined();
+		await expect(sendChatMessage(chat, { text: "Hello" })).resolves.toBe(
+			"accepted",
+		);
 		expect(chat.error?.message).toBe("stream broke");
 	});
 });

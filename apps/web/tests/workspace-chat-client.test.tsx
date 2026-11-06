@@ -79,3 +79,54 @@ describe("workspace client Stop acceptance", () => {
 		});
 	});
 });
+
+describe("workspace client local tool continuation", () => {
+	it("continues a local tool call in a chat's first turn from that turn's request", async () => {
+		const localCapabilitySession = { id: "capability-1", label: "Screens" };
+		const events = [
+			{ type: "start", messageId: "assistant-1" },
+			{
+				type: "tool-input-available",
+				toolCallId: "tool-1",
+				toolName: "list_local_directory",
+				input: { relativePath: ".", rootIndex: 0 },
+			},
+			{ type: "finish" },
+		];
+		globalThis.fetch = vi.fn<typeof fetch>(
+			async () =>
+				new Response(
+					`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`,
+					{
+						headers: {
+							"Content-Type": "text/event-stream",
+							[hostedChatAssistantRunIdHeader]: "run-1",
+						},
+					},
+				),
+		);
+		dependencies.convex.query.mockResolvedValue(null);
+		const { result } = renderHook(() =>
+			useWorkspaceChatClient({
+				chatId: "chat-1",
+				workspaceId: "workspace-1" as Id<"workspaces">,
+			}),
+		);
+
+		await act(() =>
+			result.current.sendMessage(
+				{ text: "List my folder" },
+				{ body: { localCapabilitySession } },
+			),
+		);
+
+		// The continuation reaches the run check instead of failing for lack of
+		// the first turn's context.
+		await waitFor(() =>
+			expect(dependencies.convex.query).toHaveBeenCalledWith(
+				expect.anything(),
+				{ chatId: "chat-1", workspaceId: "workspace-1" },
+			),
+		);
+	});
+});

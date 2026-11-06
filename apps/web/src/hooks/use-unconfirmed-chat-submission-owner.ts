@@ -3,12 +3,11 @@ import type { UIMessage } from "ai";
 import * as React from "react";
 import { createChatUserMessage } from "@/lib/chat-message-state";
 import { toDurableUserMessageInput } from "@/lib/chat-queue";
+import type { ChatSendOutcome } from "@/lib/chat-send";
 import type {
-	KeepUnsentChatTurn,
 	SendChatTurn,
 	SubmitChatTurnResult,
 } from "@/lib/chat-submit-session";
-import { ChatSendUnconfirmedError } from "@/lib/resumable-chat-transport";
 import {
 	clearUnconfirmedChatSubmission,
 	getUnconfirmedChatSubmissionScope,
@@ -50,7 +49,7 @@ export const useUnconfirmedChatSubmissionOwner = ({
 	resendMessage: (
 		message: UIMessage,
 		...args: Parameters<Chat<UIMessage>["sendMessage"]>
-	) => Promise<void>;
+	) => Promise<ChatSendOutcome>;
 	rollbackOptimisticMessage: (messageId: string) => void;
 	workspaceId: Id<"workspaces"> | null;
 }) => {
@@ -64,10 +63,10 @@ export const useUnconfirmedChatSubmissionOwner = ({
 		() => new Set(),
 	);
 	const sendInFlight = React.useCallback(
-		async (messageId: string, send: () => Promise<void>) => {
+		async (messageId: string, send: () => Promise<ChatSendOutcome>) => {
 			setInFlightIds((ids) => new Set(ids).add(messageId));
 			try {
-				await send();
+				return await send();
 			} finally {
 				setInFlightIds((ids) => {
 					const next = new Set(ids);
@@ -101,10 +100,12 @@ export const useUnconfirmedChatSubmissionOwner = ({
 		[savedIds, submissions],
 	);
 
-	// Stores a turn under its own id; false when it has no id or chat scope.
-	const save = React.useCallback(
+	// Stores a turn under its own id. A turn Stop interrupted before it was
+	// sent, with nothing to wait behind, is kept this way too: stored unsent,
+	// it is shown with Retry like a send without a receipt.
+	const keepUnsent = React.useCallback(
 		(...[message, options]: Parameters<SendChatTurn>) => {
-			if (!scope || !message.messageId) return false;
+			if (!scope) return;
 			saveUnconfirmedChatSubmission(
 				scope,
 				toDurableUserMessageInput({
@@ -115,42 +116,31 @@ export const useUnconfirmedChatSubmissionOwner = ({
 					text: message.text,
 				}),
 			);
-			return true;
 		},
 		[scope],
 	);
 
-	// A turn Stop interrupted before it was sent, with nothing to wait behind:
-	// stored unsent, it is shown with Retry like a send without a receipt.
-	const keepUnsent = React.useCallback<KeepUnsentChatTurn>(
-		(message, options) => {
-			save(message, options);
-		},
-		[save],
-	);
-
-	// Wraps a direct send: stored before dispatch, cleared once accepted, kept
-	// when no receipt arrived.
+	// Wraps a direct send: stored before dispatch, cleared once accepted or
+	// when the send throws, kept when no receipt arrived.
 	const trackSubmission = React.useCallback(
 		(send: SendChatTurn): SendChatTurn =>
 			async (message, options) => {
+				if (!scope) return send(message, options);
 				const { messageId } = message;
-				if (!scope || !messageId || !save(message, options)) {
-					return send(message, options);
-				}
+				keepUnsent(message, options);
+				let outcome: ChatSendOutcome;
 				try {
-					await sendInFlight(messageId, async () => {
-						await send(message, options);
-					});
+					outcome = await sendInFlight(messageId, () => send(message, options));
 				} catch (error) {
-					if (!(error instanceof ChatSendUnconfirmedError)) {
-						clearUnconfirmedChatSubmission(scope, messageId);
-					}
+					clearUnconfirmedChatSubmission(scope, messageId);
 					throw error;
 				}
-				clearUnconfirmedChatSubmission(scope, messageId);
+				if (outcome === "accepted") {
+					clearUnconfirmedChatSubmission(scope, messageId);
+				}
+				return outcome;
 			},
-		[save, scope, sendInFlight],
+		[keepUnsent, scope, sendInFlight],
 	);
 
 	// Discards an unconfirmed message that was never saved; false when the
@@ -228,7 +218,6 @@ export const useUnconfirmedChatSubmissionOwner = ({
 		keepUnsent,
 		messages,
 		resubmitAll,
-		submissions,
 		trackSubmission,
 		unconfirmedSubmissions,
 	};

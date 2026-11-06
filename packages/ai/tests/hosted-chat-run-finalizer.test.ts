@@ -28,10 +28,10 @@ const createFinalizerHarness = ({
 		cleanup: vi.fn(() => {
 			calls.push("cleanup");
 		}),
-		closePersistence: vi.fn(async () => {
-			calls.push("closePersistence");
-		}),
 		persister: {
+			closePersistence: vi.fn(async () => {
+				calls.push("closePersistence");
+			}),
 			messageId: currentAssistantMessageId,
 		},
 	};
@@ -302,7 +302,9 @@ describe("hosted assistant run finalizer", () => {
 
 		expect(harness.finishAssistantRun).not.toHaveBeenCalled();
 		expect(harness.failAssistantRun).not.toHaveBeenCalled();
-		expect(harness.activeStreamSession.closePersistence).toHaveBeenCalledOnce();
+		expect(
+			harness.activeStreamSession.persister.closePersistence,
+		).toHaveBeenCalledOnce();
 		expect(harness.calls).toEqual([
 			"saveAssistantMessageForRun",
 			"closePersistence",
@@ -312,7 +314,7 @@ describe("hosted assistant run finalizer", () => {
 
 	it("fails closed when completed-run stream persistence is missing", async () => {
 		const harness = createFinalizerHarness();
-		harness.activeStreamSession.closePersistence.mockImplementationOnce(
+		harness.activeStreamSession.persister.closePersistence.mockImplementationOnce(
 			async () => {
 				harness.calls.push("closePersistence");
 				throw createConvexError("ACTIVE_STREAM_NOT_FOUND");
@@ -367,7 +369,7 @@ describe("hosted assistant run finalizer", () => {
 
 	it("does not throw when finalize error cleanup races with a terminal run", async () => {
 		const harness = createFinalizerHarness();
-		harness.activeStreamSession.closePersistence.mockImplementationOnce(
+		harness.activeStreamSession.persister.closePersistence.mockImplementationOnce(
 			async () => {
 				harness.calls.push("closePersistence");
 				throw new Error("persistence failed");
@@ -399,7 +401,7 @@ describe("hosted assistant run finalizer", () => {
 
 	it("does not throw when terminal-run race arrives as a serialized Convex error", async () => {
 		const harness = createFinalizerHarness();
-		harness.activeStreamSession.closePersistence.mockImplementationOnce(
+		harness.activeStreamSession.persister.closePersistence.mockImplementationOnce(
 			async () => {
 				harness.calls.push("closePersistence");
 				throw new Error("persistence failed");

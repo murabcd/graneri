@@ -67,9 +67,12 @@ test("note version lists omit bodies and selected reads stay note-scoped", async
 				noteId,
 				authorName: "Owner",
 				title: "Historical note",
+				createdAt: 2_000,
+			});
+			await ctx.db.insert("noteRevisionContents", {
+				revisionId: noteRevisionId,
 				content: createTextDocument("historical body"),
 				searchableText: "historical body",
-				createdAt: 2_000,
 			});
 			const otherRevisionId = await ctx.db.insert("noteRevisions", {
 				ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
@@ -77,9 +80,12 @@ test("note version lists omit bodies and selected reads stay note-scoped", async
 				noteId: otherNoteId,
 				authorName: "Owner",
 				title: "Other historical note",
+				createdAt: 2_000,
+			});
+			await ctx.db.insert("noteRevisionContents", {
+				revisionId: otherRevisionId,
 				content: createTextDocument("other historical body"),
 				searchableText: "other historical body",
-				createdAt: 2_000,
 			});
 			return { noteId, noteRevisionId, otherRevisionId, workspaceId };
 		},

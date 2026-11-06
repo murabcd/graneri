@@ -42,17 +42,19 @@ Scheduled and manual starts share one atomic orchestration operation and inherit
 Scheduled automation execution is not a standalone action loop. The scheduled
 mutation delegates to one run-start orchestration operation that atomically
 reserves an `automationRuns` row, saves the task prompt into its destination
-chat, creates a normal Convex-owned assistant run, and starts the existing
-assistant Workflow/Workpool. Manual and scheduled entrypoints do not assemble
-those lifecycle steps independently. Automation runs therefore inherit
+chat, and starts a normal Convex-owned assistant run through the same Convex
+producer start operation as hosted chat (see
+[[assistant-runs#Producer start]]), so automation jobs get the same validation,
+projection, and model gate. Manual and scheduled entrypoints do not assemble
+those lifecycle steps independently, and orchestration never assembles the run,
+stream, job, and schedule steps itself. Automation runs therefore inherit
 the same rich message snapshots, approvals, focused user-question pauses,
 idempotent tool receipts, three-attempt action retries, and twenty-step logical
 limit as interactive hosted chat. `current_chat` destinations continue from the
 selected conversation and capture that chat's live mode, model, reasoning
 effort, service tier, and Web setting when each run is reserved. Appending an
 automation turn must not replace the attached chat's settings or title.
-`standalone` destinations start a fresh result chat for every run, like
-ChatGPT's scheduled tasks, and run in Default mode with the automation
+`standalone` destinations start a fresh result chat for every run, and run in Default mode with the automation
 definition's model, effort, service tier, Web setting, and selected app
 sources. Reservation stores that chat ID on the run and points the definition's
 `chatId` at the latest run chat. The same definition settings become the
@@ -61,7 +63,8 @@ fresh result chats. Archiving, restoring, or deleting a chat pauses, resumes,
 or moves only `current_chat` automations; standalone run chats are ordinary
 results, so trashing one leaves the schedule untouched.
 Multiple task definitions may use one chat, but the one-active-run-per-chat
-invariant still serializes their execution. The five-minute reconciliation cron
+invariant still serializes their execution; reservation reads the chat's active
+run from the lifecycle owner. The five-minute reconciliation cron
 retries a due task whose scheduled function was lost or could not reserve the
 busy chat.
 

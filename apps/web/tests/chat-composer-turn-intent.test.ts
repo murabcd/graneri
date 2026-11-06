@@ -75,7 +75,7 @@ describe("chat composer turn intent", () => {
 		expect(args.submitTurn).toHaveBeenCalledWith(
 			expect.objectContaining({
 				attachedFiles: [],
-				editingMessageId: null,
+				origin: { kind: "new" },
 				text: "Continue",
 			}),
 		);

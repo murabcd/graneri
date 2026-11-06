@@ -10,11 +10,6 @@ export declare const CHAT_MODELS: readonly ChatModel[];
 export declare const GPT_6_SOL_MODEL_ID: "gpt-6-sol";
 export declare const GPT_6_ASTRA_MODEL_ID: "gpt-6-astra";
 export declare const GPT_6_LUNA_MODEL_ID: "gpt-6-luna";
-export declare const LEGACY_CHAT_MODEL_IDS: Readonly<{
-	"gpt-5.6-sol": "gpt-6-sol";
-	"gpt-5.6-terra": "gpt-6-astra";
-	"gpt-5.6-luna": "gpt-6-luna";
-}>;
 export declare const DEFAULT_CHAT_MODEL_ID: ChatModelId;
 export declare const NOTE_GENERATION_MODEL_ID: ChatModelId;
 export declare const NOTE_ENHANCEMENT_MODEL_ID: ChatModelId;

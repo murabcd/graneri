@@ -66,7 +66,6 @@ export const createChat = async ({
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: `${chatId}-user-1`,
 			role: "user",

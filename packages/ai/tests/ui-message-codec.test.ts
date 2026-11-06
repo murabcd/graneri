@@ -5,7 +5,6 @@ import {
 	encodeUiMessage,
 	parseUiMessagePartsJson,
 	parseUiMessagesJson,
-	tryParseUiMessagePartsJson,
 } from "../src/ui-message-codec.mjs";
 
 describe("UI message codec", () => {
@@ -91,7 +90,6 @@ describe("UI message codec", () => {
 		expect(() => parseUiMessagesJson("{}")).toThrow(
 			"UI messages must be an array.",
 		);
-		expect(tryParseUiMessagePartsJson("{")).toBeNull();
 	});
 
 	it("rejects values that JSON cannot serialize", () => {

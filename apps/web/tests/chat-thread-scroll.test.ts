@@ -125,7 +125,7 @@ const nextFrames = async (count: number) => {
 
 function mount(
 	itemHeights: number[],
-	restoreDistance: number | null = null,
+	restoreDistance = 0,
 	environment = testEnvironment,
 ) {
 	const layout = createLayout(itemHeights);
@@ -242,11 +242,7 @@ describe("ChatThreadScroll", () => {
 	});
 
 	it("places response room when the transcript already ends at the fold", async () => {
-		const { engine, layout } = mount(
-			[400, 400, 400],
-			null,
-			animatedEnvironment,
-		);
+		const { engine, layout } = mount([400, 400, 400], 0, animatedEnvironment);
 		await flushPendingWork();
 
 		engine.requestResponsePlacement("item-2");

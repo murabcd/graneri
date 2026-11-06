@@ -3,7 +3,6 @@ import type { HostedActiveStreamSession } from "./hosted-chat-active-stream.mjs"
 import type { LocalCapabilitySession } from "./local-capability-session.mjs";
 
 export declare const getHostedChatRunStartPolicy: (args: {
-	supersedeActiveRun?: boolean;
 	trigger?: string | null;
 }) => "reject" | "supersede";
 
@@ -29,12 +28,6 @@ export declare const startHostedChatRun: <
 	chatId: ChatId;
 	continueRunId?: RunId | null;
 	controllers: Map<string, HostedActiveStreamSession<RunId, QueuedMessageId>>;
-	deleteActiveStreamSnapshot: (args: {
-		workspaceId: WorkspaceId;
-		chatId: ChatId;
-		runId: RunId;
-		assistantMessageId: string;
-	}) => Promise<unknown>;
 	failAssistantRun: (args: {
 		runId: RunId;
 		assistantMessageId: string;
@@ -79,7 +72,6 @@ export declare const startHostedChatRun: <
 		serviceTier: ServiceTier;
 		policy: "reject" | "supersede";
 	}) => Promise<{ _id: RunId }>;
-	supersedeActiveRun?: boolean;
 	trigger?: string | null;
 	transitionActiveStreamGeneration: (args: {
 		workspaceId: WorkspaceId;

@@ -14,6 +14,8 @@ import { readAssistantRunJob } from "./assistantRunJobState";
 import {
 	readAutomationObservedResult,
 	readAutomationRunResultText,
+	writeAutomationObservedResult,
+	writeAutomationRunResultText,
 } from "./automationResultStore";
 import {
 	failAutomationDelivery,
@@ -131,6 +133,7 @@ const insertActiveAutomations = async (fixture: Fixture, count: number) =>
 				ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
 				workspaceId: fixture.workspaceId,
 				title: `Active ${index + 1}`,
+				authorName: "Owner",
 				prompt: "Review the workspace.",
 				model: DEFAULT_CHAT_MODEL_ID,
 				reasoningEffort: "medium",
@@ -175,15 +178,13 @@ const insertPendingScheduledResult = async (
 			startedAt: now,
 			userMessageId: `user-${String(automation.id)}`,
 			assistantMessageId: `assistant-${String(automation.id)}`,
-			resultText,
 			isUnread: false,
 			createdAt: now,
 			updatedAt: now,
 		});
-		await ctx.db.patch(automation.id, {
-			activeRunId: runId,
-			lastObservedResult: "Previous result",
-		});
+		await writeAutomationRunResultText(ctx, runId, resultText);
+		await writeAutomationObservedResult(ctx, automation.id, "Previous result");
+		await ctx.db.patch(automation.id, { activeRunId: runId });
 		return runId;
 	});
 
@@ -858,25 +859,24 @@ test("definition history is scoped, paginated, and retains inbox-archived runs",
 	const runIds = await fixture.t.run(async (ctx) => {
 		const ids: Id<"automationRuns">[] = [];
 		for (let index = 0; index < 4; index++) {
-			ids.push(
-				await ctx.db.insert("automationRuns", {
-					automationId: automation.id,
-					ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
-					workspaceId: fixture.workspaceId,
-					chatId: automation.chatId,
-					scheduledFor: Date.now() + index * 1000,
-					reason: "scheduled",
-					status: "completed",
-					startedAt: Date.now() + index * 1000,
-					completedAt: Date.now() + index * 1000,
-					resultText: `Full result ${index}`,
-					resultSummary: `Summary ${index}`,
-					isUnread: false,
-					archivedAt: index === 3 ? Date.now() : undefined,
-					createdAt: Date.now(),
-					updatedAt: Date.now(),
-				}),
-			);
+			const runId = await ctx.db.insert("automationRuns", {
+				automationId: automation.id,
+				ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+				workspaceId: fixture.workspaceId,
+				chatId: automation.chatId,
+				scheduledFor: Date.now() + index * 1000,
+				reason: "scheduled",
+				status: "completed",
+				startedAt: Date.now() + index * 1000,
+				completedAt: Date.now() + index * 1000,
+				resultSummary: `Summary ${index}`,
+				isUnread: false,
+				archivedAt: index === 3 ? Date.now() : undefined,
+				createdAt: Date.now(),
+				updatedAt: Date.now(),
+			});
+			await writeAutomationRunResultText(ctx, runId, `Full result ${index}`);
+			ids.push(runId);
 		}
 		await ctx.db.insert("automationRuns", {
 			automationId: other.id,

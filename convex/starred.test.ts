@@ -54,7 +54,6 @@ test("starred.reorder persists mixed starred item order", async () => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-1",
-		preview: "Chat preview",
 		message: {
 			id: "msg-1",
 			role: "user",

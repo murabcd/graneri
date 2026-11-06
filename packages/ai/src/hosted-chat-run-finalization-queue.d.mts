@@ -1,9 +1,5 @@
+import type { ChatLatencyLogger } from "./chat-latency-logger.mjs";
 import type { HostedAssistantRunTerminalization } from "./hosted-chat-run-finalizer.mjs";
-
-type HostedChatLogDetails = Record<
-	string,
-	string | number | boolean | null | undefined
->;
 
 export type HostedAssistantRunFinalizationQueue = {
 	flush: () => Promise<void>;
@@ -22,6 +18,6 @@ export declare const createHostedAssistantRunFinalizationQueue: ({
 	finalizeAssistantRun: (
 		terminalization: HostedAssistantRunTerminalization,
 	) => Promise<void>;
-	logLatency: (event: string, details?: HostedChatLogDetails) => void;
+	logLatency: ChatLatencyLogger;
 	runId: string;
 }) => HostedAssistantRunFinalizationQueue;

@@ -1,16 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-	HOSTED_TURN_INPUT_ACTIVITY_MAILBOX,
-	HOSTED_TURN_INPUT_ACTIVITY_STEER,
-} from "../src/hosted-chat-turn-input-buffer.mjs";
+import { HOSTED_TURN_INPUT_ACTIVITY_STEER } from "../src/hosted-chat-turn-input-buffer.mjs";
 import {
 	createHostedWaitAgentTool,
 	waitForHostedTurnInputActivity,
 } from "../src/hosted-chat-wait-agent-tool.mjs";
 
-type PendingActivity =
-	| typeof HOSTED_TURN_INPUT_ACTIVITY_MAILBOX
-	| typeof HOSTED_TURN_INPUT_ACTIVITY_STEER;
+type PendingActivity = typeof HOSTED_TURN_INPUT_ACTIVITY_STEER;
 
 const createSessionHarness = () => {
 	const abortController = new AbortController();
@@ -62,7 +57,7 @@ describe("hosted wait_agent tool", () => {
 		expect(harness.listenerCount()).toBe(0);
 	});
 
-	it("wakes a pending wait when mailbox activity arrives", async () => {
+	it("wakes a pending wait when steer activity arrives", async () => {
 		const harness = createSessionHarness();
 
 		const promise = waitForHostedTurnInputActivity({
@@ -70,10 +65,10 @@ describe("hosted wait_agent tool", () => {
 			timeoutMs: 1_000,
 		});
 		expect(harness.listenerCount()).toBe(1);
-		harness.emit(HOSTED_TURN_INPUT_ACTIVITY_MAILBOX);
+		harness.emit(HOSTED_TURN_INPUT_ACTIVITY_STEER);
 
 		await expect(promise).resolves.toEqual({
-			message: "Wait completed.",
+			message: "Wait interrupted by new input.",
 			timed_out: false,
 		});
 		expect(harness.listenerCount()).toBe(0);

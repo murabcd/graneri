@@ -7,7 +7,6 @@ it("coalesces repeated flush requests behind a blocked write and drains the fina
 		.fn()
 		.mockReturnValueOnce(blocked.promise)
 		.mockResolvedValue(undefined);
-	const finishActiveStream = vi.fn().mockResolvedValue(undefined);
 	const persister = new HostedActiveChatStreamPersister({
 		workspaceId: "workspace",
 		chatId: "chat",
@@ -15,7 +14,6 @@ it("coalesces repeated flush requests behind a blocked write and drains the fina
 		runId: "run",
 		startActiveStream: async () => undefined,
 		updateActiveStream,
-		finishActiveStream,
 	});
 	persister.append("0");
 	persister.replaceParts([{ type: "text", text: "0" }]);
@@ -27,9 +25,8 @@ it("coalesces repeated flush requests behind a blocked write and drains the fina
 		writes.push(persister.flush());
 		await Promise.resolve();
 	}
-	const finished = persister.finish();
+	const finished = persister.closePersistence();
 	expect(updateActiveStream).toHaveBeenCalledTimes(1);
-	expect(finishActiveStream).not.toHaveBeenCalled();
 	blocked.resolve();
 	await Promise.all([...writes, finished]);
 	expect(updateActiveStream).toHaveBeenCalledTimes(2);
@@ -37,7 +34,6 @@ it("coalesces repeated flush requests behind a blocked write and drains the fina
 		delta: Array.from({ length: 20 }, (_, index) => String(index + 1)).join(""),
 		partsJson: JSON.stringify([{ type: "text", text: "snapshot-20" }]),
 	});
-	expect(finishActiveStream).toHaveBeenCalledTimes(1);
 });
 
 it("waits for data accepted while another empty drain is settling", async () => {
@@ -50,7 +46,6 @@ it("waits for data accepted while another empty drain is settling", async () => 
 		runId: "run",
 		startActiveStream: async () => undefined,
 		updateActiveStream,
-		finishActiveStream: async () => undefined,
 	});
 	const empty = persister.flush();
 	persister.append("final");
@@ -68,10 +63,9 @@ it("waits for data accepted while another empty drain is settling", async () => 
 	});
 });
 
-it("never finalizes after a failed write, including repeated finish attempts", async () => {
+it("keeps a failed write terminal across repeated close attempts", async () => {
 	const failed = new Error("write failed");
 	const updateActiveStream = vi.fn().mockRejectedValue(failed);
-	const finishActiveStream = vi.fn();
 	const persister = new HostedActiveChatStreamPersister({
 		workspaceId: "workspace",
 		chatId: "chat",
@@ -79,12 +73,10 @@ it("never finalizes after a failed write, including repeated finish attempts", a
 		runId: "run",
 		startActiveStream: async () => undefined,
 		updateActiveStream,
-		finishActiveStream,
 	});
 	persister.append("partial");
 	await expect(persister.flush()).rejects.toBe(failed);
-	await expect(persister.finish()).rejects.toBe(failed);
-	await expect(persister.finish()).rejects.toBe(failed);
+	await expect(persister.closePersistence()).rejects.toBe(failed);
+	await expect(persister.closePersistence()).rejects.toBe(failed);
 	expect(updateActiveStream).toHaveBeenCalledTimes(1);
-	expect(finishActiveStream).not.toHaveBeenCalled();
 });

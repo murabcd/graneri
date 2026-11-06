@@ -1,8 +1,10 @@
 import type { UIMessage } from "ai";
 import * as React from "react";
-import { normalizeChatMessages } from "@/lib/chat-message-state";
+import {
+	normalizeChatMessages,
+	removeChatMessageById,
+} from "@/lib/chat-message-state";
 import type { ChatStopFence } from "@/lib/chat-request-coordinator";
-import { removeChatMessageById } from "@/lib/chat-submit-session";
 import { getMessagesBefore } from "@/lib/chat-thread";
 
 type ScopedLocalOptimisticMessages = {

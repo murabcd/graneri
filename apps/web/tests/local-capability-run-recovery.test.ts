@@ -40,7 +40,6 @@ describe("local capability run recovery", () => {
 			excludedEntries: 0,
 		});
 		const submitToolOutput = vi.fn().mockResolvedValue(undefined);
-		const setLatestRequestBody = vi.fn();
 
 		await recoverPendingLocalCapabilityToolCalls({
 			buildRequestBody: async () => requestBody,
@@ -48,7 +47,6 @@ describe("local capability run recovery", () => {
 			executeToolCall,
 			onExecutionError: vi.fn(),
 			run,
-			setLatestRequestBody,
 			submitToolOutput,
 		});
 
@@ -59,10 +57,6 @@ describe("local capability run recovery", () => {
 				toolCallId: "tool-call-1",
 				toolName: "list_local_directory",
 			},
-		});
-		expect(setLatestRequestBody).toHaveBeenCalledWith({
-			...requestBody,
-			continueRunId: run._id,
 		});
 		expect(submitToolOutput).toHaveBeenCalledWith({
 			options: { body: { ...requestBody, continueRunId: "run-1" } },
@@ -97,7 +91,6 @@ describe("local capability run recovery", () => {
 			executeToolCall,
 			onExecutionError: vi.fn(),
 			run,
-			setLatestRequestBody: vi.fn(),
 			submitToolOutput,
 		};
 
@@ -123,7 +116,6 @@ describe("local capability run recovery", () => {
 			executeToolCall: vi.fn().mockRejectedValue(executionError),
 			onExecutionError,
 			run,
-			setLatestRequestBody: vi.fn(),
 			submitToolOutput,
 		});
 

@@ -2,7 +2,6 @@ import {
 	type ChatSettings,
 	DEFAULT_CHAT_SETTINGS,
 	mergeNoteChatSettingsIntoDefaults,
-	type StoredChatSettings,
 	selectChatSettings,
 	selectNoteChatSettings,
 } from "@workspace/ai/chat-settings";
@@ -16,7 +15,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 
 type ChatSettingsArgs = {
 	chatId: string;
-	storedSettings: StoredChatSettings | null;
+	storedSettings: ChatSettings | null;
 	workspaceId: Id<"workspaces"> | null;
 };
 

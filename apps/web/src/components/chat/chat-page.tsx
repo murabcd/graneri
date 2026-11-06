@@ -1,6 +1,5 @@
 import type { ChatMessageMetadata } from "@workspace/ai/chat-message-metadata";
 import type { ChatMode } from "@workspace/ai/chat-mode";
-import type { HostedHumanDecisionResponse } from "@workspace/ai/hosted-human-decision";
 import type { NoteReference } from "@workspace/ai/note-tools";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import type { UIMessage } from "ai";
@@ -68,7 +67,6 @@ import {
 	claimChatComposerTurnIntent,
 	commitChatComposerTurnIntent,
 } from "@/lib/chat-composer-turn-intent";
-import { getChatErrorDisplayMessage } from "@/lib/chat-error-message";
 import { getChatText } from "@/lib/chat-message";
 import {
 	getActiveEditingMessageId,
@@ -455,6 +453,7 @@ const useChatPageController = ({
 		chatId,
 		contextLabel: "chat",
 		isExternallyBlocked: isAutomationRunning,
+		isStoredChat: true,
 		localCapabilitySession,
 		onEditQueuedMessage: (queuedMessage) => {
 			const editDraft = getQueuedChatComposerEditDraft(queuedMessage);
@@ -723,75 +722,6 @@ const useChatPageController = ({
 		setAttachedFiles([]);
 	}, [clearDraft, restoreEditedQueuedMessage, setAttachedFiles]);
 
-	const handleHumanDecisionResponse = React.useCallback(
-		async (response: HostedHumanDecisionResponse) => {
-			try {
-				await submitHumanDecision({ response });
-			} catch (error) {
-				logError({
-					event: "client.error",
-					error,
-					message: "Failed to submit human decision",
-				});
-				toast.error(
-					error instanceof Error
-						? error.message
-						: "Failed to submit human decision",
-				);
-			}
-		},
-		[submitHumanDecision],
-	);
-
-	const handleDeleteMessage = React.useCallback(
-		(messageId: string) => {
-			void deleteMessage(messageId).catch((error) => {
-				logError({
-					event: "client.error",
-					error: error,
-					message: "Failed to delete message",
-				});
-				toast.error("Failed to delete message");
-			});
-		},
-		[deleteMessage],
-	);
-
-	const handleRegenerateMessage = React.useCallback(
-		async (assistantMessageId: string) => {
-			try {
-				await regenerateTurn({ assistantMessageId });
-			} catch (error) {
-				logError({
-					event: "client.error",
-					error: error,
-					message: "Failed to regenerate chat message",
-				});
-				toast.error(
-					error instanceof Error
-						? error.message
-						: "Failed to regenerate message",
-				);
-			}
-		},
-		[regenerateTurn],
-	);
-	const handleRetryFailedTurn = React.useCallback(async () => {
-		try {
-			await retryFailedTurn();
-		} catch (error) {
-			logError({
-				event: "client.error",
-				error: error,
-				message: "Failed to retry chat reply",
-			});
-			toast.error(
-				getChatErrorDisplayMessage(
-					error instanceof Error ? error : new Error(String(error)),
-				),
-			);
-		}
-	}, [retryFailedTurn]);
 	const handleForkedChat = React.useCallback(
 		(forkChatId: string) => {
 			chatPersistedCallback?.(forkChatId);
@@ -879,7 +809,7 @@ const useChatPageController = ({
 		appSources,
 		pendingHumanDecision,
 		isHumanDecisionSubmitting: isPreparingRequest,
-		onHumanDecisionResponse: handleHumanDecisionResponse,
+		onHumanDecisionResponse: submitHumanDecision,
 		editingMessageId,
 		mentions,
 		noteMentionCatalog,
@@ -890,12 +820,12 @@ const useChatPageController = ({
 		onQueuedFollowUpsReorder,
 		onQueuedFollowUpsResume,
 		isResumingQueuedFollowUps,
-		onDeleteMessage: handleDeleteMessage,
+		onDeleteMessage: deleteMessage,
 		onForkMessage: handleForkMessage,
 		onOpenNote: handleOpenNote,
 		onEditMessage: handleEditMessage,
-		onRegenerateMessage: handleRegenerateMessage,
-		onRetryFailedTurn: handleRetryFailedTurn,
+		onRegenerateMessage: regenerateTurn,
+		onRetryFailedTurn: retryFailedTurn,
 	};
 };
 

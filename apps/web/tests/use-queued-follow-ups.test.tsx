@@ -12,7 +12,6 @@ import {
 	type QueuedFollowUpMessage,
 	resetQueuedFollowUpsCacheForTest,
 } from "../src/lib/chat-queued-followups";
-import type { ChatRequestContext } from "../src/lib/chat-request-preparation";
 import type { QueuedChatSendMessage } from "../src/lib/queued-chat-intent";
 
 const backend = vi.hoisted(() => ({
@@ -116,9 +115,6 @@ const accepted = (id: string, type: "replay" | "steer", status = 200) =>
 
 const localMessageIds = new Set<string>();
 const onEditMessage = vi.fn();
-const latestRequestBodyRef: { current: ChatRequestContext | null } = {
-	current: null,
-};
 type HarnessState = {
 	activeRun: AttachableAssistantRunQueryResult;
 	chatId: string;
@@ -169,7 +165,7 @@ const mount = (
 			contextLabel: "chat",
 			error: state.error,
 			isChatRequestPending: state.isChatRequestPending,
-			latestRequestBodyRef,
+			isReplayPending: snapshot.isReplayPending,
 			localMessageIds,
 			onEditMessage,
 			sendMessage,

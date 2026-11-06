@@ -3,7 +3,6 @@ import {
 	DEFAULT_CHAT_SETTINGS,
 	selectChatSettings,
 } from "@workspace/ai/chat-settings";
-import { findChatModel } from "@workspace/ai/models";
 import {
 	BASE_CHAT_INSTRUCTIONS,
 	buildChatHistoryInstructions,
@@ -13,10 +12,7 @@ import type { UIMessage } from "ai";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { createAssistantRunJob } from "./assistantRunJobState";
-import { scheduleAssistantRunExecution } from "./assistantRunScheduling";
-import { createAssistantRunStream } from "./assistantRunStreamState";
-import { startAssistantRunForOwner } from "./assistantRuns";
+import { startConvexAssistantRun } from "./assistantRunBackground";
 import {
 	automationOwnsRunChat,
 	reserveAutomationRun,
@@ -137,8 +133,8 @@ const buildAutomationInstructions = ({
 		webSearchEnabled
 			? "Web search is enabled. Use web search when current or external information is needed."
 			: "",
-		(automation.appSources ?? []).length > 0
-			? `Selected sources: ${(automation.appSources ?? [])
+		automation.appSources.length > 0
+			? `Selected sources: ${automation.appSources
 					.map((source) => source.label)
 					.join(", ")}.`
 			: "",
@@ -213,17 +209,9 @@ const getAutomationRunSettings = ({
 		return selectChatSettings(chat);
 	}
 
-	const model = findChatModel(automation.model)?.model;
-	if (!model) {
-		throw new ConvexError({
-			code: "AUTOMATION_MODEL_CONFIGURATION_MISSING",
-			message: "Automation model configuration is missing.",
-		});
-	}
-
 	return {
 		...DEFAULT_CHAT_SETTINGS,
-		model,
+		model: automation.model,
 		reasoningEffort: automation.reasoningEffort,
 		serviceTier: automation.serviceTier,
 		webSearchEnabled: automation.webSearchEnabled,
@@ -262,7 +250,6 @@ const startAutomationAssistantRun = async (
 		chatId: args.chatId,
 		projectId: ownsDestinationChat ? args.automation.projectId : undefined,
 		title: ownsDestinationChat ? args.automation.title : undefined,
-		preview: args.automation.prompt,
 		settings: ownsDestinationChat ? settings : undefined,
 		forceTitle: ownsDestinationChat,
 		message: createTextMessage({
@@ -272,24 +259,17 @@ const startAutomationAssistantRun = async (
 			metadataJson,
 		}),
 	});
-	const assistantRun = await startAssistantRunForOwner(ctx, {
+	const notes = await getAutomationNotes(ctx, args.automation);
+	const { compactionSummary, historyOmittedBefore, messages } =
+		await loadAutomationMessages(ctx, chat._id);
+	const assistantRun = await startConvexAssistantRun(ctx, {
 		ownerTokenIdentifier: args.automation.ownerTokenIdentifier,
 		workspaceId: args.automation.workspaceId,
 		chatId: args.chatId,
 		assistantMessageId,
-		producer: "convex",
-		localCapabilitySession: null,
-		model: settings.model,
-		reasoningEffort: settings.reasoningEffort,
-		serviceTier: settings.serviceTier,
 		policy: "reject",
-	});
-	await createAssistantRunStream(ctx, assistantRun);
-	const notes = await getAutomationNotes(ctx, args.automation);
-	const { compactionSummary, historyOmittedBefore, messages } =
-		await loadAutomationMessages(ctx, chat._id);
-	await createAssistantRunJob(ctx, assistantRun, {
-		authorName: args.automation.authorName ?? "Graneri automation",
+		admissionReservationId: null,
+		authorName: args.automation.authorName,
 		googleAuthUserId: null,
 		job: {
 			messagesJson: JSON.stringify(messages),
@@ -304,9 +284,7 @@ const startAutomationAssistantRun = async (
 			webSearchEnabled: settings.webSearchEnabled,
 			appToolScope: args.automation.appsEnabled ? "selected" : "disabled",
 			shouldGenerateChatTitle: false,
-			selectedSourceIds: (args.automation.appSources ?? []).map(
-				(source) => source.id,
-			),
+			selectedSourceIds: args.automation.appSources.map((source) => source.id),
 			defaultTimezone: args.automation.schedule.timezone,
 			model: settings.model,
 			reasoningEffort: settings.reasoningEffort,
@@ -319,7 +297,6 @@ const startAutomationAssistantRun = async (
 		assistantMessageId,
 		updatedAt: Date.now(),
 	});
-	await scheduleAssistantRunExecution(ctx, assistantRun);
 
 	const savedRun = await ctx.db.get(args.automationRunId);
 	if (!savedRun) {

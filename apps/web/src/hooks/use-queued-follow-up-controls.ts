@@ -11,7 +11,6 @@ import {
 	type QueuedFollowUpSnapshot,
 	reorderQueuedFollowUps,
 } from "@/lib/chat-queued-followups";
-import type { ChatRequestContext } from "@/lib/chat-request-preparation";
 import { getCachedConvexToken } from "@/lib/convex-token";
 import type { FollowUpBehavior } from "@/lib/follow-up-behavior";
 import { logError } from "@/lib/logger";
@@ -33,7 +32,6 @@ export const useQueuedFollowUpControls = ({
 	isQueueHandoffPending,
 	followUpBehavior,
 	isUpdatingFollowUpBehavior,
-	latestRequestBodyRef,
 	localMessageIds,
 	onEditMessage,
 	onFollowUpBehaviorChange,
@@ -50,7 +48,6 @@ export const useQueuedFollowUpControls = ({
 	isQueueHandoffPending: boolean;
 	followUpBehavior: FollowUpBehavior;
 	isUpdatingFollowUpBehavior: boolean;
-	latestRequestBodyRef: React.MutableRefObject<ChatRequestContext | null>;
 	localMessageIds: ReadonlySet<string>;
 	onEditMessage: (message: QueuedFollowUpMessage) => void;
 	onFollowUpBehaviorChange: (behavior: FollowUpBehavior) => void;
@@ -108,9 +105,6 @@ export const useQueuedFollowUpControls = ({
 				resolveConvexToken: getCachedConvexToken,
 				removeSentMessage,
 				sendMessage,
-				setLatestRequestBody: (body) => {
-					latestRequestBodyRef.current = body;
-				},
 			});
 			if (result.status === "failed") {
 				logError({
@@ -133,7 +127,6 @@ export const useQueuedFollowUpControls = ({
 			session,
 			contextLabel,
 			isQueueHandoffPending,
-			latestRequestBodyRef,
 			localMessageIds,
 			removeSentMessage,
 			sendMessage,

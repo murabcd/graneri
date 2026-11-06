@@ -1,15 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleGenerateProjectDescriptionRequest } from "../apps/web/server/generate-project-description-handler.js";
-import { handleHostedApiRoute } from "./_hosted-route.js";
+import { runHostedRoute } from "../apps/web/server/hosted-route-response.js";
 
-export default async function handler(
-	request: IncomingMessage,
-	response: ServerResponse,
-) {
-	await handleHostedApiRoute({
-		handler: handleGenerateProjectDescriptionRequest,
+export default (request: IncomingMessage, response: ServerResponse) =>
+	runHostedRoute(
+		"generateProjectDescription",
+		handleGenerateProjectDescriptionRequest,
 		request,
 		response,
-		routeId: "generateProjectDescription",
-	});
-}
+	);

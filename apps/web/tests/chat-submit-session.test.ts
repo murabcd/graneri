@@ -3,10 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { QueuedFollowUpMessage } from "@/lib/chat-queued-followups";
 import { ChatStopFence } from "@/lib/chat-request-coordinator";
 import type { AdmitQueuedChatTurn } from "@/lib/chat-submit-session";
-import {
-	removeChatMessageById,
-	submitChatTurn,
-} from "@/lib/chat-submit-session";
+import { submitChatTurn } from "@/lib/chat-submit-session";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 const workspaceId = "workspace-1" as Id<"workspaces">;
@@ -16,9 +13,12 @@ const createCurrentRunAdmission = (
 	admitQueuedMessage: AdmitQueuedChatTurn = vi.fn(),
 ) => ({
 	admitQueuedMessage,
-	beginDirectSubmission: vi.fn(),
-	completeQueuedAdmission: vi.fn(),
-	status: "current_run" as const,
+	currentRunAdmission: {
+		abandonDirectSubmission: vi.fn(),
+		beginDirectSubmission: vi.fn(),
+		completeQueuedAdmission: vi.fn(),
+		status: "current_run" as const,
+	},
 });
 
 const createQueuedFollowUpMessage = (text: string): QueuedFollowUpMessage =>
@@ -66,13 +66,15 @@ describe("chat submit session", () => {
 			attachedFiles: [],
 			buildRequestBody: () => body,
 			chatId: "chat",
+			admitQueuedMessage: vi.fn(),
 			currentRunAdmission: {
+				abandonDirectSubmission: vi.fn(),
 				beginDirectSubmission: vi.fn(),
 				completeQueuedAdmission: vi.fn(),
 				status: "direct",
 			},
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage: vi.fn(),
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -118,13 +120,15 @@ describe("chat submit session", () => {
 				model: "gpt-5",
 			}),
 			chatId: "chat-1",
+			admitQueuedMessage: vi.fn(),
 			currentRunAdmission: {
+				abandonDirectSubmission: vi.fn(),
 				beginDirectSubmission: vi.fn(),
 				completeQueuedAdmission,
 				status: "direct",
 			},
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage: vi.fn(),
 			enqueueStoppedFollowUp,
 			keepUnsentTurn: vi.fn(),
@@ -182,13 +186,15 @@ describe("chat submit session", () => {
 					model: "gpt-5",
 				}),
 				chatId: "chat-1",
+				admitQueuedMessage: vi.fn(),
 				currentRunAdmission: {
+					abandonDirectSubmission: vi.fn(),
 					beginDirectSubmission: vi.fn(),
 					completeQueuedAdmission: vi.fn(),
 					status: "direct",
 				},
 				activeRun: null,
-				editingMessageId: null,
+				origin: { kind: "new" },
 				enqueueQueuedMessage: vi.fn(),
 				enqueueStoppedFollowUp,
 				keepUnsentTurn,
@@ -230,13 +236,15 @@ describe("chat submit session", () => {
 					model: "gpt-5",
 				}),
 				chatId: "chat-1",
+				admitQueuedMessage: vi.fn(),
 				currentRunAdmission: {
+					abandonDirectSubmission: vi.fn(),
 					beginDirectSubmission: vi.fn(),
 					completeQueuedAdmission: vi.fn(),
 					status: "direct",
 				},
 				activeRun: null,
-				editingMessageId: null,
+				origin: { kind: "new" },
 				enqueueQueuedMessage: vi.fn(),
 				enqueueStoppedFollowUp: async () => false,
 				keepUnsentTurn,
@@ -264,9 +272,9 @@ describe("chat submit session", () => {
 					model: "gpt-5",
 				}),
 				chatId: "chat-1",
-				currentRunAdmission: createCurrentRunAdmission(),
+				...createCurrentRunAdmission(),
 				activeRun: { _id: runId },
-				editingMessageId: null,
+				origin: { kind: "new" },
 				enqueueQueuedMessage: async () => {
 					// The row is saved; Stop lands before the steer callback.
 					controller.abort(new ChatStopFence(Promise.resolve([runId])));
@@ -292,7 +300,7 @@ describe("chat submit session", () => {
 		const optimisticMessages: unknown[] = [];
 		const preparedRequests: unknown[] = [];
 		const events: string[] = [];
-		const sendMessage = vi.fn(async () => undefined);
+		const sendMessage = vi.fn(async () => "accepted" as const);
 
 		const result = await submitChatTurn({
 			signal: new AbortController().signal,
@@ -313,13 +321,15 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
+			admitQueuedMessage: vi.fn(),
 			currentRunAdmission: {
+				abandonDirectSubmission: vi.fn(),
 				beginDirectSubmission: vi.fn(),
 				completeQueuedAdmission: vi.fn(),
 				status: "direct",
 			},
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage: vi.fn(),
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -412,9 +422,9 @@ describe("chat submit session", () => {
 			],
 			buildRequestBody,
 			chatId: "chat-1",
-			currentRunAdmission: createCurrentRunAdmission(admitQueuedMessage),
+			...createCurrentRunAdmission(admitQueuedMessage),
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage,
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -444,10 +454,10 @@ describe("chat submit session", () => {
 
 	it("prepares an edited submission before sending without an optimistic message", async () => {
 		const events: string[] = [];
-		let editingMessageId: string | null = "message-1";
 		const onOptimisticMessage = vi.fn();
 		const sendMessage = vi.fn(async () => {
 			events.push("sent");
+			return "accepted" as const;
 		});
 
 		await submitChatTurn({
@@ -458,27 +468,27 @@ describe("chat submit session", () => {
 				model: "gpt-5",
 			}),
 			chatId: "chat-1",
+			admitQueuedMessage: vi.fn(),
 			currentRunAdmission: {
+				abandonDirectSubmission: vi.fn(),
 				beginDirectSubmission: vi.fn(),
 				completeQueuedAdmission: vi.fn(),
 				status: "direct",
 			},
 			activeRun: null,
-			editingMessageId,
 			enqueueQueuedMessage: vi.fn(),
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
 			onOptimisticMessage,
 			onRequestPrepared: () => {
-				editingMessageId = null;
 				events.push("prepared");
 			},
+			origin: { kind: "edit", messageId: "message-1" },
 			sendMessage,
 			text: "Edited message",
 			workspaceId,
 		});
 
-		expect(editingMessageId).toBeNull();
 		expect(events).toEqual(["prepared", "sent"]);
 		expect(onOptimisticMessage).not.toHaveBeenCalled();
 		expect(sendMessage).toHaveBeenCalledWith(
@@ -507,9 +517,9 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
-			currentRunAdmission: createCurrentRunAdmission(),
+			...createCurrentRunAdmission(),
 			activeRun: { _id: runId },
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage,
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -535,61 +545,6 @@ describe("chat submit session", () => {
 		);
 	});
 
-	it("continues a waiting run immediately for a human decision", async () => {
-		const enqueueQueuedMessage = vi.fn();
-		const onOptimisticMessage = vi.fn();
-		const sendMessage = vi.fn(async () => undefined);
-
-		const result = await submitChatTurn({
-			signal: new AbortController().signal,
-			attachedFiles: [],
-			buildRequestBody: async () => ({
-				convexToken: "token",
-				localCapabilitySession: null,
-				model: "gpt-5",
-				timezone: "UTC",
-			}),
-			chatId: "chat-1",
-			continueRunId: runId,
-			currentRunAdmission: {
-				beginDirectSubmission: vi.fn(),
-				completeQueuedAdmission: vi.fn(),
-				status: "direct",
-			},
-			activeRun: { _id: runId },
-			editingMessageId: null,
-			enqueueQueuedMessage,
-			enqueueStoppedFollowUp: vi.fn(),
-			keepUnsentTurn: vi.fn(),
-			onOptimisticMessage,
-			onRequestPrepared: () => undefined,
-			sendMessage,
-			text: "Current note",
-			workspaceId,
-		});
-
-		expect(result.status).toBe("sent");
-		expect(enqueueQueuedMessage).not.toHaveBeenCalled();
-		expect(onOptimisticMessage).toHaveBeenCalledWith(
-			expect.objectContaining({
-				parts: [{ text: "Current note", type: "text" }],
-				role: "user",
-			}),
-		);
-		expect(sendMessage).toHaveBeenCalledWith(
-			expect.objectContaining({ text: "Current note" }),
-			{
-				body: {
-					continueRunId: runId,
-					convexToken: "token",
-					localCapabilitySession: null,
-					model: "gpt-5",
-					timezone: "UTC",
-				},
-			},
-		);
-	});
-
 	it("queues follow-ups against the durable active run", async () => {
 		const enqueueQueuedMessage = vi.fn(async ({ message }) =>
 			createQueuedFollowUpMessage(message.text),
@@ -608,8 +563,8 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
-			currentRunAdmission: createCurrentRunAdmission(),
-			editingMessageId: null,
+			...createCurrentRunAdmission(),
+			origin: { kind: "new" },
 			enqueueQueuedMessage,
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -669,9 +624,9 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
-			currentRunAdmission: createCurrentRunAdmission(admitQueuedMessage),
+			...createCurrentRunAdmission(admitQueuedMessage),
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage,
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -727,9 +682,9 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
-			currentRunAdmission: createCurrentRunAdmission(admitQueuedMessage),
+			...createCurrentRunAdmission(admitQueuedMessage),
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage: vi.fn(),
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -756,7 +711,7 @@ describe("chat submit session", () => {
 		const admitQueuedMessage = vi.fn(async () => ({
 			status: "no_active" as const,
 		}));
-		const sendMessage = vi.fn(async () => undefined);
+		const sendMessage = vi.fn(async () => "accepted" as const);
 		const onOptimisticMessage = vi.fn();
 
 		const result = await submitChatTurn({
@@ -769,9 +724,9 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
-			currentRunAdmission: createCurrentRunAdmission(admitQueuedMessage),
+			...createCurrentRunAdmission(admitQueuedMessage),
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage: vi.fn(),
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -812,7 +767,7 @@ describe("chat submit session", () => {
 				'[Request ID: test] Server Error Uncaught ConvexError: {"code":"ASSISTANT_RUN_NOT_ACTIVE","message":"Assistant run is not active."}',
 			);
 		});
-		const sendMessage = vi.fn(async () => undefined);
+		const sendMessage = vi.fn(async () => "accepted" as const);
 		const onOptimisticMessage = vi.fn();
 		const onQueuedMessageSaved = vi.fn();
 
@@ -826,9 +781,9 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
-			currentRunAdmission: createCurrentRunAdmission(admitQueuedMessage),
+			...createCurrentRunAdmission(admitQueuedMessage),
 			activeRun: { _id: runId },
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage,
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -867,9 +822,9 @@ describe("chat submit session", () => {
 					timezone: "UTC",
 				}),
 				chatId: "chat-1",
-				currentRunAdmission: createCurrentRunAdmission(),
+				...createCurrentRunAdmission(),
 				activeRun: { _id: runId },
-				editingMessageId: null,
+				origin: { kind: "new" },
 				enqueueQueuedMessage,
 				enqueueStoppedFollowUp: vi.fn(),
 				keepUnsentTurn: vi.fn(),
@@ -884,7 +839,7 @@ describe("chat submit session", () => {
 
 	it("sends the canonical request body when active state is stale", async () => {
 		const preparedRequests: unknown[] = [];
-		const sendMessage = vi.fn(async () => undefined);
+		const sendMessage = vi.fn(async () => "accepted" as const);
 
 		const result = await submitChatTurn({
 			signal: new AbortController().signal,
@@ -896,13 +851,15 @@ describe("chat submit session", () => {
 				timezone: "UTC",
 			}),
 			chatId: "chat-1",
+			admitQueuedMessage: vi.fn(),
 			currentRunAdmission: {
+				abandonDirectSubmission: vi.fn(),
 				beginDirectSubmission: vi.fn(),
 				completeQueuedAdmission: vi.fn(),
 				status: "direct",
 			},
 			activeRun: null,
-			editingMessageId: null,
+			origin: { kind: "new" },
 			enqueueQueuedMessage: vi.fn(),
 			enqueueStoppedFollowUp: vi.fn(),
 			keepUnsentTurn: vi.fn(),
@@ -933,17 +890,5 @@ describe("chat submit session", () => {
 			}),
 			{ body: preparedRequests[0]?.requestBody },
 		);
-	});
-
-	it("removes optimistic messages by id", () => {
-		expect(
-			removeChatMessageById(
-				[
-					{ id: "keep", role: "user", parts: [] },
-					{ id: "remove", role: "user", parts: [] },
-				],
-				"remove",
-			),
-		).toEqual([{ id: "keep", role: "user", parts: [] }]);
 	});
 });

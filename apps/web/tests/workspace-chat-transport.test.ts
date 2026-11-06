@@ -55,16 +55,6 @@ describe("getWorkspaceChatSendApi", () => {
 		expect(preparedBody).not.toHaveProperty("trigger");
 	});
 
-	it("uses the normal chat endpoint for ordinary sends", () => {
-		expect(
-			getWorkspaceChatSendApi({
-				chatApiUrl: "/api/chat",
-				chatSteerApiUrl: "/api/chat/steer",
-				body: { continueRunId: "run-1" },
-			}),
-		).toBe("/api/chat");
-	});
-
 	it("omits client message bodies for queued replay requests", () => {
 		expect(
 			prepareWorkspaceChatSendBody({

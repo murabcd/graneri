@@ -5,11 +5,11 @@ import {
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { queuedAssistantQueuedMessageValidator } from "./assistantQueuedMessageModel";
+import { getExecutableQueueHead } from "./assistantQueuedMessageStateMachine";
 import {
-	getExecutableQueueHead,
-	requireSingleActiveRunForChat,
-} from "./assistantQueuedMessageStateMachine";
-import { getOwnedActiveChatById } from "./assistantRunLifecycle";
+	getActiveRunForChat,
+	getOwnedActiveChatById,
+} from "./assistantRunLifecycle";
 import { createResourceAccess, requireOwnedWorkspace } from "./domain";
 
 const { requireTokenIdentifier } = createResourceAccess(
@@ -65,11 +65,7 @@ export const getHead = query({
 			args.workspaceId,
 			args.chatId,
 		);
-		if (
-			!chat ||
-			(await requireSingleActiveRunForChat(ctx, chat._id)).length > 0
-		)
-			return null;
+		if (!chat || (await getActiveRunForChat(ctx, chat._id))) return null;
 		const head = await getExecutableQueueHead(ctx, chat._id);
 		return head?.status === "queued" ? head : null;
 	},

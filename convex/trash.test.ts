@@ -90,15 +90,18 @@ test("trash cleanup removes expired archived items without touching recent trash
 			text: "Expired linked message",
 			createdAt: 5_000,
 		});
-		await ctx.db.insert("noteRevisions", {
+		const expiredRevisionId = await ctx.db.insert("noteRevisions", {
 			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
 			workspaceId: cleanupWorkspaceId,
 			noteId: expiredNoteId,
 			authorName: "Owner",
 			title: "Expired note revision",
+			createdAt: 4_000,
+		});
+		await ctx.db.insert("noteRevisionContents", {
+			revisionId: expiredRevisionId,
 			content: "Old body",
 			searchableText: "Old body",
-			createdAt: 4_000,
 		});
 		const expiredThreadId = await ctx.db.insert("noteCommentThreads", {
 			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,

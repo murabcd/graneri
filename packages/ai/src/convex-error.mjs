@@ -40,6 +40,12 @@ export const getConvexErrorData = (error) => {
 export const isConvexErrorCode = (error, code) =>
 	getConvexErrorData(error)?.code === code;
 
+// The run finished, failed, or moved to another generation between the steer
+// preflight, claim, or acceptance.
+export const isRunNoLongerSteerable = (error) =>
+	isConvexErrorCode(error, "INVALID_ASSISTANT_RUN_TRANSITION") ||
+	isConvexErrorCode(error, "ASSISTANT_RUN_NOT_ACTIVE");
+
 export const getConvexRetryAfterSeconds = (error) => {
 	const retryAfterMs = getConvexErrorData(error)?.retryAfterMs;
 	return typeof retryAfterMs === "number" && retryAfterMs > 0

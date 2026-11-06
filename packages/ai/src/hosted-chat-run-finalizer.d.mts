@@ -26,8 +26,8 @@ export type HostedAssistantRunTerminalization =
 type HostedActiveStreamSessionLike = {
 	abortSignal: AbortSignal;
 	cleanup: () => void;
-	closePersistence: () => Promise<void>;
 	persister: {
+		closePersistence: () => Promise<void>;
 		readonly messageId: string;
 	};
 };

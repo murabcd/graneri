@@ -44,7 +44,6 @@ type BuiltSaveMessageArgs<
 	message: ReturnType<typeof toHostedStoredMessage>;
 	noteId: NoteId | undefined;
 	projectId: ProjectId | null;
-	preview: string;
 	settings: ChatSettings;
 	title?: string;
 	workspaceId: WorkspaceId;
@@ -72,7 +71,6 @@ export declare const persistHostedChatUserMessage: <
 			noteId: NoteId | undefined;
 			projectId: ProjectId | null;
 			title?: string;
-			preview: string;
 			settings: ChatSettings;
 			runId: RunId;
 			queuedMessageId: QueuedMessageId;

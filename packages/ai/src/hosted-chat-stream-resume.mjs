@@ -4,7 +4,7 @@ import { z } from "zod";
 // renderer transport. Both sides count positions with the same coalescing rule,
 // so a client cursor names exactly the replay entry the server holds.
 
-export const HOSTED_STREAM_IDENTITY_CHUNK_TYPE = "data-hosted-stream";
+const HOSTED_STREAM_IDENTITY_CHUNK_TYPE = "data-hosted-stream";
 
 // Adjacent deltas for the same part coalesce into one entry. Delta lengths are
 // JavaScript string lengths on both sides.

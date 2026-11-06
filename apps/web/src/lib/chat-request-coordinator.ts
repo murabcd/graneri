@@ -6,11 +6,12 @@ type RunId = Id<"assistantRuns">;
 // to stop.
 export class ChatStopError extends Error {
 	readonly runIds: readonly RunId[];
-	readonly reason: unknown;
-	constructor(runIds: readonly RunId[], reason: unknown) {
-		super(reason instanceof Error ? reason.message : "Failed to stop.");
+	constructor(runIds: readonly RunId[], cause: unknown) {
+		super(cause instanceof Error ? cause.message : "Failed to stop.", {
+			cause,
+		});
+		this.name = "ChatStopError";
 		this.runIds = runIds;
-		this.reason = reason;
 	}
 }
 
@@ -20,9 +21,10 @@ export class ChatStopError extends Error {
 export class ChatStopFence {
 	readonly stoppedRunIds: Promise<readonly RunId[]>;
 	constructor(stopping: Promise<readonly RunId[]>) {
-		this.stoppedRunIds = stopping.catch((error: unknown) =>
-			error instanceof ChatStopError ? error.runIds : [],
-		);
+		this.stoppedRunIds = stopping.catch((error: unknown) => {
+			if (error instanceof ChatStopError) return error.runIds;
+			throw error;
+		});
 	}
 }
 

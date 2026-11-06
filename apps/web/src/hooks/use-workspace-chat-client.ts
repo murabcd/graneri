@@ -65,9 +65,9 @@ export const useWorkspaceChatClient = ({
 		acceptedRuns.record,
 	);
 	const client = React.useMemo(() => {
-		const latestRequestBodyRef: { current: ChatRequestContext | null } = {
-			current: null,
-		};
+		// The body of the latest send. An automatic local tool continuation
+		// carries none, so it continues from this one.
+		let latestRequestBody: ChatRequestContext | null = null;
 		const addToolOutputRef: {
 			current: ChatAddToolOutputFunction<UIMessage> | null;
 		} = { current: null };
@@ -90,9 +90,11 @@ export const useWorkspaceChatClient = ({
 								(requestBody?.continueRunId &&
 									!requestBody.steerQueuedMessageId) ||
 								!isLocalFolderToolContinuationMessage(request.messages.at(-1))
-							)
+							) {
+								if (requestBody) latestRequestBody = requestBody;
 								return transport.sendMessages(request);
-							const body = latestRequestBodyRef.current;
+							}
+							const body = latestRequestBody;
 							if (!body?.continueRunId)
 								throw new Error(
 									"Local tool output is missing its continuation run.",
@@ -113,7 +115,7 @@ export const useWorkspaceChatClient = ({
 				fetchImpl: fetch,
 				fileStorage,
 				resolveRequestBody: async () => {
-					const body = latestRequestBodyRef.current;
+					const body = latestRequestBody;
 					if (!body || !workspaceId)
 						throw new Error(
 							"Local tool continuation is missing its chat context.",
@@ -138,7 +140,7 @@ export const useWorkspaceChatClient = ({
 						...continuationBody
 					} = body;
 					const context = { ...continuationBody, continueRunId: run._id };
-					latestRequestBodyRef.current = context;
+					latestRequestBody = context;
 					return context;
 				},
 			}),
@@ -163,7 +165,6 @@ export const useWorkspaceChatClient = ({
 			sendQueuedMessage,
 			// Stops `activeRunId` and the runs of sends dispatched before this call.
 			stopRequests: requests.stopRequests,
-			latestRequestBodyRef,
 			fileStorage,
 		};
 	}, [acceptedRuns, chatId, convex, fileStorage, transport, workspaceId]);

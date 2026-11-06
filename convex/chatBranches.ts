@@ -1,9 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
-import { stopActiveRunsForChat } from "./assistantRunCleanup";
 import { getOwnedActiveChatById } from "./assistantRunLifecycle";
+import { supersedeActiveRunForChat } from "./assistantRunStateMachine";
 import { clearChatContextState } from "./chatContextCompactions";
-import { normalizeChatPreview } from "./chatFormatting";
 import { clampWhitespace, createResourceAccess } from "./domain";
 
 const { requireTokenIdentifier } = createResourceAccess("chat branches");
@@ -85,7 +84,7 @@ export const branchFromMessage = mutation({
 				retainedThroughMessageId: previousMessage.messageId,
 			}),
 			messageCount: messagesToBranch.length,
-			preview: normalizeChatPreview(messagesToBranch.at(-1)?.preview),
+			preview: messagesToBranch[messagesToBranch.length - 1].preview,
 			createdAt: now,
 		};
 		const branchId = await ctx.db.insert("chatBranches", branchDocument);
@@ -114,18 +113,12 @@ export const branchFromMessage = mutation({
 			}),
 		);
 
-		const [, activeRunsHaveMore] = await Promise.all([
+		await Promise.all([
 			clearChatContextState(ctx, chat._id),
-			stopActiveRunsForChat(ctx, chat._id),
+			supersedeActiveRunForChat(ctx, chat._id),
 		]);
-		if (activeRunsHaveMore) {
-			throw new ConvexError({
-				code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-				message: "Chat has multiple active assistant runs.",
-			});
-		}
 		await ctx.db.patch(chat._id, {
-			preview: normalizeChatPreview(previousMessage?.preview),
+			preview: previousMessage?.preview ?? "",
 			updatedAt: now,
 			lastMessageAt: previousMessage?.createdAt ?? chat.createdAt,
 		});

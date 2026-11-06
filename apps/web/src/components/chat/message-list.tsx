@@ -230,7 +230,6 @@ export function ChatMessageListContent({
 							scrollAnchor={scrollAnchorUserMessages && message.role === "user"}
 							streamingMessageIds={forcedStreamingMessageIds}
 							textContainerClassName={textContainerClassName}
-							hasResponseError={Boolean(error)}
 							failure={message.id === lastMessageId ? error : undefined}
 							onRetry={message.id === lastMessageId ? onRetry : undefined}
 						/>
@@ -350,17 +349,17 @@ function ConversationCompactionActivity({
 }
 
 const getChatMessagePresentation = ({
+	failure,
 	isLoading,
 	lastMessageId,
 	message,
 	streamingMessageIds,
-	hasResponseError = false,
 }: {
+	failure?: Error;
 	isLoading?: boolean;
 	lastMessageId?: string;
 	message: UIMessage;
 	streamingMessageIds: ReadonlySet<string>;
-	hasResponseError?: boolean;
 }) => {
 	const fileParts = extractMessageFileParts(message);
 	const readNotes = extractReadNoteReferences(message);
@@ -388,7 +387,7 @@ const getChatMessagePresentation = ({
 	const showsInterruptedStatus =
 		isInterruptedAssistantMessage &&
 		metadata?.interruptReason !== "stopped" &&
-		!(hasResponseError && message.id === lastMessageId);
+		!failure;
 
 	return {
 		chartArtifacts,
@@ -412,7 +411,7 @@ function ChatMessageActions({
 	renderUserActions,
 }: {
 	actionContext: ChatMessageActionContext;
-	presentation: ReturnType<typeof getChatMessagePresentation>;
+	presentation: ChatMessagePresentation;
 	renderAssistantActions?: (
 		context: ChatMessageActionContext,
 	) => React.ReactNode;
@@ -482,6 +481,40 @@ function ChatMessageAssistantWork({
 	);
 }
 
+type ChatMessagePresentation = ReturnType<typeof getChatMessagePresentation>;
+
+const hasRenderableContent = (presentation: ChatMessagePresentation) =>
+	!presentation.isEmpty ||
+	presentation.fileParts.length > 0 ||
+	presentation.chartArtifacts.length > 0 ||
+	presentation.readNotes.length > 0 ||
+	Boolean(presentation.selectedRecipe);
+
+function AssistantMessageAttachments({
+	fileParts,
+	onOpenNote,
+	readNotes,
+}: Pick<ChatMessagePresentation, "fileParts" | "readNotes"> & {
+	onOpenNote?: (note: NoteReference) => void;
+}) {
+	return (
+		<>
+			<FileAttachmentCards files={fileParts} />
+			{readNotes.length > 0 ? (
+				<div className="flex w-full max-w-full flex-col gap-3">
+					{readNotes.map((note) => (
+						<ChatNoteCard
+							key={note.noteId}
+							note={note}
+							onOpenNote={onOpenNote}
+						/>
+					))}
+				</div>
+			) : null}
+		</>
+	);
+}
+
 const ChatMessageListItem = React.memo(function ChatMessageListItem({
 	message,
 	isLoading,
@@ -492,13 +525,11 @@ const ChatMessageListItem = React.memo(function ChatMessageListItem({
 	scrollAnchor,
 	streamingMessageIds,
 	textContainerClassName,
-	hasResponseError,
 	failure,
 	onRetry,
 }: {
 	message: UIMessage;
 	isLoading?: boolean;
-	hasResponseError: boolean;
 	// Set on the latest message when its turn failed.
 	failure?: Error;
 	onRetry?: () => Promise<void>;
@@ -513,21 +544,14 @@ const ChatMessageListItem = React.memo(function ChatMessageListItem({
 	textContainerClassName?: string;
 }) {
 	const presentation = getChatMessagePresentation({
-		hasResponseError,
+		failure,
 		isLoading,
 		lastMessageId,
 		message,
 		streamingMessageIds,
 	});
 
-	if (
-		presentation.isEmpty &&
-		presentation.fileParts.length === 0 &&
-		presentation.chartArtifacts.length === 0 &&
-		presentation.readNotes.length === 0 &&
-		!presentation.selectedRecipe &&
-		!failure
-	) {
+	if (!failure && !hasRenderableContent(presentation)) {
 		return null;
 	}
 
@@ -577,20 +601,11 @@ const ChatMessageListItem = React.memo(function ChatMessageListItem({
 						textContainerClassName={textContainerClassName}
 					/>
 					{message.role === "assistant" ? (
-						<>
-							<FileAttachmentCards files={presentation.fileParts} />
-							{presentation.readNotes.length > 0 ? (
-								<div className="flex w-full max-w-full flex-col gap-3">
-									{presentation.readNotes.map((note) => (
-										<ChatNoteCard
-											key={note.noteId}
-											note={note}
-											onOpenNote={onOpenNote}
-										/>
-									))}
-								</div>
-							) : null}
-						</>
+						<AssistantMessageAttachments
+							fileParts={presentation.fileParts}
+							onOpenNote={onOpenNote}
+							readNotes={presentation.readNotes}
+						/>
 					) : null}
 					{presentation.showsInterruptedStatus ? (
 						<InterruptedMessageStatus />

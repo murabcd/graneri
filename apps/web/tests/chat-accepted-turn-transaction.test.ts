@@ -104,7 +104,6 @@ const createAcceptanceArgs = ({
 		persistence,
 		policy: {
 			admissionReservationId: "admission-1" as Id<"aiAdmissionReservations">,
-			appsEnabled: false,
 			chatId,
 			defaultTimezone: "UTC",
 			localCapabilitySession: null,
@@ -153,6 +152,7 @@ describe("accepted chat turn transaction", () => {
 		const queuedMessageId = "queued-1" as Id<"assistantQueuedMessages">;
 		args.acceptedInput.turnIntent = {
 			type: "replay",
+			continueRunId: null,
 			expectedStatus: "queued",
 			queuedMessageId,
 		};
@@ -201,6 +201,7 @@ describe("accepted chat turn transaction", () => {
 		const queuedMessageId = "queued-1" as Id<"assistantQueuedMessages">;
 		args.acceptedInput.turnIntent = {
 			type: "replay",
+			continueRunId: null,
 			expectedStatus: "queued",
 			queuedMessageId,
 		};
@@ -261,6 +262,7 @@ describe("accepted chat turn transaction", () => {
 		const queuedMessageId = "queued-1" as Id<"assistantQueuedMessages">;
 		args.acceptedInput.turnIntent = {
 			type: "replay",
+			continueRunId: null,
 			expectedStatus: "queued",
 			queuedMessageId,
 		};
@@ -332,7 +334,7 @@ describe("accepted chat turn transaction", () => {
 		const queuedMessageId = "queued-1" as Id<"assistantQueuedMessages">;
 		args.acceptedInput.turnIntent = {
 			type: "steer",
-			runId: attachableRun._id,
+			continueRunId: attachableRun._id,
 			queuedMessageId,
 		};
 		await args.acceptedInput.queuedInput.claimSteer({
@@ -401,6 +403,7 @@ describe("accepted chat turn transaction", () => {
 		const queuedMessageId = "queued-1" as Id<"assistantQueuedMessages">;
 		args.acceptedInput.turnIntent = {
 			type: "replay",
+			continueRunId: null,
 			expectedStatus: "queued",
 			queuedMessageId,
 		};

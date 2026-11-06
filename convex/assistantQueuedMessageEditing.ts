@@ -12,7 +12,6 @@ import {
 import {
 	getScopedQueuedMessageForChat,
 	queuedMessageDocumentBase,
-	requireSingleActiveRunForChat,
 } from "./assistantQueuedMessageStateMachine";
 import { getOwnedActiveChatById } from "./assistantRunLifecycle";
 import { createResourceAccess } from "./domain";
@@ -53,7 +52,6 @@ export const begin = mutation({
 			...args,
 			ownerTokenIdentifier,
 		});
-		await requireSingleActiveRunForChat(ctx, chat._id);
 		if (
 			queuedMessage.status !== "queued" &&
 			queuedMessage.status !== "paused"

@@ -26,8 +26,7 @@ const getObservedResultRow = async (
 export const readAutomationRunResultText = async (
 	ctx: QueryCtx | MutationCtx,
 	run: Doc<"automationRuns">,
-) =>
-	(await getRunResultRow(ctx, run._id))?.resultText ?? run.resultText ?? null;
+) => (await getRunResultRow(ctx, run._id))?.resultText ?? null;
 
 export const writeAutomationRunResultText = async (
 	ctx: MutationCtx,
@@ -42,7 +41,6 @@ export const writeAutomationRunResultText = async (
 	} else {
 		await ctx.db.insert("automationRunResults", { runId, resultText });
 	}
-	await ctx.db.patch(runId, { resultText: undefined });
 };
 
 export const deleteAutomationRunResult = async (
@@ -58,10 +56,7 @@ export const deleteAutomationRunResult = async (
 export const readAutomationObservedResult = async (
 	ctx: QueryCtx | MutationCtx,
 	automation: Doc<"automations">,
-) =>
-	(await getObservedResultRow(ctx, automation._id))?.resultText ??
-	automation.lastObservedResult ??
-	null;
+) => (await getObservedResultRow(ctx, automation._id))?.resultText ?? null;
 
 export const writeAutomationObservedResult = async (
 	ctx: MutationCtx,
@@ -77,7 +72,6 @@ export const writeAutomationObservedResult = async (
 			resultText,
 		});
 	}
-	await ctx.db.patch(automationId, { lastObservedResult: undefined });
 };
 
 export const deleteAutomationObservedResult = async (

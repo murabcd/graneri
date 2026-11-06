@@ -24,7 +24,6 @@ type LocalFolderDescriptor = {
 type Recipe = { name: string; prompt: string } | null;
 
 export declare const buildHostedChatRunContext: (args: {
-	appsEnabled?: boolean;
 	artifactAuthoringApi: ArtifactAuthoringApi;
 	chatMode?: ChatMode;
 	automationActions?: AutomationActions | null;

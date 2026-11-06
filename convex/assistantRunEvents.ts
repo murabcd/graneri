@@ -1,8 +1,9 @@
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { query } from "./_generated/server";
 import { assistantRunEventValidator } from "./assistantRunEventModel";
+import { requireOwnedRun } from "./assistantRunLifecycle";
 import { releaseChatContent, retainChatContent } from "./chatContentStorage";
 import {
 	chatToolContentValidator,
@@ -49,23 +50,6 @@ export const appendAssistantRunEvent = async (
 	});
 
 	return eventIndex;
-};
-
-const requireOwnedRun = async (
-	ctx: QueryCtx | MutationCtx,
-	ownerTokenIdentifier: string,
-	runId: Id<"assistantRuns">,
-) => {
-	const run = await ctx.db.get(runId);
-
-	if (!run || run.ownerTokenIdentifier !== ownerTokenIdentifier) {
-		throw new ConvexError({
-			code: "ASSISTANT_RUN_NOT_FOUND",
-			message: "Assistant run not found.",
-		});
-	}
-
-	return run;
 };
 
 export const listRunEventsAfter = query({

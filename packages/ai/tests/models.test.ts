@@ -1,7 +1,7 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
 import { describe, expect, it } from "vitest";
-import { getChatModel, getOpenAiModelProviderOptions } from "../src/models.mjs";
+import { getOpenAiModelProviderOptions } from "../src/models.mjs";
 
 describe("OpenAI model provider options", () => {
 	it.each([
@@ -40,11 +40,6 @@ describe("OpenAI model provider options", () => {
 			reasoning: { effort: "high", summary: "auto" },
 			service_tier: "priority",
 		});
-	});
-	it("maps historical selections to current models", () => {
-		expect(getChatModel("gpt-5.6-sol").id).toBe("gpt-6-sol");
-		expect(getChatModel("gpt-5.6-terra").id).toBe("gpt-6-astra");
-		expect(getChatModel("gpt-5.6-luna").id).toBe("gpt-6-luna");
 	});
 	it("uses low reasoning for Astra background tasks", () => {
 		expect(

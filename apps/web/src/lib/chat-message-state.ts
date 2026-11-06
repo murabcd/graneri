@@ -223,3 +223,8 @@ export const appendLocalOptimisticChatMessages = ({
 		...unresolvedOptimisticMessages,
 	]);
 };
+
+export const removeChatMessageById = (
+	messages: UIMessage[],
+	messageId: string,
+) => messages.filter((message) => message.id !== messageId);

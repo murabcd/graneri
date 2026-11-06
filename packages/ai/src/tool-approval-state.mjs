@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
+	parseUiMessageMetadataJson,
 	parseUiMessagePartsJson,
-	tryParseUiMessageMetadataJson,
 } from "./ui-message-codec.mjs";
 
 const toolApprovalPartSchema = z.looseObject({
@@ -151,7 +151,7 @@ export const createCanonicalToolApprovalResponse = ({
 		throw new Error("Pending tool approval does not match the response.");
 	}
 
-	const metadata = tryParseUiMessageMetadataJson(storedMessage.metadataJson);
+	const metadata = parseUiMessageMetadataJson(storedMessage.metadataJson);
 
 	return {
 		id: storedMessage.id,

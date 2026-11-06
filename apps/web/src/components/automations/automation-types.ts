@@ -3,7 +3,7 @@ import type {
 	AutomationScheduleKind,
 } from "@workspace/ai/automation-schedule";
 import type { AutomationDeliveryPolicy } from "@workspace/ai/automation-tools";
-import type { ServiceTier } from "@workspace/ai/models";
+import type { ChatModelId, ServiceTier } from "@workspace/ai/models";
 import type { FunctionReturnType } from "convex/server";
 import type { ChatAppSourceProvider } from "@/lib/chat-source-display";
 import type { api } from "../../../../../convex/_generated/api";
@@ -41,7 +41,7 @@ export type AutomationDraft = {
 	title: string;
 	prompt: string;
 	projectId: Id<"projects"> | null;
-	model: string;
+	model: ChatModelId;
 	reasoningEffort: "low" | "medium" | "high" | "xhigh";
 	serviceTier: ServiceTier;
 	authorName?: string;

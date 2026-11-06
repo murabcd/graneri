@@ -6,8 +6,8 @@ import type {
 	StoredUiMessageRole,
 	TrustedStoredUiMessageInput,
 } from "@workspace/ai/ui-message-codec";
-import { ConvexError } from "convex/values";
-import type { Doc, Id } from "./_generated/dataModel";
+import { ConvexError, type Infer, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { appendAssistantRunEvent } from "./assistantRunEvents";
 import { encodeInterruptedAssistantMetadata } from "./assistantRunInterruptedMessage";
@@ -30,11 +30,15 @@ type GenerationBoundaryAssistantMessage = Omit<
 	text: string;
 };
 
-type GenerationBoundaryAcceptance = {
-	queuedMessageId: Id<"assistantQueuedMessages">;
-	claimVersion: number;
-	messageId: string;
-};
+export const generationBoundaryAcceptanceValidator = v.object({
+	queuedMessageId: v.id("assistantQueuedMessages"),
+	claimVersion: v.number(),
+	messageId: v.string(),
+});
+
+type GenerationBoundaryAcceptance = Infer<
+	typeof generationBoundaryAcceptanceValidator
+>;
 
 type GenerationBoundaryMode =
 	| {

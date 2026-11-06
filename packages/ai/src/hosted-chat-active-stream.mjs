@@ -7,12 +7,28 @@ export const HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS = 250;
 export const createHostedActiveStreamKey = ({ workspaceId, chatId }) =>
 	`${workspaceId}:${chatId}`;
 
+// The session this process holds for exactly this run generation, or null when
+// the chat's live session belongs to another run or generation.
+export const getLiveHostedActiveStreamSession = ({
+	activeStreamSessions,
+	chatId,
+	run,
+	workspaceId,
+}) => {
+	const session = activeStreamSessions.get(
+		createHostedActiveStreamKey({ workspaceId, chatId }),
+	);
+	return session?.persister.runId === run._id &&
+		session.persister.messageId === run.assistantMessageId
+		? session
+		: null;
+};
+
 export class HostedActiveChatStreamPersister {
 	#acceptingAppends = true;
 	#buffer = "";
 	#chatId;
 	#discarded = false;
-	#finishActiveStream;
 	#finishActiveStreamToolCall;
 	#flushError = null;
 	#flushPromise = null;
@@ -32,7 +48,6 @@ export class HostedActiveChatStreamPersister {
 
 	constructor({
 		chatId,
-		finishActiveStream,
 		finishActiveStreamToolCall,
 		messageId,
 		runId,
@@ -43,7 +58,6 @@ export class HostedActiveChatStreamPersister {
 		workspaceId,
 	}) {
 		this.#chatId = chatId;
-		this.#finishActiveStream = finishActiveStream;
 		this.#finishActiveStreamToolCall = finishActiveStreamToolCall;
 		this.#messageId = messageId;
 		this.#runId = runId;
@@ -141,9 +155,6 @@ export class HostedActiveChatStreamPersister {
 	}
 
 	async transitionGeneration(args) {
-		if (!this.#transitionActiveStreamGeneration) {
-			throw new Error("Active stream generation transition is unavailable.");
-		}
 		await this.flush();
 		await this.#transitionActiveStreamGeneration({
 			...args,
@@ -218,22 +229,6 @@ export class HostedActiveChatStreamPersister {
 		}
 	}
 
-	async finish() {
-		this.#acceptingAppends = false;
-		await this.flush();
-		if (this.#discarded) {
-			return;
-		}
-
-		await this.#finishActiveStream({
-			workspaceId: this.#workspaceId,
-			chatId: this.#chatId,
-			runId: this.#runId,
-			assistantMessageId: this.#messageId,
-		});
-		this.#discardPending();
-	}
-
 	async closePersistence() {
 		this.#acceptingAppends = false;
 		await this.flush();
@@ -279,6 +274,18 @@ export const createHostedActiveStreamSession = ({
 		return true;
 	};
 
+	// A steer boundary carries the durable acceptance of every steered message it
+	// contains; messages attached without one have no queue row to settle.
+	const collectSteerAcceptances = (boundary) =>
+		[...boundary.consumed.flatMap((batch) => batch.input), ...boundary.pending]
+			.map((message) => steerAcceptancesByMessageId.get(message.id))
+			.filter((acceptance) => acceptance !== undefined);
+	const forgetSteerAcceptances = (acceptances) => {
+		for (const acceptance of acceptances) {
+			steerAcceptancesByMessageId.delete(acceptance.messageId);
+		}
+	};
+
 	const releaseSteerReservation = () => {
 		outstandingSteerReservations -= 1;
 		if (outstandingSteerReservations === 0) {
@@ -293,7 +300,7 @@ export const createHostedActiveStreamSession = ({
 		acceptsSteeredUserMessages = false;
 		turnInput.clear();
 		steerAcceptancesByMessageId.clear();
-		persister.discardPending?.();
+		persister.discardPending();
 		broadcast.close();
 		if (controllers.get(streamKey) === session) {
 			controllers.delete(streamKey);
@@ -349,46 +356,15 @@ export const createHostedActiveStreamSession = ({
 		async start() {
 			await persister.start();
 			const existingSession = controllers.get(streamKey);
-			if (existingSession && !existingSession.isBroadcastClosed?.()) {
+			if (existingSession && !existingSession.isBroadcastClosed()) {
 				existingSession.transferPendingInputTo(session);
 				existingSession.abort("superseded");
-				existingSession.cleanup?.();
+				existingSession.cleanup();
 			}
 			controllers.set(streamKey, session);
 		},
 		isBroadcastClosed() {
 			return broadcast.isClosed();
-		},
-		append(delta) {
-			persister.append(delta);
-		},
-		replaceParts(parts) {
-			persister.replaceParts(parts);
-		},
-		async startToolCall(args) {
-			await persister.startToolCall?.(args);
-		},
-		async finishToolCall(args) {
-			await persister.finishToolCall?.(args);
-		},
-		async transitionGeneration(args) {
-			await persister.transitionGeneration?.(args);
-		},
-		discardPending() {
-			persister.discardPending?.();
-		},
-		async closePersistence() {
-			await persister.closePersistence();
-		},
-		async finish() {
-			try {
-				await persister.finish();
-			} finally {
-				broadcast.close();
-				if (controllers.get(streamKey) === session) {
-					controllers.delete(streamKey);
-				}
-			}
 		},
 		cleanup() {
 			if (retainsSessionForDurableStop) {
@@ -404,10 +380,9 @@ export const createHostedActiveStreamSession = ({
 			if (!retainsSessionForDurableStop) {
 				throw new Error("Durable stop was not prepared.");
 			}
-			for (const acceptance of preparedDurableStopBoundary?.steerAcceptances ??
-				[]) {
-				steerAcceptancesByMessageId.delete(acceptance.messageId);
-			}
+			forgetSteerAcceptances(
+				preparedDurableStopBoundary?.steerAcceptances ?? [],
+			);
 			preparedDurableStopBoundary = null;
 			retainsSessionForDurableStop = false;
 			disposeSession();
@@ -420,14 +395,6 @@ export const createHostedActiveStreamSession = ({
 				return preparedDurableStopBoundary;
 			}
 			const boundary = turnInput.takeSteerGenerationBoundary();
-			const messages = [
-				...boundary.consumed.flatMap((batch) => batch.input),
-				...boundary.pending,
-			];
-			const steerAcceptances = messages.flatMap((message) => {
-				const acceptance = steerAcceptancesByMessageId.get(message.id);
-				return acceptance ? [acceptance] : [];
-			});
 			preparedDurableStopBoundary = Object.freeze({
 				consumed: Object.freeze(
 					boundary.consumed.map((batch) =>
@@ -437,10 +404,9 @@ export const createHostedActiveStreamSession = ({
 						}),
 					),
 				),
-				deferredInput: Object.freeze([...turnInput.takeForCurrentTurn()]),
 				pending: Object.freeze([...boundary.pending]),
 				preparedAt: Date.now(),
-				steerAcceptances: Object.freeze([...steerAcceptances]),
+				steerAcceptances: Object.freeze(collectSteerAcceptances(boundary)),
 			});
 			return preparedDurableStopBoundary;
 		},
@@ -449,33 +415,19 @@ export const createHostedActiveStreamSession = ({
 		},
 		takeSteeredUserMessageGenerationBoundary() {
 			const boundary = turnInput.takeSteerGenerationBoundary();
-			const messages = [
-				...boundary.consumed.flatMap((batch) => batch.input),
-				...boundary.pending,
-			];
-			const steerAcceptances = messages.flatMap((message) => {
-				const acceptance = steerAcceptancesByMessageId.get(message.id);
-				steerAcceptancesByMessageId.delete(message.id);
-				return acceptance ? [acceptance] : [];
-			});
+			const steerAcceptances = collectSteerAcceptances(boundary);
+			forgetSteerAcceptances(steerAcceptances);
 			return {
 				...boundary,
 				steerAcceptances,
 			};
 		},
 		transferPendingInputTo(targetSession) {
-			const transfer = turnInput.takeForReplacementByKind();
-			for (const message of transfer.steer) {
+			for (const message of turnInput.takeForReplacement()) {
 				targetSession.acceptSteeredUserMessage(
 					message,
 					steerAcceptancesByMessageId.get(message.id),
 				);
-			}
-			if (transfer.mailbox.length > 0) {
-				targetSession.turnInput.enqueueMailboxInput(transfer.mailbox);
-			}
-			if (!transfer.acceptsMailboxDelivery) {
-				targetSession.turnInput.deferMailboxDeliveryToNextTurn();
 			}
 			steerAcceptancesByMessageId.clear();
 		},
@@ -538,12 +490,8 @@ const stringifyToolPayload = (payload) => {
 };
 
 const persistHostedActiveStreamToolChunk = async ({ chunk, persister }) => {
-	if (!persister) {
-		return;
-	}
-
 	if (chunk.type === "tool-input-available") {
-		await persister.startToolCall?.({
+		await persister.startToolCall({
 			toolCallId: chunk.toolCallId,
 			toolName: chunk.toolName,
 			input: chunk.input,
@@ -552,12 +500,12 @@ const persistHostedActiveStreamToolChunk = async ({ chunk, persister }) => {
 	}
 
 	if (chunk.type === "tool-input-error") {
-		await persister.startToolCall?.({
+		await persister.startToolCall({
 			toolCallId: chunk.toolCallId,
 			toolName: chunk.toolName,
 			input: chunk.input,
 		});
-		await persister.finishToolCall?.({
+		await persister.finishToolCall({
 			toolCallId: chunk.toolCallId,
 			status: "failed",
 			errorText: chunk.errorText,
@@ -566,7 +514,7 @@ const persistHostedActiveStreamToolChunk = async ({ chunk, persister }) => {
 	}
 
 	if (chunk.type === "tool-output-available") {
-		await persister.finishToolCall?.({
+		await persister.finishToolCall({
 			toolCallId: chunk.toolCallId,
 			status: "completed",
 			output: chunk.output,
@@ -575,7 +523,7 @@ const persistHostedActiveStreamToolChunk = async ({ chunk, persister }) => {
 	}
 
 	if (chunk.type === "tool-output-error") {
-		await persister.finishToolCall?.({
+		await persister.finishToolCall({
 			toolCallId: chunk.toolCallId,
 			status: "failed",
 			errorText: chunk.errorText,
@@ -584,20 +532,12 @@ const persistHostedActiveStreamToolChunk = async ({ chunk, persister }) => {
 	}
 
 	if (chunk.type === "tool-output-denied") {
-		await persister.finishToolCall?.({
+		await persister.finishToolCall({
 			toolCallId: chunk.toolCallId,
 			status: "denied",
 			errorText: chunk.errorText,
 		});
 	}
-};
-
-const reportHostedActiveStreamPipeError = async ({ error, onError }) => {
-	if (!onError) {
-		return;
-	}
-
-	await onError(error);
 };
 
 export const pipeHostedActiveStreamEvents = ({
@@ -611,26 +551,23 @@ export const pipeHostedActiveStreamEvents = ({
 			async transform(chunk, controller) {
 				try {
 					if (chunk.type === "text-delta") {
-						persister?.append(chunk.delta);
+						persister.append(chunk.delta);
 					}
 
 					await persistHostedActiveStreamToolChunk({ chunk, persister });
 					controller.enqueue(chunk);
 				} catch (error) {
-					await reportHostedActiveStreamPipeError({ error, onError });
+					await onError(error);
 					throw error;
 				}
 			},
 			async flush() {
 				try {
-					await persister?.flush?.();
-					await onFlush?.();
+					await onFlush();
 				} catch (error) {
-					await reportHostedActiveStreamPipeError({ error, onError });
+					await onError(error);
 					throw error;
 				}
 			},
 		}),
 	);
-
-export const pipeHostedActiveStreamText = pipeHostedActiveStreamEvents;

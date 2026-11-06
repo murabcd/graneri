@@ -142,7 +142,6 @@ test("active stream tool calls persist lifecycle for the current stream", async 
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-tools",
-		preview: "Search for a note",
 		message: {
 			id: "msg-user-1",
 			role: "user",
@@ -303,7 +302,6 @@ test("active stream tool calls reject stale run ids", async () => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-tools-stale",
-		preview: "Search for a note",
 		message: {
 			id: "msg-user-1",
 			role: "user",

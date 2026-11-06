@@ -1,9 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
-import {
-	HOSTED_TURN_INPUT_ACTIVITY_MAILBOX,
-	HOSTED_TURN_INPUT_ACTIVITY_STEER,
-} from "./hosted-chat-turn-input-buffer.mjs";
+import { HOSTED_TURN_INPUT_ACTIVITY_STEER } from "./hosted-chat-turn-input-buffer.mjs";
 
 export const HOSTED_WAIT_AGENT_MIN_TIMEOUT_MS = 100;
 export const HOSTED_WAIT_AGENT_DEFAULT_TIMEOUT_MS = 1_000;
@@ -19,12 +16,6 @@ const waitAgentInputSchema = z.object({
 });
 
 const resultForActivity = (activity) => {
-	if (activity === HOSTED_TURN_INPUT_ACTIVITY_MAILBOX) {
-		return {
-			message: "Wait completed.",
-			timed_out: false,
-		};
-	}
 	if (activity === HOSTED_TURN_INPUT_ACTIVITY_STEER) {
 		return {
 			message: "Wait interrupted by new input.",
@@ -100,7 +91,7 @@ export const waitForHostedTurnInputActivity = ({
 export const createHostedWaitAgentTool = ({ getActiveStreamSession }) =>
 	tool({
 		description:
-			"Wait for active-turn mailbox activity or new user input. Returns a short summary and whether the wait timed out. Use this only when waiting for more activity is useful.",
+			"Wait for new user input during the active turn. Returns a short summary and whether the wait timed out. Use this only when waiting for more activity is useful.",
 		inputSchema: waitAgentInputSchema,
 		execute: async ({ timeout_ms: timeoutMs }, options = {}) =>
 			await waitForHostedTurnInputActivity({

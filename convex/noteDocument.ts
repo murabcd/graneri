@@ -136,11 +136,10 @@ export const requirePersistedNoteDocumentWithContent = async (
 		requirePersistedNoteDocument(ctx, noteId),
 		getPersistedNoteContent(ctx, noteId),
 	]);
-	const content = contentRow?.content ?? document.content;
-	if (content === undefined) {
+	if (!contentRow) {
 		throw new Error("Persisted note content is unavailable.");
 	}
-	return { ...document, content };
+	return { ...document, content: contentRow.content };
 };
 
 export type PersistedNoteDocumentWithContent = Awaited<
@@ -187,7 +186,6 @@ export const writePersistedNoteDocument = async ({
 	if (existing) {
 		if (
 			!contentChanged &&
-			existing.content === undefined &&
 			existing.projectId === note.projectId &&
 			existing.isArchived === note.isArchived &&
 			existing.searchableText === searchableText &&
@@ -198,7 +196,6 @@ export const writePersistedNoteDocument = async ({
 		await ctx.db.patch(existing._id, {
 			projectId: note.projectId,
 			isArchived: note.isArchived,
-			content: undefined,
 			searchableText,
 			updatedAt: now,
 		});

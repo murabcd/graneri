@@ -148,7 +148,6 @@ const createChat = async ({
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Prompt",
 		message: {
 			id: `${chatId}-user-1`,
 			role: "user",
@@ -357,6 +356,8 @@ test("stale assistant generations cannot finish, fail, wait, or stop a run", asy
 			}),
 		() =>
 			asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+				workspaceId,
+				chatId,
 				runId: run._id,
 				assistantMessageId: run.assistantMessageId,
 			}),
@@ -1830,7 +1831,12 @@ test("finishStoppedAssistantRun leaves no snapshots for runId", async () => {
 	});
 	const stoppedRun = await asOwner.mutation(
 		api.assistantRuns.finishStoppedAssistantRun,
-		{ runId: run._id, assistantMessageId: run.assistantMessageId },
+		{
+			workspaceId,
+			chatId: "chat-stop",
+			runId: run._id,
+			assistantMessageId: run.assistantMessageId,
+		},
 	);
 
 	expect(stoppedRun.status).toBe("stopped");
@@ -1904,6 +1910,8 @@ test("stopped run terminal re-entry does not pause a newer run queue", async () 
 		assistantMessageId: runA.assistantMessageId,
 	});
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		workspaceId,
+		chatId,
 		runId: runA._id,
 		assistantMessageId: runA.assistantMessageId,
 	});
@@ -1927,6 +1935,8 @@ test("stopped run terminal re-entry does not pause a newer run queue", async () 
 	);
 
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		workspaceId,
+		chatId,
 		runId: runA._id,
 		assistantMessageId: runA.assistantMessageId,
 	});
@@ -2011,6 +2021,8 @@ test("stopping a replay run pauses queued work from the preceding run", async ()
 		assistantMessageId: replay.run.assistantMessageId,
 	});
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		workspaceId,
+		chatId,
 		runId: replay.run._id,
 		assistantMessageId: replay.run.assistantMessageId,
 	});
@@ -2074,6 +2086,8 @@ test("finishStoppedAssistantRun terminal re-entry only cleans run-scoped runtime
 		assistantMessageId: run.assistantMessageId,
 	});
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		workspaceId,
+		chatId: "chat-stop-stale-queue",
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
 	});
@@ -2112,7 +2126,12 @@ test("finishStoppedAssistantRun terminal re-entry only cleans run-scoped runtime
 
 	const stoppedRun = await asOwner.mutation(
 		api.assistantRuns.finishStoppedAssistantRun,
-		{ runId: run._id, assistantMessageId: run.assistantMessageId },
+		{
+			workspaceId,
+			chatId: "chat-stop-stale-queue",
+			runId: run._id,
+			assistantMessageId: run.assistantMessageId,
+		},
 	);
 
 	expect(stoppedRun.status).toBe("stopped");
@@ -2858,7 +2877,12 @@ test("stopping a waiting-for-user run clears the pending decision", async () => 
 
 	const stoppedRun = await asOwner.mutation(
 		api.assistantRuns.finishStoppedAssistantRun,
-		{ runId: run._id, assistantMessageId: run.assistantMessageId },
+		{
+			workspaceId,
+			chatId: "chat-stop-decision",
+			runId: run._id,
+			assistantMessageId: run.assistantMessageId,
+		},
 	);
 	expect(stoppedRun.status).toBe("stopped");
 	expect(stoppedRun.pendingDecision).toBeUndefined();
@@ -3102,13 +3126,9 @@ for (const transition of ["stop", "fail", "expire"] as const) {
 				assistantMessageId: run.assistantMessageId,
 			});
 			for (let attempt = 0; attempt < 2; attempt += 1) {
-				await asOwner.mutation(api.chats.stopActiveStream, {
+				await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
 					workspaceId,
 					chatId,
-					runId: run._id,
-					assistantMessageId: run.assistantMessageId,
-				});
-				await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
 					runId: run._id,
 					assistantMessageId: run.assistantMessageId,
 				});

@@ -57,7 +57,6 @@ const idleContextWindow = (
 });
 
 const createCompletionInput = (): CompletionInput => ({
-	appsEnabled: false,
 	chatAttachmentsApi: {},
 	chatId: "chat-1",
 	convexClient: {},

@@ -5,8 +5,9 @@ import {
 	createHostedActiveStreamSession,
 	HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS,
 	HostedActiveChatStreamPersister,
+	type HostedActiveStreamPersister,
 	type HostedActiveStreamSession,
-	pipeHostedActiveStreamText,
+	pipeHostedActiveStreamEvents,
 } from "../src/hosted-chat-active-stream.mjs";
 import { HOSTED_STREAM_START_CURSOR } from "../src/hosted-chat-stream-resume.mjs";
 import type { HostedTurnInputBuffer } from "../src/hosted-chat-turn-input-buffer.mjs";
@@ -40,46 +41,59 @@ const collectStream = async <T>(stream: ReadableStream<T>) => {
 	}
 };
 
-const createTestActiveStreamSession = (
-	args: Omit<
-		Parameters<typeof createHostedActiveStreamSession>[0],
-		"persister" | "turnInput"
-	> & {
-		persister: Omit<
-			Parameters<typeof createHostedActiveStreamSession>[0]["persister"],
-			"replaceParts"
-		> & {
-			replaceParts?: (parts: UIMessage["parts"]) => void;
-		};
-		turnInput?: HostedTurnInputBuffer;
-	},
-) =>
-	createHostedActiveStreamSession({
-		...args,
-		persister: {
-			replaceParts: () => undefined,
-			...args.persister,
-		},
-		turnInput: args.turnInput ?? createHostedTurnInputBuffer(),
-	});
+const createTestPersister = (
+	overrides: Partial<HostedActiveStreamPersister> = {},
+): HostedActiveStreamPersister => ({
+	messageId: "stream-1",
+	responseMessage: { id: "stream-1", role: "assistant", parts: [] },
+	runId: "run-1",
+	start: vi.fn().mockResolvedValue(undefined),
+	append: vi.fn(),
+	replaceParts: vi.fn(),
+	startToolCall: vi.fn().mockResolvedValue(undefined),
+	finishToolCall: vi.fn().mockResolvedValue(undefined),
+	transitionGeneration: vi.fn().mockResolvedValue(undefined),
+	flush: vi.fn().mockResolvedValue(undefined),
+	closePersistence: vi.fn().mockResolvedValue(undefined),
+	discardPending: vi.fn(),
+	...overrides,
+});
+
+const createTestActiveStreamSession = ({
+	persister = createTestPersister(),
+	turnInput = createHostedTurnInputBuffer(),
+	...args
+}: Omit<
+	Parameters<typeof createHostedActiveStreamSession>[0],
+	"persister" | "turnInput"
+> & {
+	persister?: HostedActiveStreamPersister;
+	turnInput?: HostedTurnInputBuffer;
+}) => createHostedActiveStreamSession({ ...args, persister, turnInput });
+
+const createPersisterCallbacks = () => ({
+	startActiveStream: vi.fn().mockResolvedValue(undefined),
+	updateActiveStream: vi.fn().mockResolvedValue(undefined),
+	startActiveStreamToolCall: vi.fn().mockResolvedValue(undefined),
+	finishActiveStreamToolCall: vi.fn().mockResolvedValue(undefined),
+	transitionActiveStreamGeneration: vi.fn().mockResolvedValue(undefined),
+});
 
 describe("hosted active chat stream", () => {
-	it("batches active stream deltas and finishes through adapter callbacks", async () => {
-		const startActiveStream = vi.fn().mockResolvedValue(undefined);
-		const updateActiveStream = vi.fn().mockResolvedValue(undefined);
-		const finishActiveStream = vi.fn().mockResolvedValue(undefined);
-		const startActiveStreamToolCall = vi.fn().mockResolvedValue(undefined);
-		const finishActiveStreamToolCall = vi.fn().mockResolvedValue(undefined);
+	it("batches active stream deltas and tool calls through adapter callbacks", async () => {
+		const callbacks = createPersisterCallbacks();
+		const {
+			finishActiveStreamToolCall,
+			startActiveStream,
+			startActiveStreamToolCall,
+			updateActiveStream,
+		} = callbacks;
 		const persister = new HostedActiveChatStreamPersister({
 			workspaceId: "workspace-1",
 			chatId: "chat-1",
 			messageId: "stream-1",
 			runId: "run-1",
-			startActiveStream,
-			updateActiveStream,
-			finishActiveStream,
-			startActiveStreamToolCall,
-			finishActiveStreamToolCall,
+			...callbacks,
 		});
 
 		await persister.start();
@@ -98,8 +112,7 @@ describe("hosted active chat stream", () => {
 			status: "completed",
 			output: { result: "ok" },
 		});
-		await persister.flush();
-		await persister.finish();
+		await persister.closePersistence();
 
 		expect(startActiveStream).toHaveBeenCalledWith({
 			workspaceId: "workspace-1",
@@ -116,12 +129,6 @@ describe("hosted active chat stream", () => {
 			partsJson: JSON.stringify([
 				{ type: "text", text: "hello world", state: "streaming" },
 			]),
-		});
-		expect(finishActiveStream).toHaveBeenCalledWith({
-			workspaceId: "workspace-1",
-			chatId: "chat-1",
-			runId: "run-1",
-			assistantMessageId: "stream-1",
 		});
 		expect(startActiveStreamToolCall).toHaveBeenCalledWith({
 			workspaceId: "workspace-1",
@@ -145,21 +152,14 @@ describe("hosted active chat stream", () => {
 	});
 
 	it("sends text-only part growth as an append and structural changes in full", async () => {
-		const updateActiveStream = vi.fn().mockResolvedValue(undefined);
-		const transitionActiveStreamGeneration = vi
-			.fn()
-			.mockResolvedValue(undefined);
+		const callbacks = createPersisterCallbacks();
+		const { updateActiveStream } = callbacks;
 		const persister = new HostedActiveChatStreamPersister({
 			workspaceId: "workspace-1",
 			chatId: "chat-1",
 			messageId: "stream-1",
 			runId: "run-1",
-			startActiveStream: vi.fn(),
-			updateActiveStream,
-			finishActiveStream: vi.fn(),
-			startActiveStreamToolCall: vi.fn(),
-			finishActiveStreamToolCall: vi.fn(),
-			transitionActiveStreamGeneration,
+			...callbacks,
 		});
 		const flushWith = async (delta: string, parts: UIMessage["parts"]) => {
 			if (delta) persister.append(delta);
@@ -219,22 +219,21 @@ describe("hosted active chat stream", () => {
 		});
 	});
 
-	it("surfaces scheduled active stream append failures through finish", async () => {
+	it("surfaces scheduled active stream append failures through close", async () => {
 		vi.useFakeTimers();
 		try {
 			const startActiveStream = vi.fn().mockResolvedValue(undefined);
 			const updateActiveStream = vi
 				.fn()
 				.mockRejectedValue(new Error("append failed"));
-			const finishActiveStream = vi.fn().mockResolvedValue(undefined);
 			const persister = new HostedActiveChatStreamPersister({
 				workspaceId: "workspace-1",
 				chatId: "chat-1",
 				messageId: "stream-1",
 				runId: "run-1",
+				...createPersisterCallbacks(),
 				startActiveStream,
 				updateActiveStream,
-				finishActiveStream,
 			});
 
 			persister.append("hello");
@@ -242,8 +241,9 @@ describe("hosted active chat stream", () => {
 			await Promise.resolve();
 			await Promise.resolve();
 
-			await expect(persister.finish()).rejects.toThrow("append failed");
-			expect(finishActiveStream).not.toHaveBeenCalled();
+			await expect(persister.closePersistence()).rejects.toThrow(
+				"append failed",
+			);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -254,25 +254,22 @@ describe("hosted active chat stream", () => {
 		try {
 			const startActiveStream = vi.fn().mockResolvedValue(undefined);
 			const updateActiveStream = vi.fn().mockResolvedValue(undefined);
-			const finishActiveStream = vi.fn().mockResolvedValue(undefined);
 			const persister = new HostedActiveChatStreamPersister({
 				workspaceId: "workspace-1",
 				chatId: "chat-1",
 				messageId: "stream-1",
 				runId: "run-1",
+				...createPersisterCallbacks(),
 				startActiveStream,
 				updateActiveStream,
-				finishActiveStream,
 			});
 
 			persister.append("hello");
 			persister.discardPending();
 			vi.advanceTimersByTime(HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS);
-			await persister.flush();
-			await persister.finish();
+			await persister.closePersistence();
 
 			expect(updateActiveStream).not.toHaveBeenCalled();
-			expect(finishActiveStream).not.toHaveBeenCalled();
 		} finally {
 			vi.useRealTimers();
 		}
@@ -288,15 +285,14 @@ describe("hosted active chat stream", () => {
 			.fn()
 			.mockReturnValueOnce(firstFlush)
 			.mockResolvedValue(undefined);
-		const finishActiveStream = vi.fn().mockResolvedValue(undefined);
 		const persister = new HostedActiveChatStreamPersister({
 			workspaceId: "workspace-1",
 			chatId: "chat-1",
 			messageId: "stream-1",
 			runId: "run-1",
+			...createPersisterCallbacks(),
 			startActiveStream,
 			updateActiveStream,
-			finishActiveStream,
 		});
 
 		persister.append("first");
@@ -309,7 +305,7 @@ describe("hosted active chat stream", () => {
 		persister.discardPending();
 		resolveFirstFlush?.();
 		await Promise.all([firstFlushPromise, secondFlushPromise]);
-		await persister.finish();
+		await persister.closePersistence();
 
 		expect(updateActiveStream).toHaveBeenCalledTimes(1);
 		expect(updateActiveStream).toHaveBeenCalledWith({
@@ -319,7 +315,6 @@ describe("hosted active chat stream", () => {
 			assistantMessageId: "stream-1",
 			delta: "first",
 		});
-		expect(finishActiveStream).not.toHaveBeenCalled();
 	});
 
 	it("closes active stream persistence by flushing accepted text and rejecting later appends", async () => {
@@ -327,15 +322,14 @@ describe("hosted active chat stream", () => {
 		try {
 			const startActiveStream = vi.fn().mockResolvedValue(undefined);
 			const updateActiveStream = vi.fn().mockResolvedValue(undefined);
-			const finishActiveStream = vi.fn().mockResolvedValue(undefined);
 			const persister = new HostedActiveChatStreamPersister({
 				workspaceId: "workspace-1",
 				chatId: "chat-1",
 				messageId: "stream-1",
 				runId: "run-1",
+				...createPersisterCallbacks(),
 				startActiveStream,
 				updateActiveStream,
-				finishActiveStream,
 			});
 
 			persister.append("accepted");
@@ -359,17 +353,8 @@ describe("hosted active chat stream", () => {
 
 	it("owns active stream controller replacement and cleanup", async () => {
 		const controllers = new Map();
-		const existingPersister = {
-			start: vi.fn().mockResolvedValue(undefined),
-			append: vi.fn(),
-			closePersistence: vi.fn().mockResolvedValue(undefined),
-			finish: vi.fn().mockResolvedValue(undefined),
-			discardPending: vi.fn(),
-		};
-		const start = vi.fn().mockResolvedValue(undefined);
-		const append = vi.fn();
-		const closePersistence = vi.fn().mockResolvedValue(undefined);
-		const finish = vi.fn().mockResolvedValue(undefined);
+		const existingPersister = createTestPersister();
+		const persister = createTestPersister();
 		const streamKey = "workspace-1:chat-1";
 		const existingSession = createTestActiveStreamSession({
 			controllers,
@@ -380,22 +365,17 @@ describe("hosted active chat stream", () => {
 		const session = createTestActiveStreamSession({
 			controllers,
 			streamKey,
-			persister: {
-				start,
-				append,
-				closePersistence,
-				finish,
-			},
+			persister,
 		});
 
 		await session.start();
 		expect(controllers.get(streamKey)).toBe(session);
-		session.append("hello");
-		await session.finish();
+		session.persister.append("hello");
+		session.cleanup();
 
-		expect(start).toHaveBeenCalledOnce();
-		expect(append).toHaveBeenCalledWith("hello");
-		expect(finish).toHaveBeenCalledWith();
+		expect(persister.start).toHaveBeenCalledOnce();
+		expect(persister.append).toHaveBeenCalledWith("hello");
+		expect(persister.discardPending).toHaveBeenCalledOnce();
 
 		expect(existingSession.abortSignal.aborted).toBe(true);
 		expect(existingPersister.discardPending).toHaveBeenCalledOnce();
@@ -406,31 +386,18 @@ describe("hosted active chat stream", () => {
 		const session = createTestActiveStreamSession({
 			controllers: new Map(),
 			streamKey: "workspace-1:chat-1",
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 
 		session.turnInput.extendSteerInput({ id: "queued-1", role: "user" });
 		session.cleanup();
 
-		expect(session.turnInput.hasPendingInput()).toBe(false);
-		expect(session.turnInput.takeForCurrentTurn()).toEqual([]);
+		expect(session.turnInput.takeForReplacement()).toEqual([]);
 	});
 
 	it("rejects steer attachment after the terminal generation boundary closes", () => {
 		const session = createTestActiveStreamSession({
 			controllers: new Map(),
 			streamKey: "workspace-1:chat-1",
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 		const steerMessage = {
 			id: "queued-1",
@@ -443,7 +410,6 @@ describe("hosted active chat stream", () => {
 		session.beginDurableStop();
 		expect(session.prepareDurableStopBoundary()).toEqual({
 			consumed: [{ input: [steerMessage], stepNumber: 1 }],
-			deferredInput: [],
 			pending: [],
 			preparedAt: expect.any(Number),
 			steerAcceptances: [],
@@ -459,13 +425,6 @@ describe("hosted active chat stream", () => {
 		const session = createTestActiveStreamSession({
 			controllers,
 			streamKey,
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				discardPending: vi.fn(),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 		await session.start();
 		const steerMessage = {
@@ -473,18 +432,12 @@ describe("hosted active chat stream", () => {
 			role: "user" as const,
 			parts: [{ type: "text" as const, text: "Steer" }],
 		};
-		const mailboxMessage = {
-			id: "mailbox-1",
-			role: "user" as const,
-			parts: [{ type: "text" as const, text: "Later" }],
-		};
 		session.acceptSteeredUserMessage(steerMessage, {
 			queuedMessageId: "queued-1",
 			claimVersion: 2,
 			messageId: steerMessage.id,
 		});
 		session.takePendingSteeredUserMessages(1);
-		session.turnInput.enqueueMailboxInput(mailboxMessage);
 		session.beginDurableStop();
 
 		const prepared = session.prepareDurableStopBoundary();
@@ -494,7 +447,6 @@ describe("hosted active chat stream", () => {
 		expect(Object.isFrozen(prepared)).toBe(true);
 		expect(prepared).toEqual({
 			consumed: [{ input: [steerMessage], stepNumber: 1 }],
-			deferredInput: [mailboxMessage],
 			pending: [],
 			preparedAt: expect.any(Number),
 			steerAcceptances: [
@@ -509,19 +461,12 @@ describe("hosted active chat stream", () => {
 
 		session.commitDurableStop();
 		expect(controllers.has(streamKey)).toBe(false);
-		expect(session.turnInput.hasPendingInput()).toBe(false);
 	});
 
 	it("lets an issued steer reservation attach after the generation gate seals", async () => {
 		const session = createTestActiveStreamSession({
 			controllers: new Map(),
 			streamKey: "workspace-1:chat-1",
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 		const steerMessage = {
 			id: "queued-1",
@@ -556,29 +501,16 @@ describe("hosted active chat stream", () => {
 		});
 	});
 
-	it("carries all pending input to a replacement active stream session", async () => {
+	it("carries pending steer input to a replacement active stream session", async () => {
 		const controllers = new Map();
 		const streamKey = "workspace-1:chat-1";
-		const oldPersister = {
-			start: vi.fn().mockResolvedValue(undefined),
-			append: vi.fn(),
-			closePersistence: vi.fn().mockResolvedValue(undefined),
-			finish: vi.fn().mockResolvedValue(undefined),
-			discardPending: vi.fn(),
-		};
+		const oldPersister = createTestPersister();
 		const oldSession = createTestActiveStreamSession({
 			controllers,
 			streamKey,
 			persister: oldPersister,
 		});
 		await oldSession.start();
-		oldSession.turnInput.deferMailboxDeliveryToNextTurn();
-		const mailboxMessage = {
-			id: "mailbox-1",
-			role: "user" as const,
-			parts: [{ type: "text" as const, text: "Mailbox" }],
-		};
-		oldSession.turnInput.enqueueMailboxInput(mailboxMessage);
 		const firstSteerMessage = {
 			id: "queued-1",
 			role: "user" as const,
@@ -599,12 +531,6 @@ describe("hosted active chat stream", () => {
 		const newSession = createTestActiveStreamSession({
 			controllers,
 			streamKey,
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 		const transferredActivities: string[] = [];
 		newSession.turnInput.subscribeActivity((activity) => {
@@ -615,7 +541,7 @@ describe("hosted active chat stream", () => {
 
 		expect(oldSession.abortSignal.aborted).toBe(true);
 		expect(oldPersister.discardPending).toHaveBeenCalled();
-		expect(oldSession.turnInput.hasPendingInput()).toBe(false);
+		expect(oldSession.turnInput.takeForReplacement()).toEqual([]);
 		expect(newSession.takePendingSteeredUserMessages(2)).toEqual([
 			firstSteerMessage,
 			secondSteerMessage,
@@ -636,20 +562,13 @@ describe("hosted active chat stream", () => {
 				},
 			],
 		});
-		expect(newSession.turnInput.takeForCurrentTurn()).toEqual([mailboxMessage]);
-		expect(transferredActivities).toEqual(["steer", "steer", "mailbox"]);
+		expect(transferredActivities).toEqual(["steer", "steer"]);
 	});
 
 	it("replaces closed stream controllers without aborting finalization", async () => {
 		const controllers = new Map();
 		const streamKey = "workspace-1:chat-1";
-		const oldPersister = {
-			start: vi.fn().mockResolvedValue(undefined),
-			append: vi.fn(),
-			closePersistence: vi.fn().mockResolvedValue(undefined),
-			finish: vi.fn().mockResolvedValue(undefined),
-			discardPending: vi.fn(),
-		};
+		const oldPersister = createTestPersister();
 		const oldSession = createTestActiveStreamSession({
 			controllers,
 			streamKey,
@@ -667,12 +586,7 @@ describe("hosted active chat stream", () => {
 		);
 		expect(oldSession.isBroadcastClosed()).toBe(true);
 
-		const newPersister = {
-			start: vi.fn().mockResolvedValue(undefined),
-			append: vi.fn(),
-			closePersistence: vi.fn().mockResolvedValue(undefined),
-			finish: vi.fn().mockResolvedValue(undefined),
-		};
+		const newPersister = createTestPersister();
 		const newSession = createTestActiveStreamSession({
 			controllers,
 			streamKey,
@@ -686,39 +600,12 @@ describe("hosted active chat stream", () => {
 		expect(controllers.get(streamKey)).toBe(newSession);
 	});
 
-	it("cleans active stream controllers when session finish fails", async () => {
-		const controllers = new Map();
-		const streamKey = "workspace-1:chat-1";
-		const finish = vi.fn().mockRejectedValue(new Error("finish failed"));
-		const session = createTestActiveStreamSession({
-			controllers,
-			streamKey,
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish,
-			},
-		});
-
-		await session.start();
-
-		await expect(session.finish()).rejects.toThrow("finish failed");
-		expect(controllers.has(streamKey)).toBe(false);
-	});
-
 	it("broadcasts active stream chunks to original and reconnect subscribers", async () => {
 		const controllers = new Map();
 		const streamKey = "workspace-1:chat-1";
 		const session = createTestActiveStreamSession({
 			controllers,
 			streamKey,
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 		const source = new ReadableStream<{ type: string; value: string }>({
 			start(controller) {
@@ -752,12 +639,6 @@ describe("hosted active chat stream", () => {
 		const session = createTestActiveStreamSession({
 			controllers,
 			streamKey,
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 		let sourceController:
 			| ReadableStreamDefaultController<{
@@ -817,12 +698,6 @@ describe("hosted active chat stream", () => {
 		const session = createTestActiveStreamSession({
 			controllers,
 			streamKey,
-			persister: {
-				start: vi.fn().mockResolvedValue(undefined),
-				append: vi.fn(),
-				closePersistence: vi.fn().mockResolvedValue(undefined),
-				finish: vi.fn().mockResolvedValue(undefined),
-			},
 		});
 		const source = new ReadableStream({
 			start(controller) {
@@ -854,26 +729,22 @@ describe("hosted active chat stream", () => {
 
 	it("creates chat-scoped active stream sessions through adapter callbacks", async () => {
 		const controllers = new Map();
-		const startActiveStream = vi.fn().mockResolvedValue(undefined);
-		const updateActiveStream = vi.fn().mockResolvedValue(undefined);
-		const finishActiveStream = vi.fn().mockResolvedValue(undefined);
+		const callbacks = createPersisterCallbacks();
+		const { startActiveStream, updateActiveStream } = callbacks;
 		const session = createHostedActiveChatStreamSession({
 			controllers,
 			workspaceId: "workspace-1",
 			chatId: "chat-1",
 			messageId: "stream-1",
 			runId: "run-1",
-			callbacks: {
-				startActiveStream,
-				updateActiveStream,
-				finishActiveStream,
-			},
+			callbacks,
 		});
 
 		await session.start();
 		expect(controllers.get("workspace-1:chat-1")).toBe(session);
-		session.append("hello");
-		await session.finish();
+		session.persister.append("hello");
+		await session.persister.closePersistence();
+		session.cleanup();
 
 		expect(controllers.has("workspace-1:chat-1")).toBe(false);
 		expect(startActiveStream).toHaveBeenCalledWith({
@@ -888,18 +759,10 @@ describe("hosted active chat stream", () => {
 			assistantMessageId: "stream-1",
 			delta: "hello",
 		});
-		expect(finishActiveStream).toHaveBeenCalledWith({
-			workspaceId: "workspace-1",
-			chatId: "chat-1",
-			runId: "run-1",
-			assistantMessageId: "stream-1",
-		});
 	});
 
 	it("pipes stream chunks while updating text snapshots and tool lifecycle state", async () => {
-		const append = vi.fn();
-		const startToolCall = vi.fn().mockResolvedValue(undefined);
-		const finishToolCall = vi.fn().mockResolvedValue(undefined);
+		const persister = createTestPersister();
 		const inputChunks = [
 			{ type: "text-delta", delta: "hello" },
 			{
@@ -923,64 +786,36 @@ describe("hosted active chat stream", () => {
 				controller.close();
 			},
 		});
+		const onFlush = vi.fn().mockResolvedValue(undefined);
 
-		const outputChunks = [];
-		for await (const chunk of pipeHostedActiveStreamText({
-			stream,
-			persister: { append, startToolCall, finishToolCall },
-		})) {
-			outputChunks.push(chunk);
-		}
+		const outputChunks = await collectStream(
+			pipeHostedActiveStreamEvents({
+				onError: vi.fn().mockResolvedValue(undefined),
+				onFlush,
+				stream,
+				persister,
+			}),
+		);
 
 		expect(outputChunks).toEqual(inputChunks);
-		expect(append).toHaveBeenCalledTimes(2);
-		expect(append).toHaveBeenNthCalledWith(1, "hello");
-		expect(append).toHaveBeenNthCalledWith(2, " world");
-		expect(startToolCall).toHaveBeenCalledWith({
+		expect(persister.append).toHaveBeenCalledTimes(2);
+		expect(persister.append).toHaveBeenNthCalledWith(1, "hello");
+		expect(persister.append).toHaveBeenNthCalledWith(2, " world");
+		expect(persister.startToolCall).toHaveBeenCalledWith({
 			toolCallId: "tool-call-1",
 			toolName: "search",
 			input: { query: "graneri" },
 		});
-		expect(finishToolCall).toHaveBeenCalledWith({
+		expect(persister.finishToolCall).toHaveBeenCalledWith({
 			toolCallId: "tool-call-1",
 			status: "failed",
 			errorText: "search failed",
 		});
+		expect(onFlush).toHaveBeenCalledOnce();
 	});
 
-	it("runs stream terminalization after pending active stream text flushes", async () => {
-		const events: string[] = [];
-		const stream = new ReadableStream<{ type: string; delta: string }>({
-			start(controller) {
-				controller.enqueue({ type: "text-delta", delta: "hello" });
-				controller.close();
-			},
-		});
-
-		const outputChunks = [];
-		for await (const chunk of pipeHostedActiveStreamText({
-			onFlush: () => {
-				events.push("terminalize");
-			},
-			stream,
-			persister: {
-				append: () => {
-					events.push("append");
-				},
-				async flush() {
-					events.push("flush");
-				},
-			},
-		})) {
-			outputChunks.push(chunk);
-		}
-
-		expect(outputChunks).toEqual([{ type: "text-delta", delta: "hello" }]);
-		expect(events).toEqual(["append", "flush", "terminalize"]);
-	});
-
-	it("reports buffered text persistence failures before propagating stream errors", async () => {
-		const failure = new Error("active stream append failed");
+	it("reports terminalization failures before propagating stream errors", async () => {
+		const failure = new Error("terminalization failed");
 		const onError = vi.fn().mockResolvedValue(undefined);
 		const stream = new ReadableStream<{ type: string; delta: string }>({
 			start(controller) {
@@ -989,17 +824,15 @@ describe("hosted active chat stream", () => {
 			},
 		});
 
-		const pipedStream = pipeHostedActiveStreamText({
+		const pipedStream = pipeHostedActiveStreamEvents({
 			onError,
+			onFlush: vi.fn().mockRejectedValue(failure),
 			stream,
-			persister: {
-				append: vi.fn(),
-				flush: vi.fn().mockRejectedValue(failure),
-			},
+			persister: createTestPersister(),
 		});
 
 		await expect(collectStream(pipedStream)).rejects.toThrow(
-			"active stream append failed",
+			"terminalization failed",
 		);
 		expect(onError).toHaveBeenCalledOnce();
 		expect(onError).toHaveBeenCalledWith(failure);
@@ -1025,13 +858,13 @@ describe("hosted active chat stream", () => {
 			},
 		});
 
-		const pipedStream = pipeHostedActiveStreamText({
+		const pipedStream = pipeHostedActiveStreamEvents({
 			onError,
+			onFlush: vi.fn().mockResolvedValue(undefined),
 			stream,
-			persister: {
-				append: vi.fn(),
+			persister: createTestPersister({
 				startToolCall: vi.fn().mockRejectedValue(failure),
-			},
+			}),
 		});
 
 		await expect(collectStream(pipedStream)).rejects.toThrow(

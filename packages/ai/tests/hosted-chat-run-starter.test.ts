@@ -6,7 +6,7 @@ import {
 
 const createCallbacks = (overrides = {}) => ({
 	updateActiveStream: vi.fn(async () => null),
-	deleteActiveStreamSnapshot: vi.fn(async () => null),
+	transitionActiveStreamGeneration: vi.fn(async () => null),
 	failAssistantRun: vi.fn(async () => null),
 	finishActiveStreamToolCall: vi.fn(async () => null),
 	startActiveStream: vi.fn(async () => null),
@@ -24,7 +24,6 @@ const createStartArgs = (overrides = {}) => ({
 	controllers: new Map(),
 	model: "gpt-5",
 	reasoningEffort: "medium",
-	supersedeActiveRun: false,
 	trigger: "submit-message",
 	...createCallbacks(),
 	...overrides,
@@ -32,24 +31,12 @@ const createStartArgs = (overrides = {}) => ({
 
 describe("hosted chat run starter", () => {
 	it("resolves assistant run start policy", () => {
-		expect(
-			getHostedChatRunStartPolicy({
-				trigger: "submit-message",
-				supersedeActiveRun: false,
-			}),
-		).toBe("reject");
-		expect(
-			getHostedChatRunStartPolicy({
-				trigger: "regenerate-message",
-				supersedeActiveRun: false,
-			}),
-		).toBe("supersede");
-		expect(
-			getHostedChatRunStartPolicy({
-				trigger: "submit-message",
-				supersedeActiveRun: true,
-			}),
-		).toBe("supersede");
+		expect(getHostedChatRunStartPolicy({ trigger: "submit-message" })).toBe(
+			"reject",
+		);
+		expect(getHostedChatRunStartPolicy({ trigger: "regenerate-message" })).toBe(
+			"supersede",
+		);
 	});
 
 	it("starts a new assistant run and active stream session", async () => {

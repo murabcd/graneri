@@ -4,8 +4,8 @@ import {
 	parseLocalFolderToolOutput,
 } from "./local-folder-tool-definitions.mjs";
 import {
+	parseUiMessageMetadataJson,
 	parseUiMessagePartsJson,
-	tryParseUiMessageMetadataJson,
 } from "./ui-message-codec.mjs";
 
 export { LOCAL_FOLDER_TOOL_NAMES };
@@ -161,7 +161,7 @@ export const createCanonicalLocalFolderToolContinuation = ({
 		);
 	}
 
-	const metadata = tryParseUiMessageMetadataJson(storedMessage.metadataJson);
+	const metadata = parseUiMessageMetadataJson(storedMessage.metadataJson);
 	return {
 		id: storedMessage.id,
 		role: "assistant",

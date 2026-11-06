@@ -162,7 +162,6 @@ test("creating a note from an assistant response preserves its stored attachment
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId,
-		preview: "Created a document",
 		message: {
 			id: messageId,
 			role: "assistant",
@@ -749,9 +748,12 @@ test("restoring the oldest retained revision preserves its images while pruning"
 			noteId,
 			authorName: note.authorName ?? "",
 			title: "Oldest image revision",
+			createdAt: 1,
+		});
+		await ctx.db.insert("noteRevisionContents", {
+			revisionId,
 			content: imageContent,
 			searchableText: "",
-			createdAt: 1,
 		});
 		await ctx.db.insert("noteImageReferences", {
 			noteId,
@@ -760,18 +762,21 @@ test("restoring the oldest retained revision preserves its images while pruning"
 		});
 
 		for (let index = 1; index < 50; index += 1) {
-			await ctx.db.insert("noteRevisions", {
+			const fillerRevisionId = await ctx.db.insert("noteRevisions", {
 				ownerTokenIdentifier: note.ownerTokenIdentifier,
 				workspaceId,
 				noteId,
 				authorName: note.authorName ?? "",
 				title: `Revision ${index}`,
+				createdAt: index + 1,
+			});
+			await ctx.db.insert("noteRevisionContents", {
+				revisionId: fillerRevisionId,
 				content: JSON.stringify({
 					type: "doc",
 					content: [{ type: "paragraph" }],
 				}),
 				searchableText: "",
-				createdAt: index + 1,
 			});
 		}
 

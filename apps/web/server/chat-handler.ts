@@ -3,7 +3,6 @@ import { createChatLatencyLogger } from "@workspace/ai/chat-latency-logger";
 import { parseChatSettings } from "@workspace/ai/chat-settings";
 import { getBearerTokenFromAuthorizationHeader } from "@workspace/ai/hosted-chat-http";
 import {
-	getHostedChatConvexRouteError,
 	getHostedChatSteerTelemetry,
 	type HostedChatTurnIntent,
 	parseHostedChatTurnIntent,
@@ -13,7 +12,7 @@ import { readHostedStreamResumeParams } from "@workspace/ai/hosted-chat-stream-r
 import {
 	createHostedActiveStreamKey,
 	type HostedActiveStreamSession,
-	stopOrphanedHostedAssistantRun,
+	stopHostedAssistantRun,
 } from "@workspace/ai/hosted-chat-turn";
 import { parseLocalCapabilitySession } from "@workspace/ai/local-capability-session";
 import { ConvexHttpClient } from "convex/browser";
@@ -30,12 +29,9 @@ import type {
 } from "./chat-handler-types.js";
 import { executeHostedChatTurn } from "./chat-turn-execution.js";
 import { createHostedChatRouteErrorResponder } from "./chat-turn-route-errors.js";
-import {
-	attachHostedActiveStreamSessionToResponse,
-	interruptHostedChatRun,
-} from "./chat-turn-stream-runtime.js";
+import { attachHostedActiveStreamSessionToResponse } from "./chat-turn-stream-runtime.js";
 import { admitHostedOpenAiRequest } from "./hosted-openai-admission.js";
-import { readJsonBody, sendJson } from "./http-utils.js";
+import { readJsonBody, sendJson, sendNoContent } from "./http-utils.js";
 import {
 	createServerWideEvent,
 	createServerWideEventEmitter,
@@ -59,25 +55,40 @@ const getConvexUrl = () => {
 	return value;
 };
 
-const sendHostedChatConvexRouteError = (
-	response: ServerResponse,
-	error: unknown,
-) => {
-	const routeError = getHostedChatConvexRouteError(error);
-	if (!routeError) {
-		return false;
-	}
-	sendJson(response, routeError.statusCode, {
-		error: routeError.error,
-		errorCode: routeError.errorCode,
+const stopAssistantRun = async ({
+	chatId,
+	convexClient,
+	run,
+	stopReason,
+	workspaceId,
+}: Pick<
+	Parameters<typeof stopHostedAssistantRun>[0],
+	"chatId" | "stopReason"
+> & {
+	convexClient: ConvexHttpClient;
+	run: AttachableAssistantRun;
+	workspaceId: Id<"workspaces">;
+}) =>
+	await stopHostedAssistantRun({
+		activeStreamSessions: activeChatStreamControllers,
+		chatId,
+		finishStoppedAssistantRun: (args) =>
+			convexClient.mutation(api.assistantRuns.finishStoppedAssistantRun, args),
+		logLatency: createChatLatencyLogger({
+			chatId,
+			enabled: AI_LATENCY_DEBUG_ENABLED,
+		}),
+		requestStopAssistantRun: (args) =>
+			convexClient.mutation(api.assistantRuns.requestStopAssistantRun, args),
+		run,
+		stopReason,
+		workspaceId,
 	});
-	return true;
-};
 
-export const handleChatRequest = async (
+const handleChatTurnRequest = async (
 	request: IncomingMessage,
 	response: ServerResponse,
-	options: { isSteerRoute?: boolean } = {},
+	{ isSteerRoute }: { isSteerRoute: boolean },
 ) => {
 	const startedAt = Date.now();
 	const wideEvent = createServerWideEvent({
@@ -133,7 +144,6 @@ export const handleChatRequest = async (
 		projectId: requestedProjectId,
 		workspaceId,
 		webSearchEnabled: requestedWebSearchEnabled,
-		appsEnabled = true,
 		mentions,
 		selectedSourceIds,
 		timezone,
@@ -144,7 +154,6 @@ export const handleChatRequest = async (
 		continueRunId: requestedContinueRunId,
 		replayQueuedMessageId: requestedReplayQueuedMessageId,
 		replayQueuedMessageStatus: requestedReplayQueuedMessageStatus,
-		supersedeActiveRun = false,
 		steerQueuedMessageId: requestedSteerQueuedMessageId,
 	} = await readJsonBody<ChatRequestBody>(request);
 	const hasRequestedLocalCapabilitySession =
@@ -192,11 +201,11 @@ export const handleChatRequest = async (
 	wideEvent.model = model;
 	wideEvent.reasoning_effort = reasoningEffort;
 	wideEvent.service_tier = serviceTier;
-	wideEvent.is_steer_route = options.isSteerRoute === true;
+	wideEvent.is_steer_route = isSteerRoute;
 	const parsedTurnIntent = parseHostedChatTurnIntent({
 		continueRunId: requestedContinueRunId,
 		hasMessage: Boolean(message),
-		isSteerRoute: options.isSteerRoute === true,
+		isSteerRoute,
 		replayQueuedMessageId: requestedReplayQueuedMessageId,
 		replayQueuedMessageStatus: requestedReplayQueuedMessageStatus,
 		steerQueuedMessageId: requestedSteerQueuedMessageId,
@@ -216,19 +225,13 @@ export const handleChatRequest = async (
 		Id<"assistantRuns">,
 		Id<"assistantQueuedMessages">
 	>;
-	const continueRunId =
-		turnIntent.type === "steer"
-			? turnIntent.runId
-			: turnIntent.type === "direct"
-				? turnIntent.continueRunId
-				: null;
+	const { continueRunId } = turnIntent;
 	wideEvent.continue_run_id = continueRunId;
 	wideEvent.replay_queued_message_id =
 		turnIntent.type === "replay" ? turnIntent.queuedMessageId : null;
 	wideEvent.steer_queued_message_id =
 		turnIntent.type === "steer" ? turnIntent.queuedMessageId : null;
 	wideEvent.web_search_enabled = webSearchEnabled;
-	wideEvent.apps_enabled = appsEnabled;
 	wideEvent.mention_count = mentions?.length ?? 0;
 	wideEvent.selected_source_count = selectedSourceIds?.length ?? 0;
 	wideEvent.has_local_capability_session = Boolean(localCapabilitySession);
@@ -241,7 +244,6 @@ export const handleChatRequest = async (
 		reasoningEffort,
 	});
 	logLatency("request.body_read", {
-		appsEnabled,
 		hasMessage: Boolean(message),
 		hasNoteContext: Boolean(noteContext),
 		webSearchEnabled,
@@ -258,7 +260,7 @@ export const handleChatRequest = async (
 	const resolvedTimezone = timezone?.trim() || "UTC";
 
 	const inputValidation = validateHostedChatRequestInput({
-		allowLocalFolderToolContinuation: Boolean(localCapabilitySession),
+		hasLocalCapabilitySession: localCapabilitySession !== null,
 		message,
 		turnIntent,
 	});
@@ -391,7 +393,6 @@ export const handleChatRequest = async (
 			providerOptions,
 		},
 		request: {
-			appsEnabled,
 			chatId: id,
 			localCapabilitySession,
 			mentions,
@@ -402,13 +403,22 @@ export const handleChatRequest = async (
 			recipeSlug,
 			selectedSourceIds,
 			turnIntent,
-			supersedeActiveRun,
 			trigger,
 			workspaceId: resolvedWorkspaceId,
 		},
 		settings,
 	});
 };
+
+export const handleChatRequest = (
+	request: IncomingMessage,
+	response: ServerResponse,
+) => handleChatTurnRequest(request, response, { isSteerRoute: false });
+
+export const handleChatSteerRequest = (
+	request: IncomingMessage,
+	response: ServerResponse,
+) => handleChatTurnRequest(request, response, { isSteerRoute: true });
 
 // A stop names the exact run it means. A run that already ended, or a newer
 // run in the same chat, is never stopped by an older request.
@@ -439,44 +449,22 @@ export const handleChatStopRequest = async (
 		auth: convexToken,
 	});
 
-	let attachableRun: AttachableAssistantRun | null;
-	try {
-		attachableRun = await convexClient.query(
-			api.assistantRuns.getAttachableRun,
-			{ workspaceId, chatId: id },
-		);
-	} catch (error) {
-		if (sendHostedChatConvexRouteError(response, error)) {
-			return;
-		}
-		throw error;
-	}
+	const attachableRun = await convexClient.query(
+		api.assistantRuns.getAttachableRun,
+		{ workspaceId, chatId: id },
+	);
 
 	if (attachableRun?._id !== runId) {
 		sendJson(response, 200, { ok: true });
 		return;
 	}
 
-	if (attachableRun.status !== "stopping") {
-		await convexClient.mutation(api.assistantRuns.requestStopAssistantRun, {
-			runId: attachableRun._id,
-			assistantMessageId: attachableRun.assistantMessageId,
-			stopReason: "user_requested",
-		});
-	}
-
-	await interruptHostedChatRun({
-		activeStreamSessions: activeChatStreamControllers,
-		workspaceId,
+	await stopAssistantRun({
 		chatId: id,
-		runId: attachableRun._id,
-		assistantMessageId: attachableRun.assistantMessageId,
-		stopActiveStream: (args) =>
-			convexClient.mutation(api.chats.stopActiveStream, args),
-	});
-	await convexClient.mutation(api.assistantRuns.finishStoppedAssistantRun, {
-		runId: attachableRun._id,
-		assistantMessageId: attachableRun.assistantMessageId,
+		convexClient,
+		run: attachableRun,
+		stopReason: "user_requested",
+		workspaceId,
 	});
 
 	sendJson(response, 200, { ok: true });
@@ -511,83 +499,50 @@ export const handleChatReconnectRequest = async (
 	const convexClient = new ConvexHttpClient(getConvexUrl(), {
 		auth: convexToken,
 	});
-	let attachableRun: AttachableAssistantRun | null;
-	try {
-		attachableRun = await convexClient.query(
-			api.assistantRuns.getAttachableRun,
-			{
-				workspaceId,
-				chatId: id,
-			},
-		);
-	} catch (error) {
-		if (sendHostedChatConvexRouteError(response, error)) {
-			return;
-		}
-		throw error;
-	}
+	const attachableRun = await convexClient.query(
+		api.assistantRuns.getAttachableRun,
+		{ workspaceId, chatId: id },
+	);
 
-	if (!attachableRun) {
-		response.statusCode = 204;
-		response.end();
+	// Nothing streams for a missing run, a run waiting on the user, or a run
+	// Convex produces; the client relies on the persisted messages.
+	if (
+		!attachableRun ||
+		attachableRun.status === "waiting_for_user" ||
+		attachableRun.producer === "convex"
+	) {
+		sendNoContent(response);
 		return;
 	}
 
-	if (attachableRun.status === "waiting_for_user") {
-		response.statusCode = 204;
-		response.end();
+	// Reconnect follows the run across its generations: the live broadcast
+	// spans them, so only the run id must match.
+	const activeSession = activeChatStreamControllers.get(
+		createHostedActiveStreamKey({ workspaceId, chatId: id }),
+	);
+	if (activeSession?.persister.runId === attachableRun._id) {
+		attachHostedActiveStreamSessionToResponse({
+			activeStreamSession: activeSession,
+			resumeFrom: resume.resumeFrom,
+			response,
+			sendJson,
+		});
 		return;
 	}
 
-	if (attachableRun.producer === "convex") {
-		response.statusCode = 204;
-		response.end();
-		return;
-	}
-
-	const streamKey = createHostedActiveStreamKey({
-		workspaceId,
-		chatId: id,
-	});
-	const activeSession = activeChatStreamControllers.get(streamKey);
-
-	if (!activeSession || activeSession.persister.runId !== attachableRun._id) {
-		if (
-			attachableRun.localCapabilitySession &&
-			(attachableRun.pendingLocalCapabilityToolCalls?.length ?? 0) > 0
-		) {
-			response.statusCode = 204;
-			response.end();
-			return;
-		}
-		await stopOrphanedHostedAssistantRun({
+	// A run whose producing process is gone is orphaned, unless it waits on
+	// desktop-local tool calls that the desktop still owns.
+	const awaitsLocalTools =
+		attachableRun.localCapabilitySession &&
+		(attachableRun.pendingLocalCapabilityToolCalls?.length ?? 0) > 0;
+	if (!awaitsLocalTools) {
+		await stopAssistantRun({
 			chatId: id,
-			assistantMessageId: attachableRun.assistantMessageId,
-			finishStoppedAssistantRun: (args) =>
-				convexClient.mutation(
-					api.assistantRuns.finishStoppedAssistantRun,
-					args,
-				),
-			logLatency: createChatLatencyLogger({
-				chatId: id,
-				enabled: AI_LATENCY_DEBUG_ENABLED,
-			}),
-			requestStopAssistantRun: (args) =>
-				convexClient.mutation(api.assistantRuns.requestStopAssistantRun, args),
-			runId: attachableRun._id,
-			stopActiveStream: (args) =>
-				convexClient.mutation(api.chats.stopActiveStream, args),
+			convexClient,
+			run: attachableRun,
+			stopReason: "cleanup_failed",
 			workspaceId,
 		});
-		response.statusCode = 204;
-		response.end();
-		return;
 	}
-
-	attachHostedActiveStreamSessionToResponse({
-		activeStreamSession: activeSession,
-		resumeFrom: resume.resumeFrom,
-		response,
-		sendJson,
-	});
+	sendNoContent(response);
 };

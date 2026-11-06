@@ -4,7 +4,7 @@ import type {
 	AppSourceInstructionConnection,
 	AppSourceProvider,
 } from "./capability-metadata.mjs";
-import type { ServiceTier } from "./models.mjs";
+import type { ChatModelId, ServiceTier } from "./models.mjs";
 
 export type AutomationAppSource = {
 	id: string;
@@ -22,7 +22,7 @@ export type AutomationDeliveryPolicy =
 export type AutomationToolInput = {
 	title: string;
 	prompt: string;
-	model: string;
+	model: ChatModelId;
 	reasoningEffort: "low" | "medium" | "high" | "xhigh";
 	serviceTier: ServiceTier;
 	webSearchEnabled: boolean;
@@ -49,7 +49,7 @@ export type AutomationToolResult = {
 	id: unknown;
 	title: string;
 	prompt: string;
-	model: string;
+	model: ChatModelId;
 	reasoningEffort: "low" | "medium" | "high" | "xhigh";
 	serviceTier: ServiceTier;
 	webSearchEnabled: boolean;

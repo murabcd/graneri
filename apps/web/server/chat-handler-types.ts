@@ -16,7 +16,6 @@ export type ChatRequestBody = {
 	reasoningEffort?: "low" | "medium" | "high" | "xhigh";
 	serviceTier?: ServiceTier;
 	webSearchEnabled?: boolean;
-	appsEnabled?: boolean;
 	mentions?: string[];
 	selectedSourceIds?: string[];
 	timezone?: string;
@@ -32,7 +31,6 @@ export type ChatRequestBody = {
 	replayQueuedMessageId?: unknown;
 	replayQueuedMessageStatus?: unknown;
 	steerQueuedMessageId?: unknown;
-	supersedeActiveRun?: boolean;
 };
 
 export type AttachableAssistantRun = NonNullable<

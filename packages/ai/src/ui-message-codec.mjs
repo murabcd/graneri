@@ -54,14 +54,6 @@ export const parseUiMessagePartsJson = (partsJson) => {
 	return parts;
 };
 
-export const tryParseUiMessagePartsJson = (partsJson) => {
-	try {
-		return parseUiMessagePartsJson(partsJson);
-	} catch {
-		return null;
-	}
-};
-
 export const parseUiMessageMetadataJson = (metadataJson) =>
 	metadataJson === undefined
 		? undefined
@@ -70,14 +62,6 @@ export const parseUiMessageMetadataJson = (metadataJson) =>
 				"invalid_metadata_json",
 				"UI message metadata must be valid JSON.",
 			);
-
-export const tryParseUiMessageMetadataJson = (metadataJson) => {
-	try {
-		return parseUiMessageMetadataJson(metadataJson);
-	} catch {
-		return undefined;
-	}
-};
 
 export const parseUiMessagesJson = (messagesJson) => {
 	const messages = parseJson(

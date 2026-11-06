@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import { getHostedChatConvexRouteError } from "@workspace/ai/hosted-chat-runtime";
+import type { HostedChatTurnControllerError } from "@workspace/ai/hosted-chat-turn";
 import type { HostedChatTurnAcceptanceFailure } from "./chat-accepted-turn-transaction.js";
 import type { JsonObject, SendJson } from "./http-utils.js";
 import { recordServerError, type ServerWideEvent } from "./server-logger.js";
@@ -17,21 +18,6 @@ type ReleaseClaimedQueuedMessageResult =
 type ReleaseClaimedQueuedMessage =
 	() => Promise<ReleaseClaimedQueuedMessageResult>;
 
-type TurnControllerError =
-	| {
-			ok: true;
-	  }
-	| {
-			cause?: unknown;
-			releaseError?: unknown;
-			error: string;
-			errorCode?: string;
-			logMessage?: string;
-			ok?: false;
-			phase: string;
-			statusCode: 400 | 409 | 500;
-	  };
-
 type HostedChatRouteError = {
 	eventErrorCode: string;
 	headers?: Record<string, string> | null;
@@ -44,12 +30,35 @@ type HostedChatRouteError = {
 	statusCode: number;
 };
 
+// An unexpected failure: its cause is always logged, and a typed Convex
+// failure answers with its own response instead of the generic one.
+type HostedChatRouteFailure = {
+	details?: object;
+	eventErrorCode: string;
+	headers?: Record<string, string> | null;
+	message: string;
+	operation: string;
+};
+
 type HostedChatRouteErrorEnvironment = {
 	emitWideEvent: (level: "error" | "info") => void;
 	response: ServerResponse;
 	sendJson: SendJson;
 	wideEvent: ServerWideEvent;
 };
+
+const persistFailures = {
+	tool_approval_persist: {
+		eventErrorCode: "tool_approval_persist_failed",
+		message: "Failed to persist tool approval response.",
+		operation: "tool_approval_persist",
+	},
+	user_question_answer_persist: {
+		eventErrorCode: "user_question_answer_persist_failed",
+		message: "Failed to persist questionnaire answer.",
+		operation: "user_question_answer_persist",
+	},
+} satisfies Record<string, HostedChatRouteFailure>;
 
 export const createHostedChatRouteErrorResponder = ({
 	emitWideEvent,
@@ -80,22 +89,50 @@ export const createHostedChatRouteErrorResponder = ({
 	};
 
 	const sendConvexError = (error: unknown) => {
-		const routeError = getHostedChatConvexRouteError(error);
-		if (!routeError) {
+		const convexRouteError = getHostedChatConvexRouteError(error);
+		if (!convexRouteError) {
 			return false;
 		}
-		send({
-			eventErrorCode: routeError.errorCode,
-			payload: {
-				error: routeError.error,
-				errorCode: routeError.errorCode,
-			},
-			statusCode: routeError.statusCode,
-		});
+		send(convexRouteError);
 		return true;
 	};
 
-	return { send, sendConvexError };
+	const sendConvexErrorOr = (
+		error: unknown,
+		{
+			details,
+			eventErrorCode,
+			headers,
+			message,
+			operation,
+		}: HostedChatRouteFailure,
+	) => {
+		send({
+			...(getHostedChatConvexRouteError(error) ?? {
+				eventErrorCode,
+				payload: { error: message },
+				statusCode: 500,
+			}),
+			headers,
+			log: { cause: error, details, operation },
+		});
+	};
+
+	// An accepted turn whose output does not stream on this response: the
+	// headers set before this call carry what the client needs.
+	const sendEmptyEventStream = (eventErrorCode?: string) => {
+		wideEvent.outcome = "success";
+		wideEvent.status_code = 200;
+		if (eventErrorCode) {
+			wideEvent.error_code = eventErrorCode;
+		}
+		response.statusCode = 200;
+		response.setHeader("Content-Type", "text/event-stream");
+		response.end();
+		emitWideEvent(wideEvent.errors?.length ? "error" : "info");
+	};
+
+	return { send, sendConvexError, sendConvexErrorOr, sendEmptyEventStream };
 };
 
 export const createHostedChatTurnRouteErrorResponder = ({
@@ -109,7 +146,8 @@ export const createHostedChatTurnRouteErrorResponder = ({
 	};
 }) => {
 	const routeErrors = createHostedChatRouteErrorResponder(environment);
-	const { send, sendConvexError } = routeErrors;
+	const { send, sendConvexError, sendConvexErrorOr, sendEmptyEventStream } =
+		routeErrors;
 
 	const releaseClaimedQueuedMessage = async (operation: string) => {
 		const releaseResult = await turnController.releaseClaimedQueuedMessage();
@@ -129,9 +167,18 @@ export const createHostedChatTurnRouteErrorResponder = ({
 		return false;
 	};
 
-	const sendTurnControllerError = (turnError: TurnControllerError) => {
-		if (turnError.ok) {
-			return false;
+	// Not an error: the follow-up stays queued. An empty stream without
+	// acceptance headers tells the client its steer was not taken.
+	const sendSteerRunEnded = () => {
+		sendEmptyEventStream("steer_run_ended");
+	};
+
+	const sendTurnControllerError = (
+		turnError: HostedChatTurnControllerError,
+	) => {
+		if (turnError.phase === "steer_run_ended") {
+			sendSteerRunEnded();
+			return;
 		}
 		const logCause = turnError.releaseError ?? turnError.cause;
 		const shouldLog = Boolean(logCause || turnError.logMessage);
@@ -153,7 +200,6 @@ export const createHostedChatTurnRouteErrorResponder = ({
 			},
 			statusCode: turnError.statusCode,
 		});
-		return true;
 	};
 
 	const sendAcceptanceFailure = ({
@@ -209,27 +255,9 @@ export const createHostedChatTurnRouteErrorResponder = ({
 				});
 				return;
 			case "tool_approval_persist":
-			case "user_question_answer_persist": {
-				const routeError = getHostedChatConvexRouteError(failure.error);
-				const isApproval = failure.type === "tool_approval_persist";
-				send({
-					eventErrorCode:
-						routeError?.errorCode ??
-						(isApproval
-							? "tool_approval_persist_failed"
-							: "user_question_answer_persist_failed"),
-					payload: {
-						error:
-							routeError?.error ??
-							(isApproval
-								? "Failed to persist tool approval response."
-								: "Failed to persist questionnaire answer."),
-						errorCode: routeError?.errorCode,
-					},
-					statusCode: routeError?.statusCode ?? 500,
-				});
+			case "user_question_answer_persist":
+				sendConvexErrorOr(failure.error, persistFailures[failure.type]);
 				return;
-			}
 			case "user_message_persist":
 				if (failure.isQueuedAccept && sendConvexError(failure.error)) {
 					return;
@@ -250,15 +278,7 @@ export const createHostedChatTurnRouteErrorResponder = ({
 			case "claimed_queue_release_failed":
 				return;
 			case "steer_run_ended":
-				// Not an error: the follow-up stays queued. An empty stream without
-				// acceptance headers tells the client its steer was not taken.
-				environment.wideEvent.outcome = "success";
-				environment.wideEvent.status_code = 200;
-				environment.wideEvent.error_code = failure.type;
-				environment.emitWideEvent("info");
-				environment.response.statusCode = 200;
-				environment.response.setHeader("Content-Type", "text/event-stream");
-				environment.response.end();
+				sendSteerRunEnded();
 				return;
 			case "queued_acceptance_status_lookup":
 				send({
@@ -281,24 +301,14 @@ export const createHostedChatTurnRouteErrorResponder = ({
 					statusCode: 500,
 				});
 				return;
-			case "background_run_start": {
-				const routeError = getHostedChatConvexRouteError(failure.error);
-				send({
-					eventErrorCode:
-						routeError?.errorCode ?? "background_run_start_failed",
+			case "background_run_start":
+				sendConvexErrorOr(failure.error, {
+					eventErrorCode: "background_run_start_failed",
 					headers: failure.pendingQueuedAcceptanceHeaders,
-					log: {
-						cause: failure.error,
-						operation: "background_run_start",
-					},
-					payload: {
-						error: routeError?.error ?? "Failed to start hosted assistant run.",
-						...(routeError && { errorCode: routeError.errorCode }),
-					},
-					statusCode: routeError?.statusCode ?? 500,
+					message: "Failed to start hosted assistant run.",
+					operation: "background_run_start",
 				});
 				return;
-			}
 		}
 	};
 

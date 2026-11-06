@@ -1,31 +1,15 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getHostedChatConvexRouteError } from "@workspace/ai/hosted-chat-runtime";
 import {
+	getHostedRouteDefinition,
+	type HostedRouteId,
+} from "@workspace/ai/hosted-route-catalog";
+import { sendJson } from "./http-utils.js";
+import {
 	createServerWideEvent,
 	emitServerWideEvent,
 	recordServerError,
 } from "./server-logger.js";
-
-// The part of a Node response these helpers write to.
-type HostedRouteResponse = {
-	statusCode: number;
-	setHeader(name: string, value: string): unknown;
-	end(body: string): unknown;
-};
-
-const sendJson = (
-	response: HostedRouteResponse,
-	statusCode: number,
-	payload: Record<string, string>,
-) => {
-	response.statusCode = statusCode;
-	response.setHeader("Content-Type", "application/json");
-	response.end(JSON.stringify(payload));
-};
-
-export const sendHostedRouteMethodNotAllowed = (response: ServerResponse) => {
-	sendJson(response, 405, { error: "Method not allowed." });
-};
 
 // Node's fetch reports any failed upstream connection as this TypeError; the
 // real reason (DNS, reset, timeout) is on its `cause`.
@@ -33,7 +17,8 @@ const isUpstreamFetchFailure = (error: unknown) =>
 	error instanceof TypeError && error.message === "fetch failed";
 
 // Unexpected failures are logged with their cause and answered with readable
-// text; internal error messages never reach the user.
+// text; internal error messages never reach the user. A failure after the
+// response started streaming can only end it: its status is already sent.
 export const sendHostedRouteError = ({
 	error,
 	request,
@@ -42,16 +27,13 @@ export const sendHostedRouteError = ({
 }: {
 	error: unknown;
 	request: IncomingMessage;
-	response: HostedRouteResponse;
+	response: ServerResponse;
 	// When the route began handling the request.
 	startedAt: number;
 }) => {
-	const routeError = getHostedChatConvexRouteError(error);
-	if (routeError) {
-		sendJson(response, routeError.statusCode, {
-			error: routeError.error,
-			errorCode: routeError.errorCode,
-		});
+	const convexRouteError = getHostedChatConvexRouteError(error);
+	if (convexRouteError && !response.headersSent) {
+		sendJson(response, convexRouteError.statusCode, convexRouteError.payload);
 		return;
 	}
 
@@ -70,8 +52,40 @@ export const sendHostedRouteError = ({
 	recordServerError({ error, event, operation: "hosted_route" });
 	emitServerWideEvent({ event, level: "error", startedAt });
 
+	if (response.headersSent) {
+		response.end();
+		return;
+	}
 	sendJson(response, statusCode, {
 		error: "Something went wrong. Please try again.",
 		errorCode,
 	});
+};
+
+export type HostedRouteHandler = (
+	request: IncomingMessage,
+	response: ServerResponse,
+) => Promise<void>;
+
+// The one entry for every hosted route, shared by the Vite dev server and the
+// deployed functions: method check, handler, and the unhandled-error reply.
+// Each deployed function passes only its own handler, so it bundles only that
+// route.
+export const runHostedRoute = async (
+	routeId: HostedRouteId,
+	handler: HostedRouteHandler,
+	request: IncomingMessage,
+	response: ServerResponse,
+) => {
+	if (request.method !== getHostedRouteDefinition(routeId).method) {
+		sendJson(response, 405, { error: "Method not allowed." });
+		return;
+	}
+
+	const startedAt = Date.now();
+	try {
+		await handler(request, response);
+	} catch (error) {
+		sendHostedRouteError({ error, request, response, startedAt });
+	}
 };

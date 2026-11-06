@@ -20,24 +20,22 @@ import {
 	query,
 } from "./_generated/server";
 import { deleteQueuedMessage } from "./assistantQueuedMessageAttachments";
-import { stopActiveRunsForChat } from "./assistantRunCleanup";
 import {
 	appendAssistantRunEvent,
 	deleteRunEventsBatch,
 } from "./assistantRunEvents";
-import { commitAssistantRunGenerationBoundary } from "./assistantRunGenerationBoundaryState";
 import {
-	getStoppedRunInterruptReason,
-	preserveInterruptedAssistantMessage,
-} from "./assistantRunInterruptedMessage";
+	commitAssistantRunGenerationBoundary,
+	generationBoundaryAcceptanceValidator,
+} from "./assistantRunGenerationBoundaryState";
 import { deleteAssistantRunJob } from "./assistantRunJobState";
 import {
 	getOwnedActiveChatById,
 	requireOwnedActiveChatAndRun,
 } from "./assistantRunLifecycle";
 import {
-	cleanupAssistantRunSnapshots,
 	cleanupAssistantRunToolExecutions,
+	supersedeActiveRunForChat,
 } from "./assistantRunStateMachine";
 import { activeStreamAppendFields } from "./assistantRunStreamModel";
 import {
@@ -45,7 +43,6 @@ import {
 	createAssistantRunStream,
 	type getActiveStreamForRun,
 	getActiveStreamRowForChat,
-	getActiveStreamRowForRun,
 	hydrateActiveStream,
 	releaseActiveStreamContent,
 } from "./assistantRunStreamState";
@@ -70,8 +67,8 @@ import {
 } from "./chatProjectState";
 import {
 	type ChatSettings,
+	chatSettingsFields,
 	chatSettingsValidator,
-	storedChatSettingsFields,
 } from "./chatSettingsModel";
 import { clearUnreadAssistantCompletion } from "./chatUnreadState";
 import {
@@ -102,7 +99,7 @@ const chatFields = {
 	starredSortOrder: v.number(),
 	title: v.string(),
 	preview: v.string(),
-	...storedChatSettingsFields,
+	...chatSettingsFields,
 	unreadAssistantCompletedAt: v.optional(v.number()),
 	isArchived: v.boolean(),
 	archivedAt: v.optional(v.number()),
@@ -423,10 +420,10 @@ const deleteChatRuntimeRecords = async (
 	ctx: MutationCtx,
 	chatId: Doc<"chats">["_id"],
 ) => {
-	const activeRunsHaveMore = await stopActiveRunsForChat(ctx, chatId);
+	await supersedeActiveRunForChat(ctx, chatId);
 	const result = await deleteChatRuntimeBatch(ctx, chatId);
 
-	if (activeRunsHaveMore || result.hasMore) {
+	if (result.hasMore) {
 		await ctx.scheduler.runAfter(0, internal.chats.removeChatRuntimeRecords, {
 			chatId,
 		});
@@ -648,7 +645,6 @@ export const saveMessageForOwnerInternal = async (
 		projectId?: Id<"projects"> | null;
 		noteId?: Id<"notes">;
 		title?: string;
-		preview?: string;
 		settings?: ChatSettings;
 		forceTitle?: boolean;
 		message: {
@@ -673,9 +669,7 @@ export const saveMessageForOwnerInternal = async (
 	}
 	const now = Date.now();
 	const normalizedTitle = normalizeOptionalChatTitle(args.title);
-	const normalizedPreview = normalizeChatPreview(
-		args.preview ?? normalizedMessage.text,
-	);
+	const normalizedPreview = normalizeChatPreview(normalizedMessage.text);
 	const messageCreatedAt = normalizedMessage.createdAt || now;
 	const storedChatId = clampWhitespace(args.chatId);
 	const storedNoteId = args.noteId ?? undefined;
@@ -1128,7 +1122,6 @@ export const saveMessage = mutation({
 		projectId: v.union(v.id("projects"), v.null()),
 		noteId: v.optional(v.id("notes")),
 		title: v.optional(v.string()),
-		preview: v.optional(v.string()),
 		settings: chatSettingsValidator,
 		forceTitle: v.optional(v.boolean()),
 		message: chatMessageInputValidator,
@@ -1148,7 +1141,6 @@ export const saveMessage = mutation({
 			projectId: args.projectId,
 			noteId: args.noteId,
 			title: args.title,
-			preview: args.preview,
 			settings: args.settings,
 			message: args.message,
 		});
@@ -1326,13 +1318,7 @@ export const continueActiveWebStreamGeneration = mutation({
 		assistantMessageId: v.string(),
 		nextAssistantMessageId: v.string(),
 		orderedMessageIds: v.array(v.string()),
-		steerAcceptances: v.array(
-			v.object({
-				queuedMessageId: v.id("assistantQueuedMessages"),
-				claimVersion: v.number(),
-				messageId: v.string(),
-			}),
-		),
+		steerAcceptances: v.array(generationBoundaryAcceptanceValidator),
 		completedAssistantMessages: v.array(chatMessageInputValidator),
 		activeAssistantMessage: v.union(chatMessageInputValidator, v.null()),
 	},
@@ -1418,49 +1404,6 @@ export const continueActiveWebStreamGeneration = mutation({
 	},
 });
 
-export const deleteActiveStreamSnapshot = mutation({
-	args: {
-		workspaceId: v.id("workspaces"),
-		chatId: v.string(),
-		runId: v.id("assistantRuns"),
-		assistantMessageId: v.string(),
-	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
-		const chat = await getOwnedActiveChatById(
-			ctx,
-			ownerTokenIdentifier,
-			args.workspaceId,
-			args.chatId,
-		);
-
-		if (!chat) {
-			throw new ConvexError({
-				code: "CHAT_NOT_FOUND",
-				message: "Chat not found.",
-			});
-		}
-
-		const stream = await getActiveStreamRowForRun(ctx, args.runId);
-
-		if (
-			!stream ||
-			stream.chatId !== chat._id ||
-			stream.assistantMessageId !== args.assistantMessageId
-		) {
-			throw new ConvexError({
-				code: "ACTIVE_STREAM_NOT_FOUND",
-				message: "Active stream snapshot not found.",
-			});
-		}
-
-		await cleanupAssistantRunSnapshots(ctx, args.runId);
-
-		return null;
-	},
-});
-
 export const saveAssistantMessageForRun = mutation({
 	args: {
 		workspaceId: v.id("workspaces"),
@@ -1469,7 +1412,6 @@ export const saveAssistantMessageForRun = mutation({
 		assistantMessageId: v.string(),
 		noteId: v.optional(v.id("notes")),
 		title: v.optional(v.string()),
-		preview: v.optional(v.string()),
 		forceTitle: v.optional(v.boolean()),
 		message: chatMessageInputValidator,
 	},
@@ -1521,7 +1463,6 @@ export const saveAssistantMessageForRun = mutation({
 			chatId: args.chatId,
 			noteId: args.noteId,
 			title: args.title,
-			preview: args.preview,
 			forceTitle: args.forceTitle,
 			message: {
 				...args.message,
@@ -1539,110 +1480,6 @@ export const saveAssistantMessageForRun = mutation({
 		});
 
 		return savedMessage;
-	},
-});
-
-export const stopActiveStream = mutation({
-	args: {
-		workspaceId: v.id("workspaces"),
-		chatId: v.string(),
-		runId: v.id("assistantRuns"),
-		assistantMessageId: v.string(),
-		steeredGenerationBoundary: v.optional(
-			v.object({
-				orderedMessageIds: v.array(v.string()),
-				steerAcceptances: v.array(
-					v.object({
-						queuedMessageId: v.id("assistantQueuedMessages"),
-						claimVersion: v.number(),
-						messageId: v.string(),
-					}),
-				),
-				assistantMessages: v.array(chatMessageInputValidator),
-			}),
-		),
-	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
-		const chat = await getOwnedActiveChatById(
-			ctx,
-			ownerTokenIdentifier,
-			args.workspaceId,
-			args.chatId,
-		);
-
-		if (!chat) {
-			return null;
-		}
-
-		const run = await ctx.db.get(args.runId);
-		if (
-			!run ||
-			run.ownerTokenIdentifier !== ownerTokenIdentifier ||
-			run.workspaceId !== args.workspaceId ||
-			run.chatId !== chat._id
-		) {
-			throw new ConvexError({
-				code: "ASSISTANT_RUN_NOT_FOUND",
-				message: "Assistant run not found.",
-			});
-		}
-		if (run.assistantMessageId !== args.assistantMessageId) {
-			return null;
-		}
-
-		const stream = await getActiveStreamRowForRun(ctx, args.runId);
-		if (stream && stream.assistantMessageId !== args.assistantMessageId) {
-			return null;
-		}
-		const stoppedAt = Date.now();
-
-		if (
-			run.status === "completed" ||
-			run.status === "failed" ||
-			run.status === "stopped"
-		) {
-			await cleanupAssistantRunSnapshots(ctx, args.runId);
-			return null;
-		}
-
-		const steeredBoundary = args.steeredGenerationBoundary;
-		if (steeredBoundary) {
-			const sequenceStart = Math.max(
-				1,
-				stoppedAt - steeredBoundary.orderedMessageIds.length,
-			);
-			await commitAssistantRunGenerationBoundary(ctx, {
-				run,
-				orderedMessageIds: steeredBoundary.orderedMessageIds,
-				steerAcceptances: steeredBoundary.steerAcceptances,
-				sequenceStart,
-				mode: {
-					type: "interrupt",
-					assistantMessages: steeredBoundary.assistantMessages,
-					interruptReason: getStoppedRunInterruptReason(run),
-				},
-				saveAssistantMessage: async (message) =>
-					await saveMessageForOwnerInternal(ctx, {
-						ownerTokenIdentifier,
-						workspaceId: args.workspaceId,
-						chatId: args.chatId,
-						message,
-					}),
-			});
-			return null;
-		}
-
-		await preserveInterruptedAssistantMessage(
-			ctx,
-			run,
-			getStoppedRunInterruptReason(run),
-		);
-
-		await cleanupAssistantRunSnapshots(ctx, args.runId);
-
-		return null;
 	},
 });
 

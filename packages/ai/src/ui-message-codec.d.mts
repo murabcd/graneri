@@ -22,13 +22,7 @@ export type UIMessageCodecError = Error & {
 };
 
 export declare const parseUiMessagePartsJson: (partsJson: string) => unknown[];
-export declare const tryParseUiMessagePartsJson: (
-	partsJson: string,
-) => unknown[] | null;
 export declare const parseUiMessageMetadataJson: <Metadata = unknown>(
-	metadataJson: string | undefined,
-) => Metadata | undefined;
-export declare const tryParseUiMessageMetadataJson: <Metadata = unknown>(
 	metadataJson: string | undefined,
 ) => Metadata | undefined;
 export declare const parseUiMessagesJson: (messagesJson: string) => unknown[];

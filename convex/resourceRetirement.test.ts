@@ -111,6 +111,7 @@ test("project automation cleanup continues after a bounded batch and is idempote
 				workspaceId,
 				projectId,
 				title: `Automation ${index}`,
+				authorName: "Owner",
 				prompt: "Review the project.",
 				model: DEFAULT_CHAT_MODEL_ID,
 				reasoningEffort: "medium",

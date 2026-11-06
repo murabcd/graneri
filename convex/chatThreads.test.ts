@@ -125,10 +125,7 @@ test("chat thread pages expose complete history newest first", async () => {
 	).resolves.toMatchObject({ historyOmittedBefore: true });
 });
 
-test.each([
-	"gpt-6-astra",
-	"gpt-5.6-terra",
-] as const)("assistant message forks preserve history and normalize %s", async (storedModel) => {
+test("assistant message forks preserve history and settings", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	const sourceSettings = {
 		...DEFAULT_CHAT_SETTINGS,
@@ -149,7 +146,6 @@ test.each([
 			settings: sourceSettings,
 			workspaceId,
 			chatId: "source-chat",
-			preview: message.text,
 			message: {
 				id: message.id,
 				role: message.role,
@@ -159,19 +155,6 @@ test.each([
 			},
 		});
 	}
-
-	await t.run(async (ctx) => {
-		const source = await ctx.db
-			.query("chats")
-			.withIndex("by_ownerTokenIdentifier_and_chatId", (q) =>
-				q
-					.eq("ownerTokenIdentifier", ownerIdentity.tokenIdentifier)
-					.eq("chatId", "source-chat"),
-			)
-			.unique();
-		if (!source) throw new Error("Missing source fixture");
-		await ctx.db.patch(source._id, { model: storedModel });
-	});
 
 	const result = await asOwner.mutation(
 		api.chatThreads.forkFromAssistantMessage,
@@ -224,7 +207,6 @@ test("chat forks reject user-message targets", async () => {
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "source-chat",
-		preview: "Prompt",
 		message: {
 			id: "user-1",
 			role: "user",
@@ -255,7 +237,6 @@ test("forked chats retain shared attachments until the last chat is removed", as
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "source-chat",
-		preview: "Attachment",
 		message: {
 			id: "user-1",
 			role: "user",
@@ -277,7 +258,6 @@ test("forked chats retain shared attachments until the last chat is removed", as
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "source-chat",
-		preview: "Answer",
 		message: {
 			id: "assistant-1",
 			role: "assistant",

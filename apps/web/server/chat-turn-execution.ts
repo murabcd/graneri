@@ -2,10 +2,10 @@ import { getSelectedNoteSourceIds } from "@workspace/ai/capability-metadata";
 import type { ChatSettings } from "@workspace/ai/chat-settings";
 import {
 	buildHostedNotesContext,
-	getHostedChatConvexRouteError,
 	getHostedChatInputValidationErrorResponse,
 	getStoredHostedNoteContext,
 	type HostedChatTurnIntent,
+	isHostedChatContinuationInput,
 	validateHostedChatInput,
 } from "@workspace/ai/hosted-chat-runtime";
 import {
@@ -19,10 +19,10 @@ import {
 	getToolApprovalResponses,
 } from "@workspace/ai/tool-approval-state";
 import { loadWorkspaceToolConnections } from "@workspace/ai/workspace-tool-catalog";
+import type { UIMessage } from "ai";
 import type { ConvexHttpClient } from "convex/browser";
 import { api } from "../../../convex/_generated/api.js";
 import type { Id } from "../../../convex/_generated/dataModel.js";
-import { isRunNoLongerSteerable } from "./chat-accepted-turn-transaction.js";
 import { createCanonicalChatAssistantContinuation } from "./chat-assistant-continuation.js";
 import {
 	prepareServerAssistantRunInput,
@@ -42,7 +42,6 @@ import {
 
 type HostedChatTurnRequest = Pick<
 	ChatRequestBody,
-	| "appsEnabled"
 	| "localCapabilitySession"
 	| "mentions"
 	| "message"
@@ -50,7 +49,6 @@ type HostedChatTurnRequest = Pick<
 	| "noteContext"
 	| "recipeSlug"
 	| "selectedSourceIds"
-	| "supersedeActiveRun"
 	| "trigger"
 > & {
 	chatId: string;
@@ -174,7 +172,6 @@ export const executeHostedChatTurn = async ({
 	const { client, emitEvent, logLatency, response, sendJson, wideEvent } =
 		environment;
 	const {
-		appsEnabled = true,
 		chatId,
 		localCapabilitySession = null,
 		mentions,
@@ -184,17 +181,11 @@ export const executeHostedChatTurn = async ({
 		projectId,
 		recipeSlug,
 		selectedSourceIds,
-		supersedeActiveRun,
 		trigger,
 		turnIntent,
 		workspaceId,
 	} = request;
-	const continueRunId =
-		turnIntent.type === "steer"
-			? turnIntent.runId
-			: turnIntent.type === "direct"
-				? turnIntent.continueRunId
-				: null;
+	const { continueRunId } = turnIntent;
 	const { chatMode, webSearchEnabled } = settings;
 	const pendingUserQuestion =
 		attachableRun?.pendingDecision?.type === "user_question"
@@ -217,14 +208,16 @@ export const executeHostedChatTurn = async ({
 		attachableRun,
 		validateInput: (inputMessage) => {
 			if (
-				getToolApprovalResponse(inputMessage) ||
-				(pendingUserQuestion &&
-					getHostedUserQuestionAnswer({
-						message: inputMessage,
-						decision: pendingUserQuestion,
-					}) !== null) ||
-				(localCapabilitySession &&
-					isLocalFolderToolContinuationMessage(inputMessage))
+				isHostedChatContinuationInput({
+					hasLocalCapabilitySession: localCapabilitySession !== null,
+					isUserQuestionAnswer:
+						pendingUserQuestion !== null &&
+						getHostedUserQuestionAnswer({
+							message: inputMessage,
+							decision: pendingUserQuestion,
+						}) !== null,
+					message: inputMessage,
+				})
 			) {
 				return { ok: true };
 			}
@@ -256,27 +249,13 @@ export const executeHostedChatTurn = async ({
 			turnIntent,
 		});
 	} catch (error) {
-		if (turnIntent.type === "steer" && isRunNoLongerSteerable(error)) {
-			// A failed claim is atomic: no lease was acquired or input accepted.
-			turnRouteErrors.sendAcceptanceFailure({
-				failure: { type: "steer_run_ended" },
-			});
-		} else if (!turnRouteErrors.sendConvexError(error)) {
+		if (!turnRouteErrors.sendConvexError(error)) {
 			throw error;
 		}
 		return;
 	}
 	if (!preparedTurnInput.ok) {
-		if (
-			turnIntent.type === "steer" &&
-			preparedTurnInput.phase === "active_run_mismatch"
-		) {
-			turnRouteErrors.sendAcceptanceFailure({
-				failure: { type: "steer_run_ended" },
-			});
-		} else {
-			turnRouteErrors.sendTurnControllerError(preparedTurnInput);
-		}
+		turnRouteErrors.sendTurnControllerError(preparedTurnInput);
 		return;
 	}
 	const { effectiveMessage } = preparedTurnInput;
@@ -332,19 +311,11 @@ export const executeHostedChatTurn = async ({
 				) {
 					return true;
 				}
-				const routeError = getHostedChatConvexRouteError(error);
-				turnRouteErrors.send({
-					eventErrorCode: routeError?.errorCode ?? "branch_create_failed",
-					log: {
-						cause: error,
-						details: { message_id: branchMessageId },
-						operation: "branch_create",
-					},
-					payload: {
-						error: routeError?.error ?? "Failed to prepare edited chat branch.",
-						...(routeError && { errorCode: routeError.errorCode }),
-					},
-					statusCode: routeError?.statusCode ?? 500,
+				turnRouteErrors.sendConvexErrorOr(error, {
+					details: { message_id: branchMessageId },
+					eventErrorCode: "branch_create_failed",
+					message: "Failed to prepare edited chat branch.",
+					operation: "branch_create",
 				});
 				return true;
 			},
@@ -384,7 +355,6 @@ export const executeHostedChatTurn = async ({
 			return;
 		}
 		assistantRun = await preparedAssistantRunInput.complete({
-			appsEnabled,
 			artifactAuthoringApi: api.artifactAuthoring,
 			chatMode,
 			automationActions: createHostedChatAutomationActions({
@@ -469,11 +439,12 @@ export const executeHostedChatTurn = async ({
 		throw error;
 	}
 
-	const localFolderContinuationMessage = isLocalFolderToolContinuation
-		? assistantRun.inputMessage
-		: undefined;
-	if (isLocalFolderToolContinuation && !localFolderContinuationMessage) {
-		throw new Error("Local folder tool continuation was not prepared.");
+	let localFolderContinuationMessage: UIMessage | null = null;
+	if (isLocalFolderToolContinuation) {
+		if (!assistantRun.inputMessage) {
+			throw new Error("Local folder tool continuation was not prepared.");
+		}
+		localFolderContinuationMessage = assistantRun.inputMessage;
 	}
 
 	const lastUserMessage =
@@ -490,16 +461,14 @@ export const executeHostedChatTurn = async ({
 		environment,
 		policy: {
 			admissionReservationId: admission.admissionReservationId,
-			appsEnabled,
 			chatId,
 			localCapabilitySession,
 			defaultTimezone: model.defaultTimezone,
 			noteId: model.noteId,
 			projectId,
 			safetyIdentifier: admission.safetyIdentifier,
-			selectedSourceIds: appsEnabled ? (selectedSourceIds ?? []) : [],
+			selectedSourceIds: selectedSourceIds ?? [],
 			settings,
-			supersedeActiveRun,
 			trigger,
 			workspaceId,
 		},
@@ -513,8 +482,7 @@ export const executeHostedChatTurn = async ({
 			finalizedToolSet: assistantRun.finalizedToolSet,
 			instructions: assistantRun.instructions,
 			lastUserMessage,
-			localFolderContinuationMessage:
-				localFolderContinuationMessage ?? undefined,
+			localFolderContinuationMessage,
 			localFolderRoots: assistantRun.localFolderRoots,
 			shouldGenerateChatTitle: Boolean(
 				lastUserMessage && model.generateTitleOnFirstUserMessage,

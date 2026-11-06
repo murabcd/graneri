@@ -16,13 +16,10 @@ export const requireNoteRevisionContent = async (
 	revision: Doc<"noteRevisions">,
 ) => {
 	const row = await getNoteRevisionContent(ctx, revision._id);
-	if (row) {
-		return { content: row.content, searchableText: row.searchableText };
-	}
-	if (revision.content === undefined || revision.searchableText === undefined) {
+	if (!row) {
 		throw new Error("Note revision content is unavailable.");
 	}
-	return { content: revision.content, searchableText: revision.searchableText };
+	return { content: row.content, searchableText: row.searchableText };
 };
 
 export const deleteNoteRevisionContent = async (

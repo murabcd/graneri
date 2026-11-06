@@ -113,8 +113,8 @@ their live provider item references for the next model/tool step.
 Turn input buffering and active-stream transport are separate modules with bounded replay, subscribers, and backpressure.
 
 Turn input buffering is separate from active-stream transport: the hosted turn
-input buffer owns pending steer/mailbox ordering, wait-agent activity
-notifications, and mailbox deferral rules, while active-stream sessions own
+input buffer owns pending and consumed steer input and wait-agent activity
+notifications, while active-stream sessions own
 broadcast, replay, abort, and persistence. Renderer stream pacing must propagate
 downstream `ReadableStream` demand instead of draining frames into an already
 full consumer queue. The web producer's broadcast also waits for every live
@@ -145,8 +145,14 @@ interrupted label unless its inline error already shows. Stop asks the server
 to stop before ending the local stream, so the saved text matches what the
 reader saw. Hosted orphan recovery saves the snapshot
 before requesting final terminalization, so a transient save failure leaves a
-retryable stopping run. Steered Stop uses the same meaningful-content policy
-for each assistant segment and retains its immutable accepted-input boundary.
+retryable stopping run. Steered Stop and the steered generation transition
+share one projection,
+`projectHostedSteeredGenerationBoundary` in
+[the stream lifecycle](../packages/ai/src/hosted-chat-stream-lifecycle.mjs):
+completed assistant segments without meaningful content are not persisted, and
+only the live segment a continuing generation keeps streaming into is exempt.
+Stop additionally persists only steer input with a durable acceptance and
+retains its immutable accepted-input boundary.
 
 ## Execution cancellation
 
@@ -208,8 +214,16 @@ and exactly-one producer handoff to
 [[apps/web/server/chat-accepted-turn-transaction.ts]]. It maps typed transaction
 failures through the single [[apps/web/server/chat-turn-route-errors.ts]] seam,
 which atomically owns error telemetry, structured logging, accepted-queue
-headers, and JSON responses. The runtime then owns web-producer streaming and
-finalization.
+headers, JSON responses, and the empty event-stream reply for accepted turns
+whose output does not stream on that response. Typed Convex failures map to
+route responses through one rule, `getHostedChatConvexRouteError` in
+[the hosted chat runtime](../packages/ai/src/hosted-chat-runtime.mjs), which
+returns the route response directly. Every hosted route, in the Vite dev server
+and in each deployed `/api/*` function, enters through
+[[apps/web/server/hosted-route-response.ts#runHostedRoute]], which checks the
+method and applies the same rule to anything a handler throws, so handlers only
+catch a Convex failure when they must record it on their own wide event.
+The runtime then owns web-producer streaming and finalization.
 Reconnect streaming remains transport-only and never reconstructs turn
 preparation, acceptance ordering, or producer policy.
 
@@ -317,7 +331,12 @@ Web-produced assistant run start and active-stream session start share one
 runtime helper so local-folder turns choose the same reject/supersede policy,
 reuse matching continued runs, terminalize failed starts, and clean up
 partially-created stream sessions. Convex-produced starts instead create the
-run, snapshot, sanitized job, and scheduled action atomically in one mutation.
+run, snapshot, sanitized job, and scheduled action atomically through one start
+operation in [[convex/assistantRunBackground.ts]]: it validates and projects the
+job, gates the model, consumes the hosted chat admission reservation, starts
+the run, and schedules execution. Hosted callers — the public start mutation
+and Convex-producer queued replay acceptance — pass their reservation;
+automations pass none.
 
 ## Run state machines
 
@@ -328,6 +347,17 @@ Hosted chat runs are durable Convex lifecycle records.
 lifecycle events, and mandatory queue/snapshot cleanup; `assistantRuns` exposes
 the public Convex function adapters and lifecycle queries. Chat and queue modules
 must cross the state-machine seam instead of patching `assistantRuns` rows.
+[[convex/assistantRunLifecycle.ts]] is the single owner of the
+one-active-run-per-chat rule: it reads the chat's active run (failing closed on
+duplicates) and owns the run-ownership check. Run, queue, automation, and chat modules call it
+rather than counting non-terminal runs or listing statuses themselves.
+`supersedeActiveRunForChat` in the run state machine is the one operation that
+stops a chat's active run for a new start, history branch, or chat deletion.
+Every unsuccessful ending — fail, finish-stop, supersede, expire — goes through
+one helper that keeps the interrupted reply, records the outcome event, deletes
+the run-scoped runtime, and pauses the chat's queue (`failed` for failures,
+`interrupted` for stops). A stopping run always carries its stop reason; a
+missing one is an invariant violation, not a default.
 Successful completion also atomically marks the owning active chat with its
 unread assistant-completion timestamp. [[convex/chatUnreadState.ts]] owns that
 marker, and [[convex/chats.ts]] clears it when the chat is opened. Ask AI history
@@ -359,9 +389,10 @@ tool side effects. Custom tool calls use durable logical-step receipts: a
 completed retry reuses its stored result, changed input fails closed, and an
 ambiguous side effect is never executed a second time. Workflow action retries
 are explicit and bounded to three attempts with exponential backoff; mutation
-steps retain Workflow's exactly-once semantics. The start mutation consumes the
-single-use chat admission reservation and owns supported-model validation;
-workflow arguments must never contain a user Convex token.
+steps retain Workflow's exactly-once semantics. The shared start operation owns
+job validation, new-generation projection, supported-model validation, and
+consumption of the hosted caller's single-use chat admission reservation.
+Workflow arguments must never contain a user Convex token.
 
 ## Normal hosted producer
 
@@ -549,8 +580,14 @@ local tool calls is also intentionally detached while Electron executes or
 recovers those calls; reconnect must leave that durable run and its snapshots
 intact. Snapshot cleanup failures may still surface to the
 caller, but they must not leave the run blocking future queue drain or chat
-sends. Manual stop uses the same shape: record durable stop intent before stream
-cleanup, and terminalize in `finally` after cleanup is attempted.
+sends. Manual stop and orphan recovery are one operation,
+`stopHostedAssistantRun` in
+[the run stop module](../packages/ai/src/hosted-chat-run-stop.mjs): record
+durable stop intent, seal and project the live session when this process still
+holds it, then call `assistantRuns.finishStoppedAssistantRun`, which commits the
+sealed generation boundary (when one exists) and finishes the stop in one
+transaction. A failed step leaves the run `stopping` so the next stop or
+reconnect resumes it.
 Snapshots remain the live render surface; historical inspection, future missed
 event replay, and debugging should use run events plus saved messages rather
 than preserved snapshot rows.
@@ -626,12 +663,9 @@ The shared [chat-settings contract](../packages/ai/src/chat-settings.mjs) groups
 mode, web search, model, reasoning effort, and service tier.
 
 The shared [model catalog](../packages/ai/src/models.mjs) offers GPT-6 Astra,
-GPT-6 Sol, and GPT-6 Luna in that order, with Sol as the chat default. Saved GPT-5.6
-Sol, Terra, and Luna selections resolve to their GPT-6 successors at the
-settings read boundary; storage accepts these historical IDs while new
-settings writes accept only the current catalog. Chat forks use the same settings
-projection, and automation reads return the current model ID so edits can persist
-the successor without resubmitting a historical ID.
+GPT-6 Sol, and GPT-6 Luna in that order, with Sol as the chat default. Storage
+and settings writes accept only the current catalog, and automations store a
+validated model ID. Chat forks use the same settings projection.
 The workspace pins `ai@7.0.137`, `@ai-sdk/react@4.0.140`, and
 `@ai-sdk/openai@4.0.91`; the provider supports GPT-6 reasoning and priority processing.
 Requests to disable Astra reasoning normalize to low reasoning.
@@ -817,9 +851,10 @@ nothing of that request left to stop, so the route returns success without
 touching any run (see [[assistant-runs#Renderer interaction ownership#Exact-run Stop]]).
 A Stop that crosses consumed steer input prepares one immutable assistant/user
 generation-boundary snapshot and retains its hosted session until
-`chats.stopActiveStream` commits that exact snapshot. A transient durable-stop
-failure leaves the run in `stopping` with the same snapshot available for retry;
-only a successful durable stop may dispose the session and finish the stopped run.
+`assistantRuns.finishStoppedAssistantRun` commits that exact snapshot together
+with the stopped transition. A transient failure leaves the run in `stopping`
+with the same snapshot available for retry; only a successful finish may dispose
+the session.
 
 ## Durable follow-up queue
 
@@ -914,7 +949,12 @@ minimum replay context: they omit credentials, local filesystem paths,
 duplicate workspace identity, and note contents that can be reloaded by note ID.
 The renderer and Convex parse that replay context through the single
 `@workspace/ai/queued-chat-request` contract; neither side accepts an arbitrary
-object container or maintains a parallel request-shape check.
+object container or maintains a parallel request-shape check. The hosted chat
+route is not yet bound to it: it still reads the live request body through the
+hand-written `ChatRequestBody` type and validates fields piecewise. Turn intents
+carry their `continueRunId`, and continuation input (approvals, question
+answers, local-folder continuations) is exempted from text validation by one
+predicate, `isHostedChatContinuationInput`.
 
 ## Rich message codec
 
@@ -1118,15 +1158,15 @@ identical storage.
 | No queued assistant-run fallback exists. | Runs start directly as `running`; durable follow-ups live only in `assistantQueuedMessages`. | Implemented |
 | Stale claimed input is not an invisible leftover. | Claims remember the exact prior visible state, including a paused row's `failed` or `interrupted` reason; every claim increments `claimVersion`, and only that version can accept, release, or recover the lease. | Implemented |
 | Waiting-for-user input cannot be mistaken for steer input. | `waiting_for_user` reserves continuation for the typed pending decision. Queue row actions are disabled, and server claims reject the run until the decision resolves. | Implemented |
-| Stale assistant generations cannot mutate their replacement. | Active-stream start, update, tool calls, stop, snapshot deletion, final message save, wait, complete, and fail all compare the expected assistant message id; local session replacement occurs only after the durable generation check succeeds. | Implemented |
+| Stale assistant generations cannot mutate their replacement. | Active-stream start, update, tool calls, stop, final message save, wait, complete, and fail all compare the expected assistant message id; local session replacement occurs only after the durable generation check succeeds. | Implemented |
 | Destructive tools pause for durable user approval. | AI SDK approval parts are persisted on the assistant message; Convex stores a typed `tool_approval` decision, validates the matching response atomically, appends `input.resolved`, and resumes the same run. | Implemented |
 | Human-blocking work has one typed interface and durable resolution. | The shared Human Decision bar renders approvals with consequences plus compact single-select and multi-select questionnaires; Convex journals full requests and exact resolutions, then resumes the matching web or Convex producer through one state-machine transition. | Implemented |
 | Accepted steer input has one explicit continuation boundary. | Convex producers persist an exact run-and-assistant-generation steer inbox; hosted web sessions issue single-use leases, seal before terminal snapshot, drain issued leases, and reject new reservations until a replacement execution starts. A safe model-step preserves valid provider references; natural completion projects generation-bound metadata once, while a human-decision boundary keeps the steer durable until the decision resolves and then carries it exactly once. | Implemented |
 | Multiple active-turn inputs can accumulate without a row action consuming its neighbors. | Graneri persists multiple queued follow-ups; each row Steer intent is serialized by the renderer, `claimForSteer` claims only the selected row and rebinds that row to the current run, and `acceptSteeredUserMessage` atomically saves and deletes only that accepted row. Remaining rows retain FIFO order for later steer or normal completion drain. | Implemented |
-| Activity subscribers can distinguish mailbox work from steered input. | Hosted active stream sessions expose `subscribePendingInputActivity`; pending steered input reports `steer`, queued mailbox-style input reports `mailbox`, and subscribing after input is already pending returns the pending activity. | Implemented |
-| A model tool can wait for mailbox or steer activity. | Graneri exposes a runtime-only AI SDK `wait_agent` tool. It subscribes to hosted active stream activity, wakes immediately on already-pending activity, returns app-server-compatible `{ message, timed_out }` results for mailbox, steer, and timeout, and aborts with the active turn. | Implemented |
+| Activity subscribers observe steered input. | The hosted turn input buffer exposes `subscribeActivity`; steered input reports `steer`, and subscribing after input is already pending returns the pending activity. | Implemented |
+| A model tool can wait for steer activity. | Graneri exposes a runtime-only AI SDK `wait_agent` tool. It subscribes to hosted turn input activity, wakes immediately on already-pending input, returns `{ message, timed_out }` results for steer and timeout, and aborts with the active turn. | Implemented |
 | A multi-step run can expose durable current and completed work without polluting the transcript. | Both producers expose `update_plan`; Convex atomically updates one bounded active projection and appends `plan.updated`, while chat and note composers render the projection as a floating badge with an accessible plan popover. Terminal cleanup removes the projection but retains the journal. | Implemented |
-| Mailbox delivery is accepted into turn state. | Hosted active stream sessions keep mailbox-style pending input separate from steered input, can defer mailbox delivery after an answer boundary, and reopen delivery when steered input arrives. Replacement sessions carry both steer and mailbox pending input forward. | Implemented |
+| Pending input survives session replacement. | A replacement hosted active stream session takes the pending steered input and its durable acceptances from the session it replaces. | Implemented |
 | Long visible history is explicit and recoverable. | The renderer subscribes to cursor-paginated newest-first Convex pages, prepends the active rich stream on the first page, and automatically loads the next bounded page when the transcript reaches the shared scroller's near-start boundary. The canonical message scroller preserves the visible anchor while older rows prepend. | Implemented |
 | An assistant answer can fork into a new chat without changing its source. | The `Fork chat` assistant message action creates an immutable fork through the selected stored answer, records its lineage, shares attachment lifetime safely, opens the new chat, marks it as forked, and separately discloses any ancestry omitted by the bounded copy. | Implemented |
 | Editing or regeneration does not destroy the replaced history. | Convex archives the replaced active suffix and retains its attachment references before starting the replacement turn. A full thread-fork and branch-switching UI is not exposed yet. | Partial |
@@ -1136,7 +1176,7 @@ identical storage.
 
 Workflow execution metadata and model conversation content have separate storage lifetimes and read paths.
 
-[[convex/assistantRunJobState.ts]] stores workflow settings and execution state on `assistantRunJobs`, while `messages` references ordered `chatPayloadChunks`. [[convex/chatPayloads.ts]] atomically writes, reads, and deletes these chunks with the owning record; it preserves unchanged chunks and rejects incomplete reads. [[convex/chatPayloadModel.ts]] bounds each payload to 4 MiB and splits Unicode safely into chunks below the document limit. Only runnable execution hydrates the full context; scheduling and lifecycle status reads use the small metadata document. Terminal cleanup deletes the payload with its job. The canonical schema has no inline workflow `messagesJson` field and no legacy read branch.
+[[convex/assistantRunJobState.ts]] stores workflow settings and execution state on `assistantRunJobs`, while required `messages` and `instructions` references point at ordered `chatPayloadChunks`. [[convex/chatPayloads.ts]] atomically writes, reads, and deletes these chunks with the owning record; it preserves unchanged chunks and rejects incomplete reads. [[convex/chatPayloadModel.ts]] bounds each payload to 4 MiB and splits Unicode safely into chunks below the document limit. Only runnable execution hydrates the full context; scheduling and lifecycle status reads use the small metadata document. Terminal cleanup deletes the payload with its job. The canonical schema has no inline workflow `messagesJson` or `instructions` field and no legacy read branch.
 
 ## Renderer interaction ownership
 
@@ -1146,12 +1186,12 @@ Frame scheduling switches to timed delivery while the document is hidden, includ
 
 [[apps/web/src/lib/browser-frame-scheduler.ts]] owns that visibility-aware scheduler for the SSE transport and text presentation. [[apps/web/src/lib/chat-text-presentation.ts]] retains one latest target string and publishes that complete snapshot on the next frame. It never queues character reveal work behind received text. Completion and hidden views flush the whole snapshot immediately. Loaded history and non-append replacements render immediately. [[apps/web/src/hooks/use-chat-text-presentation.ts]] applies updates only after React commits and cancels pending work when the last subscriber unmounts. [[apps/web/src/components/chat/markdown-stream.tsx]] applies this policy to both SSE and Convex text, retaining streaming Markdown parsing while a live snapshot awaits its frame. Reasoning summaries keep their existing immediate presentation.
 
-The [hosted active stream persister](../packages/ai/src/hosted-chat-active-stream.mjs) permits one in-flight persistence write and one pending accumulator: text deltas concatenate while structured parts replace the pending snapshot. Flush callers join the same writer rather than queueing obsolete captured snapshots. Finish and close seal further appends and wait for all accepted data, including data arriving while a previous drain settles. A failed write remains a terminal error on subsequent flush attempts; the persister never treats a failed final flush as successful cleanup.
+The [hosted active stream persister](../packages/ai/src/hosted-chat-active-stream.mjs) permits one in-flight persistence write and one pending accumulator: text deltas concatenate while structured parts replace the pending snapshot. Flush callers join the same writer rather than queueing obsolete captured snapshots. `closePersistence()` is the only terminal path: it seals further appends and waits for all accepted data, including data arriving while a previous drain settles. Snapshot rows are removed by the run's terminal transition, not by the persister. A failed write remains a terminal error on subsequent flush attempts; the persister never treats a failed final flush as successful cleanup. The session and its persister expose one required interface, so callers never probe for optional persistence hooks.
 
 The queue, steering, replay, and run-lifecycle slice keeps Stop and Steer as
 separate user actions: composer Stop always interrupts the active generation and
 pauses queued rows, while a row-level Steer injects only the selected row.
-Graneri keeps mailbox activity
+Graneri keeps steer activity
 and wait primitives for active-turn user input, but it does not implement
 reference subagents. Graneri injects accepted input at the next safe AI SDK
 `prepareStep` boundary when the provider generation is still running. If that
@@ -1210,14 +1250,18 @@ A failed turn is known only from the transport or the durable run, never from th
 [[apps/web/src/lib/resumable-chat-transport.ts]] raises
 `ChatSendUnconfirmedError` when a send fails before its response confirms
 acceptance (a refusal, a network failure, or a lost receipt); the server may
-still have saved the message. A direct submission is the only kind that fails
-on it: an accepted turn whose stream later breaks stays sent, and its error
-belongs to the reply.
+still have saved the message. The SDK records it on the chat, and
+[[apps/web/src/lib/chat-send.ts#sendChatMessage]] reports the send as
+`"unconfirmed"` rather than throwing: the error stays on the chat for display
+and Retry, and `submitChatTurn` returns the turn as `unsent`. A direct
+submission is the only kind that ends this way: an accepted turn whose stream
+later breaks stays sent, and its error belongs to the reply.
 [[apps/web/src/lib/unconfirmed-chat-submissions.ts]] is the single durable
 owner of direct submissions from dispatch until acceptance: the exact message
 id and request in the durable queue format (no token), per workspace and chat.
-Reads go through the queue's own parsers and drop malformed records; a storage
-event from another tab invalidates the cache. A record is cleared by the
+Each record is parsed once at the storage boundary by one named schema that
+runs the queue's own parsers; a malformed record is dropped and logged, and a
+storage event from another tab invalidates the cache. A record is cleared by the
 acceptance receipt, by saved history containing its id, or by discarding the
 unsaved message. [[apps/web/src/hooks/use-unconfirmed-chat-submission-owner.ts]]
 projects stored submissions into the transcript, so a reload keeps the failed
@@ -1226,7 +1270,7 @@ message, and chats holding one stay valid routes before any chat is saved.
 run failure, delivery, or an unconfirmed latest message, naming how many are
 unconfirmed) and Retry. Unconfirmed submissions are re-sent all together,
 oldest first, each as a turn through the same admission as a new message
-(`submitChatTurn` with its stored `messageId`), with a fresh token and without
+(`submitChatTurn` with a `resubmit` origin carrying its stored message id), with a fresh token and without
 touching the composer draft: the first is sent and the rest queue behind it
 under their own ids, where Stop can pause them. Saving a submission again keeps
 its place and `createdAt`, so a repeated failure keeps send order. A turn that
@@ -1234,9 +1278,10 @@ does not go through holds back those after it before its admission boundary
 releases them (`holdBackOnFailure`), and the batch counts as in flight until
 every turn settles, so a second Retry cannot repeat it.
 [[apps/web/src/hooks/use-chat-turn-admission.ts]] marks a turn as a pending
-send only when it dispatches (`beginDirectSubmission`), so a turn that ends
-unsent (held back, canceled, queued, or kept unsent) never makes a later turn
-wait on, or queue into, a run that does not exist. An unconfirmed
+send only when it dispatches (`beginDirectSubmission`) and unmarks it when the
+send is unconfirmed (`abandonDirectSubmission`), so a turn that ends unsent
+(held back, canceled, queued, kept unsent, or never confirmed) never makes a
+later turn wait on, or queue into, a run that does not exist. An unconfirmed
 regenerate repeats itself; an accepted turn, the chat's latest under one run at
 a time, regenerates its answer or re-sends its prompt when none was saved.
 

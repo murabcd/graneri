@@ -1,15 +1,16 @@
 import { Chat } from "@ai-sdk/react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import {
-	type ChatTurnAdmission,
-	useChatTurnAdmission,
-} from "@/hooks/use-chat-turn-admission";
+import { useChatTurnAdmission } from "@/hooks/use-chat-turn-admission";
 import type { AttachableAssistantRun } from "@/lib/attachable-assistant-run";
 import type { QueuedFollowUpMessage } from "@/lib/chat-queued-followups";
 import { ChatStopFence } from "@/lib/chat-request-coordinator";
-import { sendChatMessage } from "@/lib/chat-send";
-import { holdBackOnFailure, submitChatTurn } from "@/lib/chat-submit-session";
+import { type ChatSendOutcome, sendChatMessage } from "@/lib/chat-send";
+import {
+	type ChatTurnAdmission,
+	holdBackOnFailure,
+	submitChatTurn,
+} from "@/lib/chat-submit-session";
 import { ChatSendUnconfirmedError } from "@/lib/resumable-chat-transport";
 import type { Id } from "../../../convex/_generated/dataModel";
 
@@ -53,34 +54,6 @@ const markSent = (admission: ChatTurnAdmission) => {
 const dispatch = async (admission: ChatTurnAdmission) => markSent(admission);
 
 describe("useChatTurnAdmission", () => {
-	it("cancels waiting admissions and lets a later send start without waiting for the stopped preparation", async () => {
-		const { result } = renderHook(() =>
-			useChatTurnAdmission({
-				activeRun: null,
-				isAiRequestPending: false,
-				scopeKey: "chat",
-			}),
-		);
-		let finishFirst!: () => void;
-		const first = result.current.runTurnAdmission(
-			() =>
-				new Promise<void>((resolve) => {
-					finishFirst = resolve;
-				}),
-		);
-		await act(() => Promise.resolve());
-		const waiting = result.current.runTurnAdmission(
-			async (admission) => admission.status,
-		);
-		act(() => result.current.cancelPendingAdmissions());
-		await expect(waiting).resolves.toBe("canceled");
-		await expect(
-			result.current.runTurnAdmission(async (admission) => admission.status),
-		).resolves.toBe("direct");
-		finishFirst();
-		await first;
-	});
-
 	it("keeps every follow-up waiting behind an in-flight send when Stop is pressed, in order", async () => {
 		const { result } = renderHook(() =>
 			useChatTurnAdmission({
@@ -108,12 +81,10 @@ describe("useChatTurnAdmission", () => {
 						model: "gpt-6-luna",
 					}),
 					chatId: "chat-1",
-					currentRunAdmission:
-						admission.status === "current_run"
-							? { ...admission, admitQueuedMessage: vi.fn() }
-							: admission,
+					admitQueuedMessage: vi.fn(),
+					currentRunAdmission: admission,
 					activeRun: null,
-					editingMessageId: null,
+					origin: { kind: "new" },
 					enqueueQueuedMessage: vi.fn(),
 					enqueueStoppedFollowUp: async ({ message, stoppedRunIds }) => {
 						expect(stoppedRunIds).toEqual([attachedRunFixture._id]);
@@ -125,7 +96,7 @@ describe("useChatTurnAdmission", () => {
 					onRequestPrepared: vi.fn(),
 					sendMessage: ({ text: sentText }) => {
 						sentTexts.push(sentText);
-						return firstStream;
+						return firstStream.then(() => "accepted" as const);
 					},
 					text,
 					workspaceId: attachedRunFixture.workspaceId,
@@ -164,9 +135,9 @@ describe("useChatTurnAdmission", () => {
 				scopeKey: "chat-2",
 			}),
 		);
-		let failFirst!: (error: Error) => void;
-		const firstSend = new Promise<never>((_, reject) => {
-			failFirst = reject;
+		let finishFirst!: (outcome: ChatSendOutcome) => void;
+		const firstSend = new Promise<ChatSendOutcome>((resolve) => {
+			finishFirst = resolve;
 		});
 		const unsentTexts: string[] = [];
 		const preparations: AbortController[] = [];
@@ -182,12 +153,10 @@ describe("useChatTurnAdmission", () => {
 						model: "gpt-6-luna",
 					}),
 					chatId: "chat-2",
-					currentRunAdmission:
-						admission.status === "current_run"
-							? { ...admission, admitQueuedMessage: vi.fn() }
-							: admission,
+					admitQueuedMessage: vi.fn(),
+					currentRunAdmission: admission,
 					activeRun: null,
-					editingMessageId: null,
+					origin: { kind: "new" },
 					enqueueQueuedMessage: vi.fn(),
 					enqueueStoppedFollowUp: vi.fn(),
 					keepUnsentTurn: (message) => {
@@ -203,21 +172,24 @@ describe("useChatTurnAdmission", () => {
 		};
 
 		const first = submit("A");
-		void first.catch(() => undefined);
 		await act(() => Promise.resolve());
 		const followUps = [submit("B"), submit("C"), submit("D")];
 		// The first send never reached the server, so Stop stopped no run.
 		const fence = new ChatStopFence(Promise.resolve([]));
 		for (const controller of preparations.slice(1)) controller.abort(fence);
-		failFirst(new ChatSendUnconfirmedError("upstream_unreachable", null));
+		finishFirst("unconfirmed");
 
-		await expect(first).rejects.toBeInstanceOf(ChatSendUnconfirmedError);
+		await expect(first).resolves.toEqual({ status: "unsent" });
 		await expect(Promise.all(followUps)).resolves.toEqual([
 			{ status: "unsent" },
 			{ status: "unsent" },
 			{ status: "unsent" },
 		]);
 		expect(unsentTexts).toEqual(["B", "C", "D"]);
+		// The unconfirmed send started no run, so the next turn is sent directly.
+		await expect(
+			result.current.runTurnAdmission(async (admission) => admission.status),
+		).resolves.toBe("direct");
 	});
 
 	it("resubmits stored turns in order: A is sent, B, C and D queue behind it, each under its own id", async () => {
@@ -245,33 +217,27 @@ describe("useChatTurnAdmission", () => {
 						model: "gpt-6-luna",
 					}),
 					chatId: "chat-3",
-					currentRunAdmission:
-						admission.status === "current_run"
-							? {
-									...admission,
-									admitQueuedMessage: async ({ message }) => {
-										events.push(`queued:${message.messageId}`);
-										return {
-											status: "queued",
-											queuedMessage: {
-												...queuedMessage,
-												messageId: message.messageId,
-											},
-										};
-									},
-								}
-							: admission,
+					admitQueuedMessage: async ({ message }) => {
+						events.push(`queued:${message.messageId}`);
+						return {
+							status: "queued",
+							queuedMessage: {
+								...queuedMessage,
+								messageId: message.messageId,
+							},
+						};
+					},
+					currentRunAdmission: admission,
 					activeRun: null,
-					editingMessageId: null,
 					enqueueQueuedMessage: vi.fn(),
 					enqueueStoppedFollowUp: vi.fn(),
 					keepUnsentTurn: vi.fn(),
-					messageId,
 					onOptimisticMessage,
+					origin: { kind: "resubmit", messageId },
 					onRequestPrepared: vi.fn(),
 					sendMessage: (message) => {
 						events.push(`sent:${message.messageId}`);
-						return aStream;
+						return aStream.then(() => "accepted" as const);
 					},
 					text: messageId,
 					workspaceId: attachedRunFixture.workspaceId,
@@ -320,24 +286,18 @@ describe("useChatTurnAdmission", () => {
 							return { localCapabilitySession: null, model: "gpt-6-luna" };
 						},
 						chatId: "chat-4",
-						currentRunAdmission:
-							admission.status === "current_run"
-								? {
-										...admission,
-										admitQueuedMessage: async () =>
-											({ status: "no_active" }) as const,
-									}
-								: admission,
+						admitQueuedMessage: async () => ({ status: "no_active" }) as const,
+						currentRunAdmission: admission,
 						activeRun: null,
-						editingMessageId: null,
 						enqueueQueuedMessage: vi.fn(),
 						enqueueStoppedFollowUp: vi.fn(),
 						keepUnsentTurn: vi.fn(),
-						messageId,
 						onOptimisticMessage: vi.fn(),
+						origin: { kind: "resubmit", messageId },
 						onRequestPrepared: vi.fn(),
-						sendMessage: (message) => {
-							sent.push(message.messageId ?? "");
+						sendMessage: async (message) => {
+							sent.push(message.messageId);
+							return "accepted";
 						},
 						text: messageId,
 						workspaceId: attachedRunFixture.workspaceId,
@@ -399,9 +359,8 @@ describe("useChatTurnAdmission", () => {
 		);
 		// The transport marks a send the server never accepted as rejected.
 		const failure = new ChatSendUnconfirmedError("upstream_unreachable", null);
-		const settled = first.catch(() => undefined);
 		rejectSend(failure);
-		await settled;
+		await expect(first).resolves.toBe("unconfirmed");
 		expect(chat.error).toBe(failure);
 		await expect(followUp).resolves.toBe("direct");
 	});
@@ -591,11 +550,9 @@ describe("useChatTurnAdmission", () => {
 					model: "gpt-6-luna",
 				}),
 				chatId: "chat-1",
-				currentRunAdmission:
-					admission.status === "current_run"
-						? { ...admission, admitQueuedMessage }
-						: admission,
-				editingMessageId: null,
+				admitQueuedMessage,
+				currentRunAdmission: admission,
+				origin: { kind: "new" },
 				enqueueQueuedMessage,
 				enqueueStoppedFollowUp: vi.fn(),
 				keepUnsentTurn: vi.fn(),
@@ -607,7 +564,7 @@ describe("useChatTurnAdmission", () => {
 				activeRun,
 				sendMessage: ({ text: sentText }) => {
 					sentTexts.push(sentText);
-					return bStream;
+					return bStream.then(() => "accepted" as const);
 				},
 				text,
 				workspaceId: attachedRunFixture.workspaceId,
@@ -664,7 +621,7 @@ describe("useChatTurnAdmission", () => {
 		await act(() => Promise.resolve());
 		isAiRequestPending = true;
 		rerender();
-		const sendMessage = vi.fn(async () => undefined);
+		const sendMessage = vi.fn(async () => "accepted" as const);
 		const secondTurn = result.current.runTurnAdmission((admission) =>
 			submitChatTurn({
 				signal: new AbortController().signal,
@@ -683,14 +640,9 @@ describe("useChatTurnAdmission", () => {
 					model: "gpt-6-luna",
 				}),
 				chatId: "chat-1",
-				currentRunAdmission:
-					admission.status === "current_run"
-						? {
-								...admission,
-								admitQueuedMessage: vi.fn(),
-							}
-						: admission,
-				editingMessageId: null,
+				admitQueuedMessage: vi.fn(),
+				currentRunAdmission: admission,
+				origin: { kind: "new" },
 				enqueueQueuedMessage: vi.fn(),
 				enqueueStoppedFollowUp: vi.fn(),
 				keepUnsentTurn: vi.fn(),

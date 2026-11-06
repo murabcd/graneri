@@ -1,7 +1,8 @@
-const activeRunChangedError = () => ({
-	error: "Active assistant run changed before the queued message could steer.",
-	statusCode: 409,
-});
+import { isRunNoLongerSteerable } from "./convex-error.mjs";
+
+// The run stopped accepting input before the steer claimed its queue row. A
+// failed claim is atomic, so the row stays queued and drains as the next turn.
+const steerRunEnded = { ok: false, phase: "steer_run_ended" };
 
 export const createHostedChatTurnController = ({
 	attachableRun,
@@ -10,48 +11,50 @@ export const createHostedChatTurnController = ({
 }) => {
 	const releaseClaimedQueuedMessage = queuedInput.releaseClaimed;
 
+	// Releases any claimed queue row before reporting the failure; a failed
+	// release replaces the failure because the row would otherwise stay claimed.
+	const releaseThenFail = async (failure, releaseLogMessage) => {
+		const releaseResult = await releaseClaimedQueuedMessage();
+		if (!releaseResult.ok) {
+			return {
+				ok: false,
+				releaseError: releaseResult.error,
+				logMessage: releaseLogMessage,
+				phase: "steer_queue_release_failed",
+				error: "Failed to release claimed steered message.",
+				statusCode: 500,
+			};
+		}
+		return { ok: false, ...failure };
+	};
+
+	const claimSteer = async (turnIntent) => {
+		try {
+			return await queuedInput.claimSteer({
+				runId: turnIntent.continueRunId,
+				queuedMessageId: turnIntent.queuedMessageId,
+			});
+		} catch (error) {
+			if (isRunNoLongerSteerable(error)) {
+				return null;
+			}
+			throw error;
+		}
+	};
+
 	const prepareInput = async ({ message, turnIntent }) => {
 		let replayedUserMessage = null;
 		let steeredUserMessage = null;
-		let inputWasValidated = false;
 
 		if (turnIntent.type === "steer") {
-			if (attachableRun?._id !== turnIntent.runId) {
-				return {
-					ok: false,
-					phase: "active_run_mismatch",
-					...activeRunChangedError(),
-				};
+			if (attachableRun?._id !== turnIntent.continueRunId) {
+				return steerRunEnded;
 			}
-
-			const claimedSteer = await queuedInput.claimSteer({
-				runId: turnIntent.runId,
-				queuedMessageId: turnIntent.queuedMessageId,
-			});
+			const claimedSteer = await claimSteer(turnIntent);
+			if (!claimedSteer) {
+				return steerRunEnded;
+			}
 			steeredUserMessage = claimedSteer.userMessage;
-			const steerInputValidation = validateInput(steeredUserMessage);
-			if (!steerInputValidation.ok) {
-				const releaseResult = await releaseClaimedQueuedMessage();
-				if (!releaseResult.ok) {
-					return {
-						ok: false,
-						releaseError: releaseResult.error,
-						logMessage:
-							"Failed to release steered queue message after input size validation",
-						phase: "steer_queue_release_failed",
-						error: "Failed to release claimed steered message.",
-						statusCode: 500,
-					};
-				}
-				return {
-					ok: false,
-					phase: "input_invalid",
-					error: steerInputValidation.error,
-					errorCode: steerInputValidation.errorCode,
-					statusCode: 400,
-				};
-			}
-			inputWasValidated = true;
 		}
 
 		if (turnIntent.type === "replay") {
@@ -82,51 +85,27 @@ export const createHostedChatTurnController = ({
 		const effectiveMessage =
 			steeredUserMessage ?? replayedUserMessage ?? message;
 		if (!effectiveMessage) {
-			const releaseResult = await releaseClaimedQueuedMessage();
-			if (!releaseResult.ok) {
-				return {
-					ok: false,
-					releaseError: releaseResult.error,
-					logMessage:
-						"Failed to release steered queue message after missing input",
-					phase: "steer_queue_release_failed",
-					error: "Failed to release claimed steered message.",
-					statusCode: 500,
-				};
-			}
-
-			return {
-				ok: false,
-				phase: "message_missing",
-				error: "message is required.",
-				statusCode: 400,
-			};
+			return await releaseThenFail(
+				{
+					phase: "message_missing",
+					error: "message is required.",
+					statusCode: 400,
+				},
+				"Failed to release steered queue message after missing input",
+			);
 		}
 
-		const inputValidation = inputWasValidated
-			? { ok: true }
-			: validateInput(effectiveMessage);
+		const inputValidation = validateInput(effectiveMessage);
 		if (!inputValidation.ok) {
-			const releaseResult = await releaseClaimedQueuedMessage();
-			if (!releaseResult.ok) {
-				return {
-					ok: false,
-					releaseError: releaseResult.error,
-					logMessage:
-						"Failed to release steered queue message after input size validation",
-					phase: "steer_queue_release_failed",
-					error: "Failed to release claimed steered message.",
-					statusCode: 500,
-				};
-			}
-
-			return {
-				ok: false,
-				phase: "input_invalid",
-				error: inputValidation.error,
-				errorCode: inputValidation.errorCode,
-				statusCode: 400,
-			};
+			return await releaseThenFail(
+				{
+					phase: "input_invalid",
+					error: inputValidation.error,
+					errorCode: inputValidation.errorCode,
+					statusCode: 400,
+				},
+				"Failed to release steered queue message after input size validation",
+			);
 		}
 
 		return {
@@ -143,24 +122,15 @@ export const createHostedChatTurnController = ({
 			return { ok: true };
 		}
 
-		const releaseResult = await releaseClaimedQueuedMessage();
-		if (!releaseResult.ok) {
-			return {
-				ok: false,
-				releaseError: releaseResult.error,
-				logMessage:
-					"Failed to release steered queue message after active run mismatch",
-				phase: "steer_queue_release_failed",
-				error: "Failed to release claimed steered message.",
-				statusCode: 500,
-			};
-		}
-
-		return {
-			ok: false,
-			phase: "active_run_mismatch",
-			...activeRunChangedError(),
-		};
+		return await releaseThenFail(
+			{
+				phase: "active_run_mismatch",
+				error:
+					"Active assistant run changed before the queued message could steer.",
+				statusCode: 409,
+			},
+			"Failed to release steered queue message after active run mismatch",
+		);
 	};
 
 	return {

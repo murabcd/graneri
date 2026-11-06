@@ -8,7 +8,7 @@ import {
 import { parseDurableQueuedChatRequest } from "@workspace/ai/queued-chat-request";
 import {
 	parseUiMessageMetadataJson,
-	tryParseUiMessagePartsJson,
+	parseUiMessagePartsJson,
 } from "@workspace/ai/ui-message-codec";
 import { ConvexError } from "convex/values";
 import { z } from "zod";
@@ -22,8 +22,9 @@ import type {
 	QueuedMessageInput,
 } from "./assistantQueuedMessageModel";
 import {
-	getNonTerminalRunsForChat,
+	getActiveRunForChat,
 	getOwnedActiveChatById,
+	requireOwnedRun,
 } from "./assistantRunLifecycle";
 
 export const CLAIMED_QUEUE_MESSAGE_STALE_MS = 5 * 60 * 1000;
@@ -85,48 +86,6 @@ export const requireValidQueuedMessageInput = (message: QueuedMessageInput) => {
 export const requireValidStoredQueuedMessage = (
 	message: Doc<"assistantQueuedMessages">,
 ) => requireValidQueuedMessageInput(message);
-
-const requireNoDuplicateActiveRunsForChat = async (
-	ctx: QueryCtx | MutationCtx,
-	chatId: Id<"chats">,
-) => {
-	const activeRuns = await getNonTerminalRunsForChat(ctx, chatId);
-	if (activeRuns.length > 1) {
-		throw new ConvexError({
-			code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-			message: "Chat has multiple active assistant runs.",
-		});
-	}
-	return activeRuns;
-};
-
-export const requireOwnedAssistantRun = async (
-	ctx: QueryCtx | MutationCtx,
-	ownerTokenIdentifier: string,
-	runId: Id<"assistantRuns">,
-) => {
-	const run = await ctx.db.get(runId);
-	if (!run || run.ownerTokenIdentifier !== ownerTokenIdentifier) {
-		throw new ConvexError({
-			code: "ASSISTANT_RUN_NOT_FOUND",
-			message: "Assistant run not found.",
-		});
-	}
-	return run;
-};
-
-export const requireSingleActiveRunForChat = async (
-	ctx: QueryCtx | MutationCtx,
-	chatId: Id<"chats">,
-) => await requireNoDuplicateActiveRunsForChat(ctx, chatId);
-
-export const isCurrentNonTerminalRunForChat = async (
-	ctx: QueryCtx | MutationCtx,
-	run: Doc<"assistantRuns">,
-) => {
-	const activeRuns = await requireNoDuplicateActiveRunsForChat(ctx, run.chatId);
-	return activeRuns[0]?._id === run._id;
-};
 
 export const requireSavedQueuedMessage = async (
 	ctx: QueryCtx | MutationCtx,
@@ -365,11 +324,8 @@ export const claimQueuedMessageForRun = async (
 		runId: Id<"assistantRuns">;
 	},
 ) => {
-	const run = await requireOwnedAssistantRun(ctx, ownerTokenIdentifier, runId);
-	if (
-		run.status !== "running" ||
-		!(await isCurrentNonTerminalRunForChat(ctx, run))
-	) {
+	const run = await requireOwnedRun(ctx, ownerTokenIdentifier, runId);
+	if (run.status !== "running") {
 		throw new ConvexError({
 			code: "ASSISTANT_RUN_NOT_ACTIVE",
 			message: "Assistant run is not active.",
@@ -429,7 +385,7 @@ export const claimQueuedMessageForChat = async (
 			message: "Chat not found.",
 		});
 	}
-	if ((await requireNoDuplicateActiveRunsForChat(ctx, chat._id)).length > 0) {
+	if (await getActiveRunForChat(ctx, chat._id)) {
 		return {
 			status: "active_run",
 		} satisfies AssistantQueuedMessageReplayClaimAttempt;
@@ -474,8 +430,7 @@ export const claimQueuedMessageForChat = async (
 };
 
 const getModelPartSignature = (partsJson: string) => {
-	const parts = tryParseUiMessagePartsJson(partsJson);
-	if (!parts) return null;
+	const parts = parseUiMessagePartsJson(partsJson);
 	const [first, ...files] = parts;
 	const text = modelTextPartSchema.strict().safeParse(first);
 	try {

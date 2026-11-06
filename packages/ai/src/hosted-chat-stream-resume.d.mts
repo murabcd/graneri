@@ -1,5 +1,3 @@
-export declare const HOSTED_STREAM_IDENTITY_CHUNK_TYPE: "data-hosted-stream";
-
 export type HostedStreamPosition = {
 	entryCount: number;
 	deltaLength: number;
@@ -37,7 +35,7 @@ export declare const advanceHostedStreamCursor: (
 ) => HostedStreamCursor;
 
 export type HostedStreamIdentityChunk = {
-	type: typeof HOSTED_STREAM_IDENTITY_CHUNK_TYPE;
+	type: "data-hosted-stream";
 	data: { streamId: string };
 	transient: true;
 };

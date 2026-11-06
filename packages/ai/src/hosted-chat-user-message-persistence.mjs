@@ -55,26 +55,18 @@ export const persistHostedChatUserMessage = async ({
 			noteId: saveMessageArgs.noteId,
 			projectId: saveMessageArgs.projectId,
 			title: saveMessageArgs.title,
-			preview: saveMessageArgs.preview,
 			settings: saveMessageArgs.settings,
-			runId: turnIntent.runId,
+			runId: turnIntent.continueRunId,
 			queuedMessageId: acceptedLease.queuedMessageId,
 			claimVersion: acceptedLease.claimVersion,
-			message: buildSaveMessageArgs({
-				workspaceId,
-				chatId,
-				noteId,
-				projectId,
-				settings,
-				message,
-			}).message,
+			message: saveMessageArgs.message,
 		});
 
 		queuedInput.clearClaimed();
 		return {
 			type: "steer",
 			queuedMessageId: acceptedLease.queuedMessageId,
-			runId: turnIntent.runId,
+			runId: turnIntent.continueRunId,
 		};
 	}
 

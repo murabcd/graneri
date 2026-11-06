@@ -33,7 +33,7 @@ type TurnInputValidationResult =
 			ok: false;
 	  };
 
-type TurnControllerError = {
+export type HostedChatTurnControllerFailure = {
 	cause?: unknown;
 	releaseError?: unknown;
 	error: string;
@@ -48,6 +48,12 @@ type TurnControllerError = {
 		| "steer_queue_release_failed";
 	statusCode: 400 | 409 | 500;
 };
+
+// The steered run ended before its queue row was claimed; the row stays queued
+// and drains as the next turn.
+export type HostedChatTurnControllerError =
+	| HostedChatTurnControllerFailure
+	| { ok: false; phase: "steer_run_ended" };
 
 type ReleaseClaimedResult<QueuedMessageId extends string> =
 	| {
@@ -85,11 +91,13 @@ export declare const createHostedChatTurnController: <
 	prepareInput: (args: {
 		message?: UIMessage | null;
 		turnIntent: HostedChatTurnIntent<RunId, QueuedMessageId>;
-	}) => Promise<PreparedTurnInput<QueuedMessageId> | TurnControllerError>;
+	}) => Promise<
+		PreparedTurnInput<QueuedMessageId> | HostedChatTurnControllerError
+	>;
 	requireSameActiveRun: (args: { continueRunId?: RunId | null }) => Promise<
 		| {
 				ok: true;
 		  }
-		| TurnControllerError
+		| HostedChatTurnControllerFailure
 	>;
 };

@@ -60,11 +60,10 @@ export function ChatThreadScroller({
 		(name: ChatThreadElementName, element: HTMLElement | null) => {
 			const elements = elementsRef.current;
 			if ((elements[name] ?? null) === element) return;
-			const key = threadKey;
 			if (engine.isAttached) {
 				const distance = engine.restorableDistance;
-				if (key !== undefined && distance !== null) {
-					savedDistances.set(key, distance);
+				if (threadKey !== undefined && distance !== null) {
+					savedDistances.set(threadKey, distance);
 				}
 				engine.detach();
 			}
@@ -73,8 +72,9 @@ export function ChatThreadScroller({
 			const { viewport, transcript, spacer } = elements;
 			if (!viewport || !transcript || !spacer) return;
 			engine.attach({ viewport, transcript, spacer });
+			// A thread without a saved distance opens at the bottom.
 			engine.requestRestore(
-				key === undefined ? null : (savedDistances.get(key) ?? null),
+				threadKey === undefined ? 0 : (savedDistances.get(threadKey) ?? 0),
 			);
 		},
 		[engine, threadKey],
@@ -168,18 +168,8 @@ export function ChatThreadComposerClearance() {
 export function ChatThreadComposerFrame(props: React.ComponentProps<"div">) {
 	const { engine } = useChatThreadScrollContext();
 	const ref = React.useCallback(
-		(element: HTMLDivElement | null) => {
-			if (!element) return;
-			const observer = new ResizeObserver(() =>
-				engine.setComposerHeight(element.offsetHeight),
-			);
-			observer.observe(element);
-			engine.setComposerHeight(element.offsetHeight);
-			return () => {
-				observer.disconnect();
-				engine.setComposerHeight(0);
-			};
-		},
+		(element: HTMLDivElement | null) =>
+			element ? engine.observeComposer(element) : undefined,
 		[engine],
 	);
 	return <div {...props} ref={ref} />;
@@ -263,7 +253,6 @@ export function useChatThreadScroller() {
 	const { engine } = useChatThreadScrollContext();
 	return React.useMemo(
 		() => ({
-			scrollToBottom: () => engine.scrollToBottom(),
 			scrollToMessage: (
 				messageId: string,
 				options?: ChatThreadScrollToMessageOptions,

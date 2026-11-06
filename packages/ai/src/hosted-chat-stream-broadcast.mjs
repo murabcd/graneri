@@ -1,4 +1,7 @@
-import { readHostedStreamDelta } from "./hosted-chat-stream-resume.mjs";
+import {
+	HOSTED_STREAM_START_CURSOR,
+	readHostedStreamDelta,
+} from "./hosted-chat-stream-resume.mjs";
 
 export const HOSTED_STREAM_MAX_REPLAY_BYTES = 4 * 1024 * 1024;
 export const HOSTED_STREAM_MAX_REPLAY_CHUNKS = 512;
@@ -241,7 +244,7 @@ export const createHostedChatStreamBroadcast = () => {
 			throw new Error("Active stream broadcast already started.");
 		}
 		broadcastStarted = true;
-		const initialSubscription = subscribe({ entryCount: 0, deltaLength: 0 });
+		const initialSubscription = subscribe(HOSTED_STREAM_START_CURSOR);
 		if (!initialSubscription.ok) {
 			throw new Error(
 				`Active stream broadcast could not attach: ${initialSubscription.reason}.`,

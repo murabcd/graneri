@@ -32,14 +32,4 @@ export const chatSettingsFields = {
 
 export const chatSettingsValidator = v.object(chatSettingsFields);
 
-export const storedChatSettingsFields = {
-	...chatSettingsFields,
-	model: v.union(
-		chatModelValidator,
-		v.literal("gpt-5.6-sol"),
-		v.literal("gpt-5.6-terra"),
-		v.literal("gpt-5.6-luna"),
-	),
-};
-
 export type ChatSettings = Infer<typeof chatSettingsValidator>;

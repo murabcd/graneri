@@ -63,7 +63,7 @@ export const createExpectedQueuedTurnAcceptanceReceipt = ({
 		queuedMessageId,
 	};
 	return turnIntent.type === "steer"
-		? { ...identity, kind: "steer", runId: turnIntent.runId }
+		? { ...identity, kind: "steer", runId: turnIntent.continueRunId }
 		: { ...identity, kind: "replay" };
 };
 

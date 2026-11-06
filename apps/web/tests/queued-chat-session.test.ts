@@ -44,7 +44,6 @@ const environment = () => ({
 		.mockResolvedValue("token"),
 	removeSentMessage: vi.fn<(messageId: string) => void>(),
 	sendMessage: vi.fn().mockResolvedValue(undefined),
-	setLatestRequestBody: vi.fn(),
 });
 
 const deferred = <T>() => {

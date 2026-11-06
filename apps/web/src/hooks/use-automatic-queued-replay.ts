@@ -56,7 +56,7 @@ export const useAutomaticQueuedReplay = (
 		scopeKey: `${head.workspaceId}:${chatId}`,
 		activeRunId: null,
 	});
-	const { sendQueuedMessage, latestRequestBodyRef } = useWorkspaceChatClient({
+	const { sendQueuedMessage } = useWorkspaceChatClient({
 		workspaceId: head.workspaceId,
 		chatId,
 		onQueuedAcceptance: session.accept,
@@ -70,13 +70,10 @@ export const useAutomaticQueuedReplay = (
 						signal,
 						hasMessageId: () => false,
 						resolveConvexToken: getCachedConvexToken,
-						setLatestRequestBody: (body) => {
-							latestRequestBodyRef.current = body;
-						},
 						sendMessage: sendQueuedMessage,
 					},
 				),
 			),
-		[sendQueuedMessage, head, latestRequestBodyRef, session],
+		[sendQueuedMessage, head, session],
 	);
 };

@@ -11,10 +11,17 @@ import {
 	query,
 } from "./_generated/server";
 import {
-	getNonTerminalRunsForChat,
+	commitAssistantRunGenerationBoundary,
+	generationBoundaryAcceptanceValidator,
+} from "./assistantRunGenerationBoundaryState";
+import { getStoppedRunInterruptReason } from "./assistantRunInterruptedMessage";
+import {
+	duplicateActiveRunsError,
+	getActiveRunForChat,
 	getOwnedActiveChatById,
 	nonTerminalRunStatuses,
-	requireSingleNonTerminalRun,
+	requireOwnedActiveChatAndRun,
+	requireOwnedRun,
 } from "./assistantRunLifecycle";
 import {
 	assistantRunExecutionIdentityValidator,
@@ -28,9 +35,14 @@ import {
 import {
 	createAssistantRun,
 	deleteAssistantRunRuntimeBatch,
+	supersedeActiveRunForChat,
 	transitionAssistantRun,
 } from "./assistantRunStateMachine";
 import { requireAssistantRunUserQuestion } from "./assistantRunUserQuestions";
+import {
+	chatMessageInputValidator,
+	saveMessageForOwnerInternal,
+} from "./chats";
 import { readChatToolContent } from "./chatToolContent";
 import { createResourceAccess, requireOwnedWorkspace } from "./domain";
 import { requireAssistantRunToolApproval } from "./toolApproval";
@@ -69,23 +81,6 @@ const getActiveStreamUpdatedAt = async (
 		.unique();
 
 	return stream?.updatedAt ?? null;
-};
-
-const requireOwnedRun = async (
-	ctx: QueryCtx | MutationCtx,
-	ownerTokenIdentifier: string,
-	runId: Id<"assistantRuns">,
-) => {
-	const run = await ctx.db.get(runId);
-
-	if (!run || run.ownerTokenIdentifier !== ownerTokenIdentifier) {
-		throw new ConvexError({
-			code: "ASSISTANT_RUN_NOT_FOUND",
-			message: "Assistant run not found.",
-		});
-	}
-
-	return run;
 };
 
 const requireCurrentAssistantGeneration = (
@@ -138,20 +133,15 @@ export const startAssistantRunForOwner = async (
 		});
 	}
 
-	const activeRuns = await getNonTerminalRunsForChat(ctx, chat._id);
-	if (activeRuns.length > 0) {
-		if (args.policy === "reject") {
+	if (args.policy === "reject") {
+		if (await getActiveRunForChat(ctx, chat._id)) {
 			throw new ConvexError({
 				code: "ASSISTANT_RUN_ACTIVE",
 				message: "Chat already has an active assistant run.",
 			});
 		}
-
-		await Promise.all(
-			activeRuns.map((run) =>
-				transitionAssistantRun(ctx, run, { type: "supersede" }),
-			),
-		);
+	} else {
+		await supersedeActiveRunForChat(ctx, chat._id);
 	}
 
 	return await createAssistantRun(ctx, {
@@ -390,16 +380,59 @@ export const requestStopAssistantRun = mutation({
 	},
 });
 
+/**
+ * Commits the stopped generation and finishes the stop in one transaction, so
+ * a stopped run never exists without the reply and steering it accepted.
+ */
 export const finishStoppedAssistantRun = mutation({
 	args: {
+		workspaceId: v.id("workspaces"),
+		chatId: v.string(),
 		runId: v.id("assistantRuns"),
 		assistantMessageId: v.string(),
+		steeredGenerationBoundary: v.optional(
+			v.object({
+				orderedMessageIds: v.array(v.string()),
+				steerAcceptances: v.array(generationBoundaryAcceptanceValidator),
+				assistantMessages: v.array(chatMessageInputValidator),
+			}),
+		),
 	},
 	returns: assistantRunValidator,
 	handler: async (ctx, args) => {
 		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
-		const run = await requireOwnedRun(ctx, ownerTokenIdentifier, args.runId);
+		const { run } = await requireOwnedActiveChatAndRun(ctx, {
+			ownerTokenIdentifier,
+			workspaceId: args.workspaceId,
+			chatId: args.chatId,
+			runId: args.runId,
+		});
 		requireCurrentAssistantGeneration(run, args.assistantMessageId);
+
+		const boundary = args.steeredGenerationBoundary;
+		if (boundary && run.status === "stopping") {
+			await commitAssistantRunGenerationBoundary(ctx, {
+				run,
+				orderedMessageIds: boundary.orderedMessageIds,
+				steerAcceptances: boundary.steerAcceptances,
+				sequenceStart: Math.max(
+					1,
+					Date.now() - boundary.orderedMessageIds.length,
+				),
+				mode: {
+					type: "interrupt",
+					assistantMessages: boundary.assistantMessages,
+					interruptReason: getStoppedRunInterruptReason(run),
+				},
+				saveAssistantMessage: async (message) =>
+					await saveMessageForOwnerInternal(ctx, {
+						ownerTokenIdentifier,
+						workspaceId: args.workspaceId,
+						chatId: args.chatId,
+						message,
+					}),
+			});
+		}
 
 		return await transitionAssistantRun(ctx, run, { type: "finish_stop" });
 	},
@@ -424,8 +457,7 @@ export const getAttachableRun = query({
 			return null;
 		}
 
-		const runs = await getNonTerminalRunsForChat(ctx, chat._id);
-		const run = requireSingleNonTerminalRun(runs);
+		const run = await getActiveRunForChat(ctx, chat._id);
 
 		if (!run) {
 			return null;
@@ -489,8 +521,7 @@ export const getActiveRunStatus = query({
 			return null;
 		}
 
-		const runs = await getNonTerminalRunsForChat(ctx, chat._id);
-		return requireSingleNonTerminalRun(runs) ? "streaming" : null;
+		return (await getActiveRunForChat(ctx, chat._id)) ? "streaming" : null;
 	},
 });
 
@@ -511,7 +542,7 @@ export const getLatestRunError = query({
 			.withIndex("by_chatId", (q) => q.eq("chatId", chat._id))
 			.order("desc")
 			.first();
-		if (!run || run.status !== "failed") return null;
+		if (run?.status !== "failed") return null;
 		const branch = await ctx.db
 			.query("chatBranches")
 			.withIndex("by_chatId_and_createdAt", (q) => q.eq("chatId", chat._id))
@@ -530,30 +561,21 @@ export const listActiveChatIds = query({
 	handler: async (ctx, args) => {
 		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
 		await requireOwnedWorkspace(ctx, ownerTokenIdentifier, args.workspaceId);
-		const activeChatIds = new Set<string>();
-		const activeRunCountsByChatId = new Map<Id<"chats">, number>();
-
 		const runs = await getNonTerminalRunsForWorkspace(ctx, args.workspaceId);
-
-		for (const run of runs) {
-			if (run.ownerTokenIdentifier !== ownerTokenIdentifier) {
+		const chats = await Promise.all(
+			runs
+				.filter((run) => run.ownerTokenIdentifier === ownerTokenIdentifier)
+				.map((run) => ctx.db.get(run.chatId)),
+		);
+		const activeChatIds = new Set<string>();
+		for (const chat of chats) {
+			if (!chat || chat.isArchived) {
 				continue;
 			}
-
-			const chat = await ctx.db.get(run.chatId);
-			if (chat && !chat.isArchived) {
-				activeRunCountsByChatId.set(
-					chat._id,
-					(activeRunCountsByChatId.get(chat._id) ?? 0) + 1,
-				);
-				if ((activeRunCountsByChatId.get(chat._id) ?? 0) > 1) {
-					throw new ConvexError({
-						code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-						message: "Chat has multiple active assistant runs.",
-					});
-				}
-				activeChatIds.add(chat.chatId);
+			if (activeChatIds.has(chat.chatId)) {
+				throw duplicateActiveRunsError();
 			}
+			activeChatIds.add(chat.chatId);
 		}
 
 		return Array.from(activeChatIds);

@@ -26,29 +26,13 @@ export const getAssistantRunJob = async (
 		.withIndex("by_runId", (q) => q.eq("runId", runId))
 		.unique();
 
-const readAssistantRunJobInstructions = async (
-	ctx: QueryCtx | MutationCtx,
-	runJob: Doc<"assistantRunJobs">,
-) => {
-	if (runJob.instructions) {
-		return await readChatPayload(ctx, runJob.instructions);
-	}
-	if (runJob.job.instructions === undefined) {
-		throw new ConvexError({
-			code: "ASSISTANT_RUN_JOB_INVALID",
-			message: "Assistant run background job has no instructions.",
-		});
-	}
-	return runJob.job.instructions;
-};
-
 /** Instructions and messages live in payload chunks; only generation reads them. */
 export const readAssistantRunJob = async (
 	ctx: QueryCtx | MutationCtx,
 	runJob: Doc<"assistantRunJobs">,
 ): Promise<AssistantRunJob> => {
 	const [instructions, messagesJson] = await Promise.all([
-		readAssistantRunJobInstructions(ctx, runJob),
+		readChatPayload(ctx, runJob.instructions),
 		readChatPayload(ctx, runJob.messages),
 	]);
 	return { ...runJob.job, instructions, messagesJson };
@@ -146,9 +130,7 @@ export const deleteAssistantRunJob = async (
 	const job = await getAssistantRunJob(ctx, runId);
 	if (job) {
 		await deleteChatPayload(ctx, job.messages);
-		if (job.instructions) {
-			await deleteChatPayload(ctx, job.instructions);
-		}
+		await deleteChatPayload(ctx, job.instructions);
 		await ctx.db.delete(job._id);
 	}
 };

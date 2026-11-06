@@ -4,23 +4,20 @@ import {
 	createChatStreamLatencyTracker,
 } from "@workspace/ai/chat-latency-logger";
 import { hostedChatAssistantRunIdHeader } from "@workspace/ai/hosted-chat-response-headers";
-import {
-	buildHostedSteeredGenerationTranscript,
-	toHostedStoredMessage,
-} from "@workspace/ai/hosted-chat-runtime";
+import { toHostedStoredMessage } from "@workspace/ai/hosted-chat-runtime";
 import {
 	HOSTED_STREAM_START_CURSOR,
 	type HostedStreamResumePoint,
 	withHostedStreamIdentity,
 } from "@workspace/ai/hosted-chat-stream-resume";
 import {
-	createHostedActiveStreamKey,
 	createHostedAssistantRunFinalizer,
 	createHostedChatRunResponseStream,
+	getLiveHostedActiveStreamSession,
 	type HostedActiveStreamSession,
+	type HostedStreamSubscribeFailureReason,
 	startHostedChatRun,
 } from "@workspace/ai/hosted-chat-turn";
-import { hasUiMessageContent } from "@workspace/ai/ui-message-codec";
 import type { UIMessageChunk } from "ai";
 import type { ConvexHttpClient } from "convex/browser";
 import { api } from "../../../convex/_generated/api.js";
@@ -35,7 +32,7 @@ import {
 import type { ServerAssistantRunContext } from "./chat-assistant-run-input.js";
 import type { ChatRequestBody } from "./chat-handler-types.js";
 import { createHostedChatTurnRouteErrorResponder } from "./chat-turn-route-errors.js";
-import type { SendJson } from "./http-utils.js";
+import { type SendJson, sendNoContent } from "./http-utils.js";
 import { recordServerError, type ServerWideEvent } from "./server-logger.js";
 import { pipeUiMessageStreamToServerResponse } from "./ui-message-response-stream.js";
 
@@ -92,11 +89,6 @@ const setAcceptedTurnHeaders = (
 	}
 };
 
-type HostedStreamSubscribeFailureReason = Extract<
-	ReturnType<HostedActiveStreamSession["subscribe"]>,
-	{ ok: false }
->["reason"];
-
 const unavailableReplayResponses: Record<
 	Exclude<HostedStreamSubscribeFailureReason, "stream_failed">,
 	{ error: string; statusCode: number }
@@ -131,8 +123,7 @@ export const attachHostedActiveStreamSessionToResponse = ({
 	sendJson: SendJson;
 }) => {
 	if (resumeFrom && resumeFrom.streamId !== activeStreamSession.streamId) {
-		response.statusCode = 204;
-		response.end();
+		sendNoContent(response);
 		return;
 	}
 	const subscription = activeStreamSession.subscribe<UIMessageChunk>(
@@ -140,8 +131,7 @@ export const attachHostedActiveStreamSessionToResponse = ({
 	);
 	if (!subscription.ok) {
 		if (subscription.reason === "stream_failed") {
-			response.statusCode = 204;
-			response.end();
+			sendNoContent(response);
 			return;
 		}
 		const { error, statusCode } =
@@ -155,151 +145,6 @@ export const attachHostedActiveStreamSessionToResponse = ({
 		stream: subscription.stream,
 		streamId: activeStreamSession.streamId,
 	});
-};
-
-export const interruptHostedChatRun = async ({
-	activeStreamSessions,
-	chatId,
-	pendingInput = [],
-	runId,
-	assistantMessageId,
-	stopActiveStream,
-	workspaceId,
-}: {
-	activeStreamSessions: Map<
-		string,
-		HostedActiveStreamSession<
-			Id<"assistantRuns">,
-			Id<"assistantQueuedMessages">
-		>
-	>;
-	chatId: string;
-	pendingInput?: readonly unknown[];
-	runId: Id<"assistantRuns">;
-	assistantMessageId: string;
-	stopActiveStream: (args: {
-		workspaceId: Id<"workspaces">;
-		chatId: string;
-		runId: Id<"assistantRuns">;
-		assistantMessageId: string;
-		steeredGenerationBoundary?: {
-			orderedMessageIds: string[];
-			steerAcceptances: Array<{
-				queuedMessageId: Id<"assistantQueuedMessages">;
-				claimVersion: number;
-				messageId: string;
-			}>;
-			assistantMessages: ReturnType<typeof toHostedStoredMessage>[];
-		};
-	}) => Promise<unknown>;
-	workspaceId: Id<"workspaces">;
-}) => {
-	const streamKey = createHostedActiveStreamKey({ workspaceId, chatId });
-	const activeSession = activeStreamSessions.get(streamKey);
-	const isExpectedSession =
-		activeSession?.persister.runId === runId &&
-		activeSession.persister.messageId === assistantMessageId;
-	let steeredGenerationBoundary:
-		| {
-				orderedMessageIds: string[];
-				steerAcceptances: Array<{
-					queuedMessageId: Id<"assistantQueuedMessages">;
-					claimVersion: number;
-					messageId: string;
-				}>;
-				assistantMessages: ReturnType<typeof toHostedStoredMessage>[];
-		  }
-		| undefined;
-	let drainedPendingInput: unknown[] = [];
-	if (pendingInput.length > 0 && isExpectedSession) {
-		activeSession?.turnInput.extendSteerInput([...pendingInput]);
-	}
-	if (isExpectedSession) {
-		activeSession.beginDurableStop();
-		await activeSession.waitForSteeredUserMessageReservations();
-		activeSession.abort("stopped");
-		await activeSession.persister.flush?.();
-		const boundary = activeSession.prepareDurableStopBoundary();
-		const acceptedMessageIds = new Set(
-			boundary.steerAcceptances.map((acceptance) => acceptance.messageId),
-		);
-		const acceptedConsumed: typeof boundary.consumed = [];
-		for (const batch of boundary.consumed) {
-			const input = batch.input.filter((message) =>
-				acceptedMessageIds.has(message.id),
-			);
-			if (input.length > 0) {
-				acceptedConsumed.push({ ...batch, input });
-			}
-		}
-		const acceptedBoundary = {
-			consumed: acceptedConsumed,
-			pending: boundary.pending.filter((message) =>
-				acceptedMessageIds.has(message.id),
-			),
-		};
-		drainedPendingInput = [
-			...boundary.consumed.flatMap((batch) =>
-				batch.input.filter((message) => !acceptedMessageIds.has(message.id)),
-			),
-			...boundary.pending.filter(
-				(message) => !acceptedMessageIds.has(message.id),
-			),
-			...boundary.deferredInput,
-		];
-		const responseMessage = activeSession.persister.responseMessage;
-		if (
-			responseMessage &&
-			boundary.steerAcceptances.length > 0 &&
-			(acceptedBoundary.consumed.length > 0 ||
-				acceptedBoundary.pending.length > 0)
-		) {
-			const transcript = buildHostedSteeredGenerationTranscript({
-				...acceptedBoundary,
-				responseMessage,
-			});
-			const assistantMessages: ReturnType<typeof toHostedStoredMessage>[] = [];
-			for (const message of transcript) {
-				if (message.role !== "assistant") {
-					continue;
-				}
-				const assistantMessage = {
-					...toHostedStoredMessage(message),
-					createdAt: boundary.preparedAt,
-				};
-				if (hasUiMessageContent(message)) {
-					assistantMessages.push(assistantMessage);
-				}
-			}
-			const assistantMessageIds = new Set(
-				assistantMessages.map((message) => message.id),
-			);
-			const orderedMessageIds: string[] = [];
-			for (const message of transcript) {
-				if (message.role === "user" || assistantMessageIds.has(message.id)) {
-					orderedMessageIds.push(message.id);
-				}
-			}
-			steeredGenerationBoundary = {
-				orderedMessageIds,
-				steerAcceptances: boundary.steerAcceptances,
-				assistantMessages,
-			};
-		}
-	}
-
-	await stopActiveStream({
-		workspaceId,
-		chatId,
-		runId,
-		assistantMessageId,
-		...(steeredGenerationBoundary && { steeredGenerationBoundary }),
-	});
-	if (isExpectedSession) {
-		activeSession.commitDurableStop();
-	}
-
-	return drainedPendingInput;
 };
 
 export type HostedChatTurnRouteEnvironment = {
@@ -344,12 +189,7 @@ export const runHostedChatTurnStreamRuntime = async ({
 	preparedRun: HostedChatTurnPreparedRun;
 }): Promise<HostedChatTurnStreamRuntimeResult> => {
 	const { attachableRun, turnController, turnIntent } = acceptedInput;
-	const continueRunId =
-		turnIntent.type === "steer"
-			? turnIntent.runId
-			: turnIntent.type === "direct"
-				? turnIntent.continueRunId
-				: null;
+	const { continueRunId } = turnIntent;
 	const {
 		activeStreamSessions,
 		client: convexClient,
@@ -366,7 +206,6 @@ export const runHostedChatTurnStreamRuntime = async ({
 		noteId,
 		safetyIdentifier,
 		settings,
-		supersedeActiveRun,
 		trigger,
 		workspaceId,
 	} = policy;
@@ -419,14 +258,13 @@ export const runHostedChatTurnStreamRuntime = async ({
 		>["reserveSteeredUserMessageAcceptance"]
 	> = null;
 	if (turnIntent.type === "steer" && attachableRun?.producer === "web") {
-		const streamKey = createHostedActiveStreamKey({ workspaceId, chatId });
-		const activeStreamSession = activeStreamSessions.get(streamKey);
-		if (
-			!activeStreamSession ||
-			activeStreamSession.persister.runId !== attachableRun._id ||
-			activeStreamSession.persister.messageId !==
-				attachableRun.assistantMessageId
-		) {
+		const activeStreamSession = getLiveHostedActiveStreamSession({
+			activeStreamSessions,
+			chatId,
+			run: attachableRun,
+			workspaceId,
+		});
+		if (!activeStreamSession) {
 			return await rejectUnavailableSteerSession();
 		}
 		const reservation =
@@ -476,12 +314,10 @@ export const runHostedChatTurnStreamRuntime = async ({
 	const { assistantMessageId, pendingQueuedAcceptanceHeaders, producer } =
 		acceptance.acceptedTurn;
 	if (turnIntent.type === "steer" && producer.type === "web" && attachableRun) {
+		// The reservation holds the session's generation until it is released,
+		// so the session reserved above still serves this run's generation.
 		const attachedToActiveStream =
-			reservedSteerSession &&
-			attachableRun &&
 			lastUserMessage &&
-			reservedSteerSession.persister.runId === attachableRun._id &&
-			reservedSteerSession.persister.messageId === assistantMessageId &&
 			steerReservation?.accept(
 				lastUserMessage,
 				claimedSteerLease
@@ -498,16 +334,11 @@ export const runHostedChatTurnStreamRuntime = async ({
 		}
 		wideEvent.assistant_run_id = attachableRun._id;
 		wideEvent.assistant_message_id = assistantMessageId;
-		wideEvent.outcome = "success";
-		wideEvent.status_code = 200;
 		setAcceptedTurnHeaders(response, {
 			assistantRunId: attachableRun._id,
 			pendingQueuedAcceptanceHeaders,
 		});
-		response.statusCode = 200;
-		response.setHeader("Content-Type", "text/event-stream");
-		response.end();
-		emitWideEvent(wideEvent.errors?.length ? "error" : "info");
+		turnRouteErrors.sendEmptyEventStream();
 		return {
 			activeStreamSession: reservedSteerSession,
 			assistantMessageId,
@@ -522,16 +353,11 @@ export const runHostedChatTurnStreamRuntime = async ({
 		wideEvent.deferred_tool_count = finalizedToolSet.deferredToolCount;
 		wideEvent.local_folder_root_count = 0;
 		wideEvent.app_connection_count = appConnections.length;
-		wideEvent.outcome = "success";
-		wideEvent.status_code = 200;
 		setAcceptedTurnHeaders(response, {
 			assistantRunId: producer.assistantRun._id,
 			pendingQueuedAcceptanceHeaders,
 		});
-		response.statusCode = 200;
-		response.setHeader("Content-Type", "text/event-stream");
-		response.end();
-		emitWideEvent(wideEvent.errors?.length ? "error" : "info");
+		turnRouteErrors.sendEmptyEventStream();
 		return {
 			activeStreamSession: null,
 			assistantMessageId: producer.assistantRun.assistantMessageId,
@@ -551,7 +377,6 @@ export const runHostedChatTurnStreamRuntime = async ({
 		reasoningEffort,
 		serviceTier,
 		trigger,
-		supersedeActiveRun,
 		controllers: activeStreamSessions,
 		startAssistantRun: (args) =>
 			convexClient.mutation(api.assistantRuns.startAssistantRun, args),
@@ -561,8 +386,6 @@ export const runHostedChatTurnStreamRuntime = async ({
 			convexClient.mutation(api.chats.startActiveStream, args),
 		updateActiveStream: (args) =>
 			convexClient.mutation(api.chats.updateActiveStream, args),
-		deleteActiveStreamSnapshot: (args) =>
-			convexClient.mutation(api.chats.deleteActiveStreamSnapshot, args),
 		startActiveStreamToolCall: (args) =>
 			convexClient.mutation(api.chatToolCalls.startActiveStreamToolCall, args),
 		finishActiveStreamToolCall: (args) =>

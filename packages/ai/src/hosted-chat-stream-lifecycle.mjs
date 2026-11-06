@@ -1,7 +1,8 @@
 import { projectUiMessagesForAssistantGeneration } from "./assistant-generation-context.mjs";
-import { pipeHostedActiveStreamText } from "./hosted-chat-active-stream.mjs";
+import { pipeHostedActiveStreamEvents } from "./hosted-chat-active-stream.mjs";
 import { startHostedAssistantExecution } from "./hosted-chat-execution.mjs";
 import { createHostedAssistantRunFinalizationQueue } from "./hosted-chat-run-finalization-queue.mjs";
+import { hasUiMessageContent } from "./ui-message-codec.mjs";
 
 const groupResponsePartsByStep = (parts) => {
 	const steps = [];
@@ -14,7 +15,7 @@ const groupResponsePartsByStep = (parts) => {
 	return steps;
 };
 
-export const buildHostedSteeredGenerationTranscript = ({
+const buildHostedSteeredGenerationTranscript = ({
 	consumed,
 	pending,
 	responseMessage,
@@ -64,6 +65,45 @@ export const buildHostedSteeredGenerationTranscript = ({
 	return transcript;
 };
 
+// The one projection of a steered generation into durable rows, shared by the
+// generation transition and the durable stop. The transcript interleaves steer
+// input at the step it was consumed. Completed assistant segments without UI
+// content are not persisted; the live segment a continuing generation keeps
+// streaming into is always kept, because later chunks fill it.
+export const projectHostedSteeredGenerationBoundary = ({
+	consumed,
+	continuesGeneration,
+	pending,
+	responseMessage,
+}) => {
+	const transcript = buildHostedSteeredGenerationTranscript({
+		consumed,
+		pending,
+		responseMessage,
+	});
+	const liveAssistantMessage =
+		continuesGeneration && pending.length === 0
+			? (transcript.findLast((message) => message.role === "assistant") ?? null)
+			: null;
+	const completedAssistantMessages = [];
+	const orderedMessageIds = [];
+	for (const message of transcript) {
+		if (message.role === "assistant" && message !== liveAssistantMessage) {
+			if (!hasUiMessageContent(message)) {
+				continue;
+			}
+			completedAssistantMessages.push(message);
+		}
+		orderedMessageIds.push(message.id);
+	}
+	return {
+		completedAssistantMessages,
+		liveAssistantMessage,
+		orderedMessageIds,
+		transcript,
+	};
+};
+
 export const createHostedChatRunResponseStream = async ({
 	activeStreamSession,
 	agent,
@@ -96,7 +136,7 @@ export const createHostedChatRunResponseStream = async ({
 				delivery: {
 					mode: "stream",
 					onMessage: (message) =>
-						activeStreamSession.replaceParts(message.parts),
+						activeStreamSession.persister.replaceParts(message.parts),
 				},
 			});
 		} catch (error) {
@@ -164,57 +204,48 @@ export const createHostedChatRunResponseStream = async ({
 				const steerBoundary = canContinueFromSteer
 					? activeStreamSession.takeSteeredUserMessageGenerationBoundary()
 					: { consumed: [], pending: [], steerAcceptances: [] };
-				const steeredGenerationTranscript = generationResponseMessage
-					? buildHostedSteeredGenerationTranscript({
+				const steeredGeneration = generationResponseMessage
+					? projectHostedSteeredGenerationBoundary({
 							consumed: steerBoundary.consumed,
+							continuesGeneration: true,
 							pending: steerBoundary.pending,
 							responseMessage: generationResponseMessage,
 						})
-					: [];
+					: null;
 				const consumedSteerCount = steerBoundary.consumed.reduce(
 					(count, batch) => count + batch.input.length,
 					0,
 				);
 				const shouldCommitSteeredGeneration =
-					generationResponseMessage &&
+					steeredGeneration &&
 					(consumedSteerCount > 0 || steerBoundary.pending.length > 0) &&
 					(terminalization.status === "completed" ||
 						steerBoundary.pending.length === 0);
 				if (shouldCommitSteeredGeneration) {
-					const assistantMessages = steeredGenerationTranscript.filter(
-						(message) => message.role === "assistant",
-					);
-					const activeAssistantMessage =
-						steerBoundary.pending.length === 0
-							? (assistantMessages.at(-1) ?? null)
-							: null;
-					const completedAssistantMessages = activeAssistantMessage
-						? assistantMessages.slice(0, -1)
-						: assistantMessages;
+					const { liveAssistantMessage } = steeredGeneration;
 					const nextAssistantMessageId =
-						activeAssistantMessage?.id ?? `stream-${crypto.randomUUID()}`;
-					await activeStreamSession.transitionGeneration({
-						activeAssistantMessage,
-						completedAssistantMessages,
+						liveAssistantMessage?.id ?? `stream-${crypto.randomUUID()}`;
+					await activeStreamSession.persister.transitionGeneration({
+						activeAssistantMessage: liveAssistantMessage,
+						completedAssistantMessages:
+							steeredGeneration.completedAssistantMessages,
 						nextAssistantMessageId,
-						orderedMessageIds: steeredGenerationTranscript.map(
-							(message) => message.id,
-						),
+						orderedMessageIds: steeredGeneration.orderedMessageIds,
 						steerAcceptances: steerBoundary.steerAcceptances,
 					});
 					currentAssistantMessageId = nextAssistantMessageId;
-					if (activeAssistantMessage) {
-						responseMessage = activeAssistantMessage;
+					if (liveAssistantMessage) {
+						responseMessage = liveAssistantMessage;
 					}
 				}
 				if (
 					terminalization.status === "completed" &&
-					generationResponseMessage &&
+					steeredGeneration &&
 					steerBoundary.pending.length > 0
 				) {
 					messages = projectUiMessagesForAssistantGeneration([
 						...messages,
-						...steeredGenerationTranscript,
+						...steeredGeneration.transcript,
 					]);
 					execution = await startExecution(messages);
 					if (execution.ok === false) {
@@ -258,7 +289,7 @@ export const createHostedChatRunResponseStream = async ({
 			throw result.error;
 		}
 	};
-	const persistedStream = pipeHostedActiveStreamText({
+	const persistedStream = pipeHostedActiveStreamEvents({
 		onError: async (error) => {
 			try {
 				await observedExecution;
@@ -278,7 +309,7 @@ export const createHostedChatRunResponseStream = async ({
 			await requireObservedExecution();
 			await finalizationQueue.flushAfterClientStream();
 		},
-		persister: activeStreamSession,
+		persister: activeStreamSession.persister,
 		stream: streamLatencyTracker.wrapStream(responseStream.readable),
 	});
 

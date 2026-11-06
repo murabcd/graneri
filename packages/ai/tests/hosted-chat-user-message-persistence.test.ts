@@ -64,6 +64,7 @@ describe("hosted chat user message persistence", () => {
 			queuedInput,
 			turnIntent: {
 				type: "replay",
+				continueRunId: null,
 				expectedStatus: "queued",
 				queuedMessageId: "queued-replay-1",
 			},
@@ -101,7 +102,7 @@ describe("hosted chat user message persistence", () => {
 			turnIntent: {
 				type: "steer",
 				queuedMessageId: "queued-1",
-				runId: "run-1",
+				continueRunId: "run-1",
 			},
 		});
 

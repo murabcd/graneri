@@ -9,7 +9,7 @@ import {
 	assistantQueuedMessageAcceptanceStatusValidator,
 } from "./assistantQueuedMessageAcceptanceModel";
 import { acceptClaimedFollowUp } from "./assistantQueuedMessageStateMachine";
-import { startBackgroundAssistantRunForOwner } from "./assistantRunBackground";
+import { startConvexAssistantRun } from "./assistantRunBackground";
 import { assistantRunJobValidator } from "./assistantRunJobModel";
 import {
 	getOwnedActiveChatById,
@@ -242,7 +242,6 @@ export const acceptSteeredUserMessage = mutation({
 		projectId: v.union(v.id("projects"), v.null()),
 		noteId: v.optional(v.id("notes")),
 		title: v.optional(v.string()),
-		preview: v.optional(v.string()),
 		settings: chatSettingsValidator,
 	},
 	returns: v.object({
@@ -322,7 +321,6 @@ export const acceptSteeredUserMessage = mutation({
 				projectId: args.projectId,
 				noteId: args.noteId,
 				title: args.title,
-				preview: args.preview,
 				settings: args.settings,
 				message: args.message,
 			});
@@ -388,7 +386,6 @@ export const acceptQueuedUserMessageAndStartRun = mutation({
 		projectId: v.union(v.id("projects"), v.null()),
 		noteId: v.optional(v.id("notes")),
 		title: v.optional(v.string()),
-		preview: v.optional(v.string()),
 		settings: chatSettingsValidator,
 		message: chatMessageInputValidator,
 		run: v.union(
@@ -472,33 +469,36 @@ export const acceptQueuedUserMessageAndStartRun = mutation({
 					projectId: args.projectId,
 					noteId: args.noteId,
 					title: args.title,
-					preview: args.preview,
 					settings: args.settings,
 					message: args.message,
 				});
-				const run =
-					args.run.producer === "convex"
-						? await startBackgroundAssistantRunForOwner(ctx, {
-								...args.run,
-								workspaceId: args.workspaceId,
-								chatId: args.chatId,
-								ownerTokenIdentifier,
-								authorName: getAuthorName(identity),
-								googleAuthUserId: identity.subject,
-								policy: "reject",
-							})
-						: await startAssistantRunForOwner(ctx, {
-								ownerTokenIdentifier,
-								workspaceId: args.workspaceId,
-								chatId: args.chatId,
-								assistantMessageId: args.run.assistantMessageId,
-								producer: "web",
-								localCapabilitySession: args.run.localCapabilitySession,
-								model: args.run.model,
-								reasoningEffort: args.run.reasoningEffort,
-								serviceTier: args.run.serviceTier,
-								policy: "reject",
-							});
+				let run: Doc<"assistantRuns">;
+				if (args.run.producer === "convex") {
+					run = await startConvexAssistantRun(ctx, {
+						workspaceId: args.workspaceId,
+						chatId: args.chatId,
+						assistantMessageId: args.run.assistantMessageId,
+						job: args.run.job,
+						policy: "reject",
+						admissionReservationId: args.run.admissionReservationId,
+						ownerTokenIdentifier,
+						authorName: getAuthorName(identity),
+						googleAuthUserId: identity.subject,
+					});
+				} else {
+					run = await startAssistantRunForOwner(ctx, {
+						ownerTokenIdentifier,
+						workspaceId: args.workspaceId,
+						chatId: args.chatId,
+						assistantMessageId: args.run.assistantMessageId,
+						producer: "web",
+						localCapabilitySession: args.run.localCapabilitySession,
+						model: args.run.model,
+						reasoningEffort: args.run.reasoningEffort,
+						serviceTier: args.run.serviceTier,
+						policy: "reject",
+					});
+				}
 				await recordQueuedMessageAcceptance(ctx, {
 					ownerTokenIdentifier,
 					workspaceId: args.workspaceId,

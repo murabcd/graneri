@@ -1,15 +1,19 @@
 import type { UIMessage } from "ai";
+import type { ChatMessageMetadata } from "./chat-message-metadata.mjs";
 import type { ChatMode } from "./chat-mode.mjs";
 import type { ProjectContext } from "./note-tools.mjs";
 import type { StoredUiMessageRole } from "./ui-message-codec.mjs";
 
 export declare const HOSTED_CHAT_INPUT_EMPTY_ERROR_CODE: "input_empty";
 export declare const HOSTED_CHAT_CONVEX_DEPLOYMENT_OUT_OF_SYNC_ERROR_CODE: "convex_deployment_out_of_sync";
-export declare const getHostedChatConvexRouteError: (error: unknown) => null | {
-	error: string;
-	errorCode: string;
+export type HostedChatRouteError = {
+	eventErrorCode: string;
+	payload: { error: string; errorCode: string };
 	statusCode: 400 | 409 | 500;
 };
+export declare const getHostedChatConvexRouteError: (
+	error: unknown,
+) => HostedChatRouteError | null;
 export declare const getHostedChatSteerTelemetry: (args: {
 	acceptedTurnId?: string | null;
 	errorCode?: string | null;
@@ -25,6 +29,7 @@ export declare const getHostedChatSteerTelemetry: (args: {
 	turn_steer_rejection_reason: string | null;
 	turn_steer_result: "accepted" | "rejected";
 };
+// Every intent names the run it continues, so callers never re-derive it.
 export type HostedChatTurnIntent<
 	RunId extends string = string,
 	QueuedMessageId extends string = string,
@@ -32,10 +37,15 @@ export type HostedChatTurnIntent<
 	| { type: "direct"; continueRunId: RunId | null }
 	| {
 			type: "replay";
+			continueRunId: null;
 			expectedStatus: "paused" | "queued";
 			queuedMessageId: QueuedMessageId;
 	  }
-	| { type: "steer"; queuedMessageId: QueuedMessageId; runId: RunId };
+	| {
+			type: "steer";
+			continueRunId: RunId;
+			queuedMessageId: QueuedMessageId;
+	  };
 export declare const parseHostedChatTurnIntent: (args: {
 	continueRunId?: unknown;
 	hasMessage?: boolean;
@@ -68,8 +78,13 @@ export declare const getHostedChatInputValidationErrorResponse: (
 		error: string;
 	};
 };
+export declare const isHostedChatContinuationInput: (args: {
+	hasLocalCapabilitySession: boolean;
+	isUserQuestionAnswer: boolean;
+	message: UIMessage;
+}) => boolean;
 export declare const validateHostedChatRequestInput: (args: {
-	allowLocalFolderToolContinuation?: boolean;
+	hasLocalCapabilitySession: boolean;
 	message?: UIMessage | null;
 	turnIntent: HostedChatTurnIntent;
 }) => null | {
@@ -82,7 +97,6 @@ export declare const validateHostedChatRequestInput: (args: {
 export declare const validateHostedChatActiveRunPolicy: (args: {
 	attachableRun?: { _id: string } | null;
 	continueRunId?: string | null;
-	supersedeActiveRun?: boolean;
 	trigger?: "submit-message" | "regenerate-message" | string | null;
 }) => null | {
 	activeRunId: string;
@@ -98,9 +112,6 @@ export declare const clampHostedChatWhitespace: (value: string) => string;
 export declare const clampHostedNoteContext: (value: string) => string;
 export declare const generateHostedChatMessageId: () => string;
 export declare const getHostedChatMessageText: (message: UIMessage) => string;
-export declare const getHostedChatPreviewFromMessage: (
-	message: UIMessage,
-) => string;
 export declare const toHostedStoredMessage: (message: UIMessage) => {
 	id: string;
 	role: StoredUiMessageRole;
@@ -114,7 +125,7 @@ export declare const toHostedQueuedUserMessage: (queuedMessage: {
 	metadataJson?: string;
 	filesJson: string;
 	text: string;
-}) => UIMessage;
+}) => UIMessage<ChatMessageMetadata>;
 export declare const buildHostedChatSaveMessageArgs: <
 	WorkspaceId extends string,
 	NoteId extends string,
@@ -129,7 +140,6 @@ export declare const buildHostedChatSaveMessageArgs: <
 	chatId: string;
 	noteId: NoteId | undefined;
 	title: string | undefined;
-	preview: string;
 	message: ReturnType<typeof toHostedStoredMessage>;
 };
 export declare const prepareHostedChatBranch: (args: {
@@ -197,5 +207,3 @@ export declare const generateHostedChatTitle: (args: {
 	safetyIdentifier: string;
 	userMessage: UIMessage;
 }) => Promise<string>;
-export { createHostedActiveChatStreamSession } from "./hosted-chat-active-stream.mjs";
-export { buildHostedSteeredGenerationTranscript } from "./hosted-chat-stream-lifecycle.mjs";

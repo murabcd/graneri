@@ -1,16 +1,9 @@
 import * as React from "react";
 import type { AttachableAssistantRun } from "@/lib/attachable-assistant-run";
-
-export type ChatTurnAdmission =
-	| { status: "canceled" }
-	| AdmittedTurn<"direct">
-	| AdmittedTurn<"current_run">;
-
-type AdmittedTurn<Status extends "current_run" | "direct"> = {
-	beginDirectSubmission: () => void;
-	completeQueuedAdmission: () => void;
-	status: Status;
-};
+import type {
+	AdmittedTurn,
+	ChatTurnAdmission,
+} from "@/lib/chat-submit-session";
 
 type LocalSubmissionBoundary = {
 	promise: Promise<SubmissionBoundaryOutcome>;
@@ -114,6 +107,11 @@ export const useChatTurnAdmission = ({
 			scopeVersion: number,
 			status: Status,
 		): AdmittedTurn<Status> => ({
+			abandonDirectSubmission: () => {
+				if (unobservedDirectSubmissionRef.current === boundary) {
+					unobservedDirectSubmissionRef.current = null;
+				}
+			},
 			beginDirectSubmission: () => {
 				if (scopeVersionRef.current === scopeVersion) {
 					unobservedDirectSubmissionRef.current = boundary;
@@ -135,58 +133,36 @@ export const useChatTurnAdmission = ({
 
 	React.useEffect(() => cancelPendingAdmissions, [cancelPendingAdmissions]);
 
+	// A turn waits behind the turns admitted before it while a run or request
+	// is pending; otherwise it is admitted directly once the current task ends.
 	const runTurnAdmission = React.useCallback(
 		<Result>(operation: (admission: ChatTurnAdmission) => Promise<Result>) => {
 			const operationScopeVersion = scopeVersionRef.current;
-			const unobservedDirectSubmission = unobservedDirectSubmissionRef.current;
-			const pendingAdmissionBoundary = pendingAdmissionBoundaryRef.current;
-			if (
-				activeRun ||
-				isAiRequestPending ||
-				unobservedDirectSubmission ||
-				pendingAdmissionBoundary
-			) {
-				const predecessorBoundary = admissionTailRef.current;
-				const boundary = createLocalSubmissionBoundary();
-				admissionBoundariesRef.current.add(boundary);
-				admissionTailRef.current = boundary.promise;
-				pendingAdmissionBoundaryRef.current = boundary;
-				const predecessorOwnsPendingRequest = Boolean(
-					unobservedDirectSubmission || pendingAdmissionBoundary,
-				);
-				const result = predecessorBoundary.then((predecessorOutcome) => {
-					if (scopeVersionRef.current !== operationScopeVersion) {
-						return operation({ status: "canceled" });
-					}
-					if (
-						!activeRun &&
-						predecessorOutcome === "no_active" &&
-						(predecessorOwnsPendingRequest || !isAiRequestPending)
-					) {
-						return operation(admit(boundary, operationScopeVersion, "direct"));
-					}
-					return operation(
-						admit(boundary, operationScopeVersion, "current_run"),
-					);
-				});
-				void result.then(
-					() => completeAdmissionBoundary(boundary),
-					() => discardAdmissionBoundary(boundary, "no_active"),
-				);
-				return result;
-			}
-
+			const predecessorOwnsPendingRequest = Boolean(
+				unobservedDirectSubmissionRef.current ||
+					pendingAdmissionBoundaryRef.current,
+			);
+			const predecessorBoundary =
+				activeRun || isAiRequestPending || predecessorOwnsPendingRequest
+					? admissionTailRef.current
+					: NO_ACTIVE_SUBMISSION_BOUNDARY;
 			const boundary = createLocalSubmissionBoundary();
 			admissionBoundariesRef.current.add(boundary);
-			pendingAdmissionBoundaryRef.current = boundary;
 			admissionTailRef.current = boundary.promise;
-			const result = Promise.resolve().then(() =>
-				operation(
-					scopeVersionRef.current === operationScopeVersion
-						? admit(boundary, operationScopeVersion, "direct")
-						: { status: "canceled" },
-				),
-			);
+			pendingAdmissionBoundaryRef.current = boundary;
+			const result = predecessorBoundary.then((predecessorOutcome) => {
+				if (scopeVersionRef.current !== operationScopeVersion) {
+					return operation({ status: "canceled" });
+				}
+				if (
+					!activeRun &&
+					predecessorOutcome === "no_active" &&
+					(predecessorOwnsPendingRequest || !isAiRequestPending)
+				) {
+					return operation(admit(boundary, operationScopeVersion, "direct"));
+				}
+				return operation(admit(boundary, operationScopeVersion, "current_run"));
+			});
 			void result.then(
 				() => completeAdmissionBoundary(boundary),
 				() => discardAdmissionBoundary(boundary, "no_active"),
@@ -202,5 +178,5 @@ export const useChatTurnAdmission = ({
 		],
 	);
 
-	return { cancelPendingAdmissions, runTurnAdmission };
+	return { runTurnAdmission };
 };

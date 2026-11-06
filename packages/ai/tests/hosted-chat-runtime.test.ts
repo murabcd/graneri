@@ -88,6 +88,7 @@ describe("hosted chat route contract", () => {
 			ok: true,
 			intent: {
 				type: "replay",
+				continueRunId: null,
 				expectedStatus: "paused",
 				queuedMessageId: "queued-replay-1",
 			},
@@ -103,8 +104,8 @@ describe("hosted chat route contract", () => {
 			ok: true,
 			intent: {
 				type: "steer",
+				continueRunId: "run-1",
 				queuedMessageId: "queued-1",
-				runId: "run-1",
 			},
 		});
 		expect(
@@ -254,8 +255,11 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Chat not found.",
-			errorCode: "CHAT_NOT_FOUND",
+			eventErrorCode: "CHAT_NOT_FOUND",
+			payload: {
+				error: "Chat not found.",
+				errorCode: "CHAT_NOT_FOUND",
+			},
 			statusCode: 409,
 		});
 	});
@@ -269,8 +273,11 @@ describe("hosted chat route contract", () => {
 		);
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Assistant run cannot accept steered user input.",
-			errorCode: "INVALID_ASSISTANT_RUN_TRANSITION",
+			eventErrorCode: "INVALID_ASSISTANT_RUN_TRANSITION",
+			payload: {
+				error: "Assistant run cannot accept steered user input.",
+				errorCode: "INVALID_ASSISTANT_RUN_TRANSITION",
+			},
 			statusCode: 409,
 		});
 	});
@@ -284,8 +291,11 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Chat already has an active assistant run.",
-			errorCode: "ASSISTANT_RUN_ACTIVE",
+			eventErrorCode: "ASSISTANT_RUN_ACTIVE",
+			payload: {
+				error: "Chat already has an active assistant run.",
+				errorCode: "ASSISTANT_RUN_ACTIVE",
+			},
 			statusCode: 409,
 		});
 	});
@@ -300,7 +310,7 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toMatchObject({
-			errorCode: code,
+			eventErrorCode: code,
 			statusCode: 409,
 		});
 	});
@@ -315,7 +325,7 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toMatchObject({
-			errorCode: code,
+			eventErrorCode: code,
 			statusCode: 409,
 		});
 	});
@@ -330,8 +340,11 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Queue invariant failed.",
-			errorCode: code,
+			eventErrorCode: code,
+			payload: {
+				error: "Queue invariant failed.",
+				errorCode: code,
+			},
 			statusCode: 500,
 		});
 	});
@@ -347,8 +360,11 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Document is too large.",
-			errorCode: "input_too_large",
+			eventErrorCode: "input_too_large",
+			payload: {
+				error: "Document is too large.",
+				errorCode: "input_too_large",
+			},
 			statusCode: 400,
 		});
 	});
@@ -362,8 +378,11 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Chat branch target is no longer available.",
-			errorCode: "CHAT_BRANCH_TARGET_NOT_FOUND",
+			eventErrorCode: "CHAT_BRANCH_TARGET_NOT_FOUND",
+			payload: {
+				error: "Chat branch target is no longer available.",
+				errorCode: "CHAT_BRANCH_TARGET_NOT_FOUND",
+			},
 			statusCode: 409,
 		});
 	});
@@ -377,8 +396,11 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Chat branch target is too far back to replace.",
-			errorCode: "CHAT_BRANCH_TARGET_TOO_OLD",
+			eventErrorCode: "CHAT_BRANCH_TARGET_TOO_OLD",
+			payload: {
+				error: "Chat branch target is too far back to replace.",
+				errorCode: "CHAT_BRANCH_TARGET_TOO_OLD",
+			},
 			statusCode: 409,
 		});
 	});
@@ -392,8 +414,11 @@ describe("hosted chat route contract", () => {
 		});
 
 		expect(getHostedChatConvexRouteError(error)).toEqual({
-			error: "Chat context changed while its history was being compacted.",
-			errorCode: code,
+			eventErrorCode: code,
+			payload: {
+				error: "Chat context changed while its history was being compacted.",
+				errorCode: code,
+			},
 			statusCode: 409,
 		});
 	});
@@ -412,10 +437,13 @@ describe("hosted chat route contract", () => {
 					new Error(`Could not find public function for '${missingFunction}'.`),
 				),
 			).toEqual({
-				error: expect.stringContaining(
-					`Convex deployment is out of sync with this Graneri checkout. Missing Convex function: ${missingFunction}.`,
-				),
-				errorCode: "convex_deployment_out_of_sync",
+				eventErrorCode: "convex_deployment_out_of_sync",
+				payload: {
+					error: expect.stringContaining(
+						`Convex deployment is out of sync with this Graneri checkout. Missing Convex function: ${missingFunction}.`,
+					),
+					errorCode: "convex_deployment_out_of_sync",
+				},
 				statusCode: 500,
 			});
 		}
@@ -440,6 +468,7 @@ describe("hosted chat route contract", () => {
 	it("validates hosted chat request input before route execution", () => {
 		expect(
 			validateHostedChatRequestInput({
+				hasLocalCapabilitySession: false,
 				message: null,
 				turnIntent: { type: "direct", continueRunId: null },
 			}),
@@ -452,6 +481,7 @@ describe("hosted chat route contract", () => {
 		});
 		expect(
 			validateHostedChatRequestInput({
+				hasLocalCapabilitySession: false,
 				message: {
 					id: "empty-user",
 					role: "user",
@@ -468,6 +498,7 @@ describe("hosted chat route contract", () => {
 		});
 		expect(
 			validateHostedChatRequestInput({
+				hasLocalCapabilitySession: false,
 				message: null,
 				turnIntent: {
 					type: "replay",
@@ -478,6 +509,7 @@ describe("hosted chat route contract", () => {
 		).toBeNull();
 		expect(
 			validateHostedChatRequestInput({
+				hasLocalCapabilitySession: false,
 				message: {
 					id: "assistant-question",
 					role: "assistant",
@@ -513,6 +545,7 @@ describe("hosted chat route contract", () => {
 		).toBeNull();
 		expect(
 			validateHostedChatRequestInput({
+				hasLocalCapabilitySession: false,
 				message: {
 					id: "assistant-question-without-run",
 					role: "assistant",
@@ -548,6 +581,7 @@ describe("hosted chat route contract", () => {
 		).toMatchObject({ errorCode: "input_empty" });
 		expect(
 			validateHostedChatRequestInput({
+				hasLocalCapabilitySession: false,
 				message: {
 					id: "assistant-local-tool-output",
 					role: "assistant",
@@ -572,7 +606,7 @@ describe("hosted chat route contract", () => {
 		).toMatchObject({ errorCode: "input_empty" });
 		expect(
 			validateHostedChatRequestInput({
-				allowLocalFolderToolContinuation: true,
+				hasLocalCapabilitySession: true,
 				message: {
 					id: "assistant-local-tool-output",
 					role: "assistant",
@@ -597,6 +631,7 @@ describe("hosted chat route contract", () => {
 		).toBeNull();
 		expect(
 			validateHostedChatRequestInput({
+				hasLocalCapabilitySession: false,
 				message: {
 					id: "assistant-approval",
 					role: "assistant",
@@ -620,15 +655,26 @@ describe("hosted chat route contract", () => {
 			toHostedQueuedUserMessage({
 				filesJson: "[]",
 				messageId: "queued-message-1",
-				metadataJson: JSON.stringify({ client: "ignored-for-trust" }),
+				metadataJson: JSON.stringify({
+					recipe: { name: "Daily", slug: "daily" },
+					recipeOnly: false,
+				}),
 				text: "Use the queued text",
 			}),
 		).toEqual({
 			id: "queued-message-1",
 			role: "user",
-			metadata: { client: "ignored-for-trust" },
+			metadata: { recipe: { name: "Daily", slug: "daily" }, recipeOnly: false },
 			parts: [{ type: "text", text: "Use the queued text" }],
 		});
+		expect(() =>
+			toHostedQueuedUserMessage({
+				filesJson: "[]",
+				messageId: "queued-message-invalid-metadata",
+				metadataJson: JSON.stringify({ client: "untrusted" }),
+				text: "Use the queued text",
+			}),
+		).toThrow("Queued chat message metadata is invalid.");
 		expect(() =>
 			toHostedQueuedUserMessage({
 				filesJson: "[]",
@@ -834,7 +880,7 @@ describe("hosted chat route contract", () => {
 		});
 	});
 
-	it("allows active run continuations, regeneration, and superseding sends", () => {
+	it("allows active run continuations and regeneration", () => {
 		const attachableRun = { _id: "run-1" };
 
 		expect(
@@ -848,13 +894,6 @@ describe("hosted chat route contract", () => {
 			validateHostedChatActiveRunPolicy({
 				attachableRun,
 				trigger: "regenerate-message",
-			}),
-		).toBeNull();
-		expect(
-			validateHostedChatActiveRunPolicy({
-				attachableRun,
-				supersedeActiveRun: true,
-				trigger: "submit-message",
 			}),
 		).toBeNull();
 	});

@@ -717,72 +717,6 @@ test("claimForSteer only claims for the current active run", async () => {
 	expect(persistedQueuedMessage?.status).toBe("paused");
 });
 
-test("claimForSteer fails closed when multiple active runs exist", async () => {
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	await createChat({
-		asOwner,
-		chatId: "chat-duplicate-active-run",
-		workspaceId,
-	});
-	const run = await startRun({
-		asOwner,
-		chatId: "chat-duplicate-active-run",
-		workspaceId,
-	});
-	const queuedMessage = await asOwner.mutation(
-		api.assistantQueuedMessages.enqueueForActiveRun,
-		{
-			workspaceId,
-			chatId: "chat-duplicate-active-run",
-			runId: run._id,
-			message: queuedMessageInput("queued-1", "Follow up"),
-		},
-	);
-	await insertDuplicateActiveRun({ run, t, workspaceId });
-
-	await expect(
-		asOwner.mutation(api.assistantQueuedMessages.claimForSteer, {
-			runId: run._id,
-			queuedMessageId: queuedMessage._id,
-		}),
-	).rejects.toThrow("ASSISTANT_RUN_INVARIANT_VIOLATION");
-
-	const persistedQueuedMessage = await t.run(async (ctx) =>
-		ctx.db
-			.query("assistantQueuedMessages")
-			.withIndex("by_runId_and_status", (q) =>
-				q.eq("runId", run._id).eq("status", "queued"),
-			)
-			.first(),
-	);
-	expect(persistedQueuedMessage?.messageId).toBe("queued-1");
-	expectUnclaimedQueueRow(persistedQueuedMessage, "queued");
-});
-
-test("listQueuedForChat fails closed when multiple active runs exist", async () => {
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	await createChat({ asOwner, chatId: "chat-duplicate-list", workspaceId });
-	const run = await startRun({
-		asOwner,
-		chatId: "chat-duplicate-list",
-		workspaceId,
-	});
-	await asOwner.mutation(api.assistantQueuedMessages.enqueueForActiveRun, {
-		workspaceId,
-		chatId: "chat-duplicate-list",
-		runId: run._id,
-		message: queuedMessageInput("queued-1", "Do not list"),
-	});
-	await insertDuplicateActiveRun({ run, t, workspaceId });
-
-	await expect(
-		asOwner.query(api.assistantQueuedMessages.listQueuedForChat, {
-			workspaceId,
-			chatId: "chat-duplicate-list",
-		}),
-	).rejects.toThrow("ASSISTANT_RUN_INVARIANT_VIOLATION");
-});
-
 test("claimForSteer rejects invalid durable payloads before claiming", async () => {
 	const { asOwner, t, workspaceId } = await createWorkspace();
 	await createChat({ asOwner, chatId: "chat-claim-invalid", workspaceId });
@@ -1024,34 +958,6 @@ test("queued follow-ups can be reordered before they drain", async () => {
 		"queued-1",
 	]);
 	expect(claimedMessage?.messageId).toBe("queued-2");
-});
-
-test("reorderQueuedForChat fails closed when multiple active runs exist", async () => {
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	await createChat({ asOwner, chatId: "chat-duplicate-reorder", workspaceId });
-	const run = await startRun({
-		asOwner,
-		chatId: "chat-duplicate-reorder",
-		workspaceId,
-	});
-	const queuedMessage = await asOwner.mutation(
-		api.assistantQueuedMessages.enqueueForActiveRun,
-		{
-			workspaceId,
-			chatId: "chat-duplicate-reorder",
-			runId: run._id,
-			message: queuedMessageInput("queued-1", "Do not reorder"),
-		},
-	);
-	await insertDuplicateActiveRun({ run, t, workspaceId });
-
-	await expect(
-		asOwner.mutation(api.assistantQueuedMessages.reorderQueuedForChat, {
-			workspaceId,
-			chatId: "chat-duplicate-reorder",
-			queuedMessageIds: [queuedMessage._id],
-		}),
-	).rejects.toThrow("ASSISTANT_RUN_INVARIANT_VIOLATION");
 });
 
 test("reorderQueuedForChat rejects missing chat scope", async () => {
@@ -1504,6 +1410,8 @@ test("stopping a run pauses claimed input and reports stale queued replay unavai
 		assistantMessageId: run.assistantMessageId,
 	});
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		workspaceId,
+		chatId: "chat-steer-stop",
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
 	});
@@ -1590,6 +1498,8 @@ test("resuming after Stop atomically restores every interrupted row", async () =
 		assistantMessageId: run.assistantMessageId,
 	});
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		workspaceId,
+		chatId,
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
 	});
@@ -2110,7 +2020,11 @@ test("a follow-up Stop interrupted waits paused behind the stopped run, never be
 	).toBe(true);
 	const stop = { runId: run._id, assistantMessageId: run.assistantMessageId };
 	await asOwner.mutation(api.assistantRuns.requestStopAssistantRun, stop);
-	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, stop);
+	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		...stop,
+		workspaceId,
+		chatId,
+	});
 	// Ended: stored paused behind it.
 	expect(
 		await asOwner.mutation(api.assistantQueuedMessages.enqueueStoppedFollowUp, {

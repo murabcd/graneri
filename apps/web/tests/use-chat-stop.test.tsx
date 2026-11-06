@@ -2,7 +2,10 @@ import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { useChatStop } from "../src/hooks/use-chat-stop";
-import type { ChatStopFence } from "../src/lib/chat-request-coordinator";
+import {
+	ChatStopError,
+	type ChatStopFence,
+} from "../src/lib/chat-request-coordinator";
 
 const runId = "run-one" as Id<"assistantRuns">;
 
@@ -31,7 +34,6 @@ it("captures accepted work before async waits, fences unsent work to the runs it
 					events.push("local");
 				};
 			},
-			contextLabel: "chat",
 			stopExternalRun: async () => {
 				events.push("external");
 				return true;
@@ -39,7 +41,7 @@ it("captures accepted work before async waits, fences unsent work to the runs it
 			stopRequests,
 		}),
 	);
-	const stopping = result.current.stopCurrentStream();
+	const stopping = result.current();
 	expect(events).toEqual([
 		"capture",
 		"server",
@@ -56,19 +58,18 @@ it("captures accepted work before async waits, fences unsent work to the runs it
 
 it("releases the captured local reader when a server stop fails", async () => {
 	const stopLocal = vi.fn();
-	const failure = new Error("Stop failed");
+	const failure = new ChatStopError([], new Error("Stop failed"));
 	const { result } = renderHook(() =>
 		useChatStop({
 			activeRunId: null,
 			cancelPreparedRequests: vi.fn(),
 			captureLocalStop: () => stopLocal,
-			contextLabel: "chat",
 			stopRequests: async () => {
 				throw failure;
 			},
 		}),
 	);
-	await expect(result.current.stopCurrentStream()).rejects.toBe(failure);
+	await expect(result.current()).rejects.toBe(failure);
 	expect(stopLocal).toHaveBeenCalledOnce();
 });
 
@@ -84,14 +85,13 @@ it("retains pending acceptance even when stopping an automation fails first", as
 			activeRunId: null,
 			cancelPreparedRequests: vi.fn(),
 			captureLocalStop: () => stopLocal,
-			contextLabel: "chat",
 			stopRequests: () => pendingAcceptance.then(() => []),
 			stopExternalRun: async () => {
 				throw failure;
 			},
 		}),
 	);
-	const stopping = result.current.stopCurrentStream();
+	const stopping = result.current();
 	const rejected = expect(stopping).rejects.toBe(failure);
 	await act(() => Promise.resolve());
 	expect(stopLocal).not.toHaveBeenCalled();

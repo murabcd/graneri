@@ -26,7 +26,7 @@ const LAYOUT_EPSILON_PX = 0.5;
 export const CHAT_THREAD_COMPOSER_CLEARANCE_VAR =
 	"--chat-thread-composer-clearance";
 
-export type ChatThreadScrollAlign = "start" | "center" | "end" | "nearest";
+export type ChatThreadScrollAlign = "start" | "center";
 
 export type ChatThreadScrollToMessageOptions = {
 	align?: ChatThreadScrollAlign;
@@ -168,8 +168,8 @@ export class ChatThreadScroll {
 	#cancelAnimation: (() => void) | null = null;
 	#syncFrame: number | null = null;
 	#cleanup: (() => void) | null = null;
-	// Initial position, applied once the transcript has items.
-	#pendingRestore: { distance: number | null } | null = null;
+	// Initial distance from the bottom, applied once the transcript has items.
+	#pendingRestore: number | null = null;
 	// Sent message waiting for its turn to render before placing response room.
 	#pendingPlacementId: string | null = null;
 	#placedMessageId: string | null = null;
@@ -263,7 +263,9 @@ export class ChatThreadScroll {
 	setResponding(responding: boolean) {
 		// The final text and completion controls are already committed. Account
 		// for their growth before switching off response following.
-		if (this.#responding && !responding) this.#handleTranscriptResize();
+		if (this.#elements && this.#responding && !responding) {
+			this.#handleTranscriptResize();
+		}
 		this.#responding = responding;
 	}
 
@@ -272,14 +274,14 @@ export class ChatThreadScroll {
 	// be out of the document and report zero. Null until the initial position
 	// is applied, so a detach before then cannot overwrite the saved one.
 	get restorableDistance() {
-		if (this.#pendingRestore) return null;
+		if (this.#pendingRestore !== null) return null;
 		return Math.max(0, this.#lastDistance - this.#spacerHeight);
 	}
 
-	// `null` or a distance within the bottom threshold opens at the bottom,
-	// following new output.
-	requestRestore(distance: number | null) {
-		this.#pendingRestore = { distance };
+	// A distance within the bottom threshold opens at the bottom, following new
+	// output.
+	requestRestore(distance: number) {
+		this.#pendingRestore = distance;
 		this.#queuePendingWork();
 	}
 
@@ -289,10 +291,26 @@ export class ChatThreadScroll {
 		this.#queuePendingWork();
 	}
 
-	setComposerHeight(height: number) {
-		const viewport = this.#elements?.viewport;
+	// Keeps the transcript clear of an overlaid composer's height.
+	observeComposer(composer: HTMLElement) {
+		const measure = () => this.#setComposerHeight(composer.offsetHeight);
+		const stopObservingResize = this.#environment.observeResize(
+			[composer],
+			measure,
+		);
+		measure();
+		return () => {
+			stopObservingResize();
+			this.#setComposerHeight(0);
+		};
+	}
+
+	#setComposerHeight(height: number) {
 		const clearance = height > 0 ? height + COMPOSER_CLEARANCE_PX : 0;
-		if (!viewport || Math.abs(clearance - this.#composerClearance) < 1) return;
+		if (!this.#elements || Math.abs(clearance - this.#composerClearance) < 1) {
+			return;
+		}
+		const { viewport } = this.#elements;
 		const wasAtBottom = this.#distance() <= LAYOUT_EPSILON_PX;
 		this.#composerClearance = clearance;
 		viewport.style.setProperty(
@@ -314,12 +332,10 @@ export class ChatThreadScroll {
 
 	#runPendingWork() {
 		if (!this.#elements || this.#items.size === 0) return;
-		const restore = this.#pendingRestore;
-		if (restore) {
+		const distance = this.#pendingRestore;
+		if (distance !== null) {
 			this.#pendingRestore = null;
-			const { distance } = restore;
-			const atBottom =
-				distance === null || distance <= CHAT_THREAD_AT_BOTTOM_PX;
+			const atBottom = distance <= CHAT_THREAD_AT_BOTTOM_PX;
 			this.#following = atBottom;
 			this.#settleDistance = atBottom ? 0 : distance;
 			this.#transcriptHeight = this.#elements.transcript.offsetHeight;
@@ -335,12 +351,10 @@ export class ChatThreadScroll {
 	}
 
 	#placeResponseSpacer() {
-		const elements = this.#elements;
-		if (!elements) return;
 		this.#cancelRunningAnimation();
 		this.#following = false;
 		// The new message is already laid out; only later growth is the reply.
-		this.#transcriptHeight = elements.transcript.offsetHeight;
+		this.#transcriptHeight = this.#attached().transcript.offsetHeight;
 		this.#setSpacerHeight(this.#maxSpacerHeight());
 		this.#animateTo(
 			() => this.#maxScrollTop() - PLACED_DISTANCE_PX,
@@ -362,10 +376,7 @@ export class ChatThreadScroll {
 		this.#cancelRunningAnimation();
 		this.#setSpacerHeight(0);
 		this.#following = true;
-		if (
-			this.#distance() <= CHAT_THREAD_AT_BOTTOM_PX ||
-			this.#environment.prefersReducedMotion()
-		) {
+		if (this.#distance() <= CHAT_THREAD_AT_BOTTOM_PX) {
 			this.#setScrollTop(this.#maxScrollTop());
 			this.#afterLayoutChange();
 			return;
@@ -388,30 +399,19 @@ export class ChatThreadScroll {
 			scrollMargin = 0,
 		}: ChatThreadScrollToMessageOptions = {},
 	) {
-		const viewport = this.#elements?.viewport;
 		const item = this.#items.get(id);
-		if (!viewport || !item?.element.isConnected) return false;
+		if (!this.#elements || !item?.element.isConnected) return false;
 		this.#cancelRunningAnimation();
 		this.#following = false;
 		const top = this.#contentOffset(item.element);
-		const height = item.element.offsetHeight;
-		const viewportHeight = viewport.clientHeight;
-		const startTop = top - scrollMargin;
-		const endTop = top + height - viewportHeight + scrollMargin;
 		const target =
 			align === "start"
-				? startTop
-				: align === "center"
-					? top - (viewportHeight - height) / 2
-					: align === "end"
-						? endTop
-						: viewport.scrollTop > startTop
-							? startTop
-							: viewport.scrollTop < endTop
-								? endTop
-								: viewport.scrollTop;
+				? top - scrollMargin
+				: top -
+					(this.#elements.viewport.clientHeight - item.element.offsetHeight) /
+						2;
 		const clamped = Math.min(Math.max(0, target), this.#maxScrollTop());
-		if (behavior === "smooth" && !this.#environment.prefersReducedMotion()) {
+		if (behavior === "smooth") {
 			this.#animateTo(() => clamped, JUMP_DURATION_MS, easeOutCubic);
 		} else {
 			this.#setScrollTop(clamped);
@@ -420,22 +420,29 @@ export class ChatThreadScroll {
 		return true;
 	}
 
+	// The attached elements. Every public entry point checks attachment first,
+	// and listeners, observers, and frames end at detach, so the private
+	// helpers below only run while attached.
+	#attached() {
+		if (!this.#elements) {
+			throw new Error("Chat thread scroll is not attached.");
+		}
+		return this.#elements;
+	}
+
 	#distance() {
-		const viewport = this.#elements?.viewport;
-		return viewport
-			? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
-			: 0;
+		const { viewport } = this.#attached();
+		return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
 	}
 
 	#maxScrollTop() {
-		const viewport = this.#elements?.viewport;
-		return viewport ? viewport.scrollHeight - viewport.clientHeight : 0;
+		const { viewport } = this.#attached();
+		return viewport.scrollHeight - viewport.clientHeight;
 	}
 
 	#maxSpacerHeight() {
-		const viewport = this.#elements?.viewport;
-		if (!viewport) return 0;
-		const available = viewport.clientHeight - this.#composerClearance;
+		const available =
+			this.#attached().viewport.clientHeight - this.#composerClearance;
 		return Math.max(
 			0,
 			Math.min(
@@ -446,8 +453,7 @@ export class ChatThreadScroll {
 	}
 
 	#contentOffset(element: HTMLElement) {
-		const viewport = this.#elements?.viewport;
-		if (!viewport) return 0;
+		const { viewport } = this.#attached();
 		return (
 			element.getBoundingClientRect().top -
 			viewport.getBoundingClientRect().top +
@@ -456,23 +462,20 @@ export class ChatThreadScroll {
 	}
 
 	#setScrollTop(top: number) {
-		const viewport = this.#elements?.viewport;
-		if (!viewport) return;
+		const { viewport } = this.#attached();
 		viewport.scrollTop = top;
 		this.#lastScrollTop = viewport.scrollTop;
 	}
 
 	#setSpacerHeight(height: number) {
-		const spacer = this.#elements?.spacer;
 		const next = Math.max(0, Math.round(height));
-		if (!spacer || next === this.#spacerHeight) return;
+		if (next === this.#spacerHeight) return;
 		this.#spacerHeight = next;
-		spacer.style.height = `${next}px`;
+		this.#attached().spacer.style.height = `${next}px`;
 	}
 
 	#setIntent(direction: ScrollIntent["direction"]) {
 		this.#cancelRunningAnimation();
-		this.#settleDistance = null;
 		this.#intent = {
 			direction,
 			expiresAt: performance.now() + SCROLL_INTENT_MS,
@@ -516,9 +519,7 @@ export class ChatThreadScroll {
 	}
 
 	#handleScroll() {
-		const viewport = this.#elements?.viewport;
-		if (!viewport) return;
-		const scrollTop = viewport.scrollTop;
+		const { scrollTop } = this.#attached().viewport;
 		const delta = scrollTop - this.#lastScrollTop;
 		this.#lastScrollTop = scrollTop;
 		const intent = this.#activeIntent();
@@ -539,9 +540,7 @@ export class ChatThreadScroll {
 	}
 
 	#handleTranscriptResize() {
-		const elements = this.#elements;
-		if (!elements) return;
-		const height = elements.transcript.offsetHeight;
+		const height = this.#attached().transcript.offsetHeight;
 		const growth = height - this.#transcriptHeight;
 		this.#transcriptHeight = height;
 		if (Math.abs(growth) < LAYOUT_EPSILON_PX) return;
@@ -594,9 +593,8 @@ export class ChatThreadScroll {
 	}
 
 	#captureAnchor() {
-		const viewport = this.#elements?.viewport;
+		const { viewport } = this.#attached();
 		this.#anchor = null;
-		if (!viewport) return;
 		const viewportTop = viewport.getBoundingClientRect().top;
 		let anchorTop = Number.POSITIVE_INFINITY;
 		for (const item of this.#items.values()) {
@@ -613,8 +611,7 @@ export class ChatThreadScroll {
 	}
 
 	#afterLayoutChange() {
-		const elements = this.#elements;
-		if (!elements) return;
+		const elements = this.#attached();
 		// The spacer is only room for an answer; drop it once the reader has left
 		// it fully below the fold. A running scroll (placement moving toward the
 		// spacer) is not the reader leaving it.
@@ -643,8 +640,7 @@ export class ChatThreadScroll {
 	}
 
 	#sync() {
-		const viewport = this.#elements?.viewport;
-		if (!viewport) return;
+		const { viewport } = this.#attached();
 		const distance = this.#distance();
 		const jumpThreshold =
 			this.#spacerHeight > 0
@@ -688,8 +684,7 @@ export class ChatThreadScroll {
 		ease: (progress: number) => number,
 		{ snapWithinPx }: { snapWithinPx?: number } = {},
 	) {
-		const viewport = this.#elements?.viewport;
-		if (!viewport) return;
+		const { viewport } = this.#attached();
 		this.#cancelRunningAnimation();
 		if (this.#environment.prefersReducedMotion()) {
 			this.#setScrollTop(getTarget());

@@ -7,9 +7,13 @@ import {
 	type ResubmitChatTurn,
 	useUnconfirmedChatSubmissionOwner,
 } from "../src/hooks/use-unconfirmed-chat-submission-owner";
+import type { ChatSendOutcome } from "../src/lib/chat-send";
 import type { SendChatTurn } from "../src/lib/chat-submit-session";
-import { ChatSendUnconfirmedError } from "../src/lib/resumable-chat-transport";
-import { listUnconfirmedChatIds } from "../src/lib/unconfirmed-chat-submissions";
+import {
+	getUnconfirmedChatSubmissionScope,
+	listUnconfirmedChatIds,
+	listUnconfirmedChatSubmissions,
+} from "../src/lib/unconfirmed-chat-submissions";
 
 const workspaceId = "workspace-1" as Id<"workspaces">;
 const body = {
@@ -20,14 +24,18 @@ const body = {
 	timezone: "UTC",
 	workspaceId,
 } as Parameters<SendChatTurn>[1]["body"];
-const unconfirmed = () =>
-	new ChatSendUnconfirmedError("Something went wrong.", null);
+
+// The ids the store holds for a chat, in send order.
+const storedIds = (chatId: string) =>
+	listUnconfirmedChatSubmissions(
+		getUnconfirmedChatSubmissionScope({ chatId, workspaceId }),
+	).map((submission) => submission.input.messageId);
 
 let chatCount = 0;
 const renderOwner = (chatId: string, persistedMessages: UIMessage[] = []) => {
 	const resendMessage = vi.fn<
 		Parameters<typeof useUnconfirmedChatSubmissionOwner>[0]["resendMessage"]
-	>(async () => undefined);
+	>(async () => "accepted");
 	const rollbackOptimisticMessage = vi.fn();
 	const hook = renderHook(
 		({ persisted }) =>
@@ -49,13 +57,9 @@ const failSend = async (
 	message = { messageId: "message-a", text: "Question A" },
 ) => {
 	const owner = renderOwner(chatId);
-	const send = owner.result.current.trackSubmission(async () => {
-		throw unconfirmed();
-	});
+	const send = owner.result.current.trackSubmission(async () => "unconfirmed");
 	await act(async () => {
-		await expect(send(message, { body })).rejects.toBeInstanceOf(
-			ChatSendUnconfirmedError,
-		);
+		await expect(send(message, { body })).resolves.toBe("unconfirmed");
 	});
 	return owner;
 };
@@ -93,8 +97,8 @@ describe("useUnconfirmedChatSubmissionOwner", () => {
 		const chatId = nextChatId();
 		const owner = renderOwner(chatId);
 		let failInFlight!: () => void;
-		const inFlight = new Promise<never>((_, reject) => {
-			failInFlight = () => reject(unconfirmed());
+		const inFlight = new Promise<ChatSendOutcome>((resolve) => {
+			failInFlight = () => resolve("unconfirmed");
 		});
 		const send = owner.result.current.trackSubmission(() => inFlight);
 		let sent!: Promise<unknown>;
@@ -103,12 +107,12 @@ describe("useUnconfirmedChatSubmissionOwner", () => {
 		});
 
 		// Stored durably, but no error or Retry while it is in flight.
-		expect(owner.result.current.submissions).toHaveLength(1);
+		expect(storedIds(chatId)).toEqual(["message-a"]);
 		expect(owner.result.current.unconfirmedSubmissions).toEqual([]);
 
 		await act(async () => {
 			failInFlight();
-			await expect(sent).rejects.toBeInstanceOf(ChatSendUnconfirmedError);
+			await expect(sent).resolves.toBe("unconfirmed");
 		});
 		expect(
 			owner.result.current.unconfirmedSubmissions.map(
@@ -199,7 +203,7 @@ describe("useUnconfirmedChatSubmissionOwner", () => {
 			{ body },
 		);
 		// Sent or queued, each is owned elsewhere now.
-		expect(owner.result.current.submissions).toEqual([]);
+		expect(storedIds(chatId)).toEqual([]);
 	});
 
 	it("keeps the batch guarded until every turn settles, then reports the failure", async () => {
@@ -266,19 +270,20 @@ describe("useUnconfirmedChatSubmissionOwner", () => {
 				);
 			}
 		});
-		owner.resendMessage.mockRejectedValueOnce(unconfirmed());
+		owner.resendMessage.mockResolvedValueOnce("unconfirmed");
 		const order: string[] = [];
 		const submit: ResubmitChatTurn = async (submission, { holdBack, send }) => {
 			const { messageId } = submission.input;
 			order.push(messageId);
 			if (messageId !== "message-a") return { status: "canceled" };
-			try {
-				// The real send path re-saves A before dispatch.
-				await send({ messageId, text: messageId }, { body });
-			} catch {
-				holdBack.abort();
+			// The real send path re-saves A before dispatch.
+			if (
+				(await send({ messageId, text: messageId }, { body })) === "accepted"
+			) {
+				return { status: "sent" };
 			}
-			return { status: "sent" };
+			holdBack.abort();
+			return { status: "unsent" };
 		};
 		await act(() => owner.result.current.resubmitAll(submit));
 
@@ -306,7 +311,7 @@ describe("useUnconfirmedChatSubmissionOwner", () => {
 			],
 		});
 
-		expect(owner.result.current.submissions).toEqual([]);
+		expect(storedIds(chatId)).toEqual([]);
 		expect(owner.result.current.messages).toEqual([]);
 	});
 
@@ -318,7 +323,7 @@ describe("useUnconfirmedChatSubmissionOwner", () => {
 			expect(owner.result.current.discard("message-a")).toBe(true);
 		});
 
-		expect(owner.result.current.submissions).toEqual([]);
+		expect(storedIds(chatId)).toEqual([]);
 		expect(owner.rollbackOptimisticMessage).toHaveBeenCalledWith("message-a");
 	});
 
@@ -361,6 +366,6 @@ describe("useUnconfirmedChatSubmissionOwner", () => {
 			window.dispatchEvent(new StorageEvent("storage", { key }));
 		});
 
-		expect(owner.result.current.submissions).toEqual([]);
+		expect(owner.result.current.messages).toEqual([]);
 	});
 });

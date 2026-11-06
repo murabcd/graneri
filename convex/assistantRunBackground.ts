@@ -20,15 +20,20 @@ import { createResourceAccess, getAuthorName } from "./domain";
 
 const { requireIdentity } = createResourceAccess("assistantRuns");
 
-export const startBackgroundAssistantRunForOwner = async (
+/**
+ * The one start operation for Convex-produced runs: validates and projects the
+ * job, consumes the hosted admission reservation (automations have none),
+ * starts the run, and schedules its execution.
+ */
+export const startConvexAssistantRun = async (
 	ctx: MutationCtx,
 	args: {
 		workspaceId: Id<"workspaces">;
 		chatId: string;
 		assistantMessageId: string;
-		admissionReservationId: Id<"aiAdmissionReservations">;
 		job: AssistantRunJob;
 		policy: "reject" | "supersede";
+		admissionReservationId: Id<"aiAdmissionReservations"> | null;
 		ownerTokenIdentifier: string;
 		authorName: string;
 		googleAuthUserId: string | null;
@@ -64,10 +69,12 @@ export const startBackgroundAssistantRunForOwner = async (
 		});
 	}
 
-	await consumeChatTurnAdmissionReservation(ctx, {
-		reservationId: args.admissionReservationId,
-		ownerTokenIdentifier: args.ownerTokenIdentifier,
-	});
+	if (args.admissionReservationId) {
+		await consumeChatTurnAdmissionReservation(ctx, {
+			reservationId: args.admissionReservationId,
+			ownerTokenIdentifier: args.ownerTokenIdentifier,
+		});
+	}
 	const run = await startAssistantRunForOwner(ctx, {
 		ownerTokenIdentifier: args.ownerTokenIdentifier,
 		workspaceId: args.workspaceId,
@@ -103,8 +110,13 @@ export const start = mutation({
 	returns: assistantRunValidator,
 	handler: async (ctx, args) => {
 		const identity = await requireIdentity(ctx);
-		return await startBackgroundAssistantRunForOwner(ctx, {
-			...args,
+		return await startConvexAssistantRun(ctx, {
+			workspaceId: args.workspaceId,
+			chatId: args.chatId,
+			assistantMessageId: args.assistantMessageId,
+			job: args.job,
+			policy: args.policy,
+			admissionReservationId: args.admissionReservationId,
 			ownerTokenIdentifier: identity.tokenIdentifier,
 			authorName: getAuthorName(identity),
 			googleAuthUserId: identity.subject,

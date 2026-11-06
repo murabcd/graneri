@@ -76,24 +76,6 @@ const getChatReconnectRequest = async () => {
 };
 
 describe("chat reconnect handler", () => {
-	it("returns structured lifecycle errors when run lookup fails closed", async () => {
-		convexMock.query.mockRejectedValueOnce({
-			data: {
-				code: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-				message: "Chat has multiple active assistant runs.",
-			},
-		});
-
-		await expect(getChatReconnectRequest()).resolves.toEqual({
-			status: 409,
-			body: JSON.stringify({
-				error: "Chat has multiple active assistant runs.",
-				errorCode: "ASSISTANT_RUN_INVARIANT_VIOLATION",
-			}),
-		});
-		expect(convexMock.mutation).not.toHaveBeenCalled();
-	});
-
 	it("interrupts orphaned running runs with no live stream session", async () => {
 		convexMock.query.mockResolvedValueOnce({
 			_id: "run_1",
@@ -109,7 +91,6 @@ describe("chat reconnect handler", () => {
 
 		expect(convexMock.mutation.mock.calls.map(([name]) => name)).toEqual([
 			"assistantRuns:requestStopAssistantRun",
-			"chats:stopActiveStream",
 			"assistantRuns:finishStoppedAssistantRun",
 		]);
 	});

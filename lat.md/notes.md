@@ -30,8 +30,8 @@ sharing, save, and revision paths load the editor JSON through
 `requirePersistedNoteDocumentWithContent` in [[convex/noteDocument.ts]]. [[convex/noteRecords.ts]] owns project and archive
 transitions across both records, so callers cannot update metadata without its
 matching required search projection in the same transaction. Note catalog rows
-do not accept or store document bodies. The only compatibility read is the
-temporary legacy-content fallback described in [[convex#Large field placement]].
+do not accept or store document bodies, and editor JSON is read only from its
+side table as described in [[convex#Large field placement]].
 
 ## Editor files and images
 

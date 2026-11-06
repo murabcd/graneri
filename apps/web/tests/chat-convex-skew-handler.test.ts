@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { DEFAULT_CHAT_SETTINGS } from "@workspace/ai/chat-settings";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handleChatRequest } from "../server/chat-handler";
+import { handleChatSteerRequest } from "../server/chat-handler";
 
 const previousOpenAiApiKey = process.env.OPENAI_API_KEY;
 const previousConvexUrl = process.env.CONVEX_URL;
@@ -45,17 +45,15 @@ const postSteerRequestWithMockedConvex = async () => {
 	);
 
 	const server = createServer((request, response) => {
-		void handleChatRequest(request, response, { isSteerRoute: true }).catch(
-			(error: unknown) => {
-				response.statusCode = 500;
-				response.setHeader("Content-Type", "application/json");
-				response.end(
-					JSON.stringify({
-						error: error instanceof Error ? error.message : String(error),
-					}),
-				);
-			},
-		);
+		void handleChatSteerRequest(request, response).catch((error: unknown) => {
+			response.statusCode = 500;
+			response.setHeader("Content-Type", "application/json");
+			response.end(
+				JSON.stringify({
+					error: error instanceof Error ? error.message : String(error),
+				}),
+			);
+		});
 	});
 
 	await new Promise<void>((resolve) => {

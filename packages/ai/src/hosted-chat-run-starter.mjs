@@ -1,12 +1,7 @@
 import { createHostedActiveChatStreamSession } from "./hosted-chat-active-stream.mjs";
 
-export const getHostedChatRunStartPolicy = ({
-	supersedeActiveRun = false,
-	trigger,
-}) =>
-	trigger === "regenerate-message" || supersedeActiveRun
-		? "supersede"
-		: "reject";
+export const getHostedChatRunStartPolicy = ({ trigger }) =>
+	trigger === "regenerate-message" ? "supersede" : "reject";
 
 const getErrorText = (error, fallback) =>
 	error instanceof Error ? error.message : fallback;
@@ -17,7 +12,6 @@ export const startHostedChatRun = async ({
 	chatId,
 	continueRunId,
 	controllers,
-	deleteActiveStreamSnapshot,
 	failAssistantRun,
 	finishActiveStreamToolCall,
 	localCapabilitySession,
@@ -27,7 +21,6 @@ export const startHostedChatRun = async ({
 	startActiveStream,
 	startActiveStreamToolCall,
 	startAssistantRun,
-	supersedeActiveRun = false,
 	trigger,
 	transitionActiveStreamGeneration,
 	updateActiveStream,
@@ -48,10 +41,7 @@ export const startHostedChatRun = async ({
 			model,
 			reasoningEffort,
 			serviceTier,
-			policy: getHostedChatRunStartPolicy({
-				trigger,
-				supersedeActiveRun,
-			}),
+			policy: getHostedChatRunStartPolicy({ trigger }),
 		});
 
 		activeStreamSession = createHostedActiveChatStreamSession({
@@ -67,7 +57,6 @@ export const startHostedChatRun = async ({
 						assistantMessageId,
 					}),
 				updateActiveStream,
-				finishActiveStream: deleteActiveStreamSnapshot,
 				startActiveStreamToolCall,
 				finishActiveStreamToolCall,
 				transitionActiveStreamGeneration,

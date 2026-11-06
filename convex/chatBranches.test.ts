@@ -30,7 +30,6 @@ test("branching distinguishes an old target from a missing target", async () => 
 		settings: DEFAULT_CHAT_SETTINGS,
 		workspaceId,
 		chatId: "chat-oversized-branch",
-		preview: "Oldest prompt",
 		message: {
 			id: "message-0",
 			role: "user",

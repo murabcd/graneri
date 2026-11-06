@@ -74,7 +74,7 @@ describe("hosted chat turn controller", () => {
 			turnIntent: {
 				type: "steer",
 				queuedMessageId: "queued-1",
-				runId: "run-1",
+				continueRunId: "run-1",
 			},
 		});
 
@@ -110,7 +110,7 @@ describe("hosted chat turn controller", () => {
 				turnIntent: {
 					type: "steer",
 					queuedMessageId: "queued-1",
-					runId: "run-1",
+					continueRunId: "run-1",
 				},
 			}),
 		).resolves.toMatchObject({ ok: false, phase: "input_invalid" });
@@ -141,12 +141,40 @@ describe("hosted chat turn controller", () => {
 				turnIntent: {
 					type: "steer",
 					queuedMessageId: "queued-1",
-					runId: "run-1",
+					continueRunId: "run-1",
 				},
 			}),
 		).rejects.toThrow("Assistant run is not active.");
 		expect(claimSteer).toHaveBeenCalledOnce();
 		expect(validateInput).not.toHaveBeenCalled();
+	});
+
+	it("reports an ended run instead of failing when the steer target is gone", async () => {
+		const queuedInput = createQueuedInput({
+			claimSteer: vi.fn(async () => {
+				throw { data: { code: "ASSISTANT_RUN_NOT_ACTIVE" } };
+			}),
+		});
+		const controller = createController({ queuedInput });
+		const steer = (continueRunId: string) =>
+			controller.prepareInput({
+				turnIntent: {
+					type: "steer",
+					queuedMessageId: "queued-1",
+					continueRunId,
+				},
+			});
+
+		await expect(steer("run-1")).resolves.toEqual({
+			ok: false,
+			phase: "steer_run_ended",
+		});
+		await expect(steer("run-older")).resolves.toEqual({
+			ok: false,
+			phase: "steer_run_ended",
+		});
+		expect(queuedInput.claimSteer).toHaveBeenCalledOnce();
+		expect(queuedInput.releaseClaimed).not.toHaveBeenCalled();
 	});
 
 	it("claims replay input without steering an active turn", async () => {
@@ -165,6 +193,7 @@ describe("hosted chat turn controller", () => {
 		const result = await controller.prepareInput({
 			turnIntent: {
 				type: "replay",
+				continueRunId: null,
 				expectedStatus: "paused",
 				queuedMessageId: "queued-replay",
 			},
@@ -209,6 +238,7 @@ describe("hosted chat turn controller", () => {
 			controller.prepareInput({
 				turnIntent: {
 					type: "replay",
+					continueRunId: null,
 					expectedStatus: "queued",
 					queuedMessageId: "queued-replay",
 				},

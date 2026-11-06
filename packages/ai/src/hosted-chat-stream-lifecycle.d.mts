@@ -16,11 +16,20 @@ type FinalizedToolSet = {
 	hasTools: boolean;
 };
 
-export declare const buildHostedSteeredGenerationTranscript: (args: {
-	consumed: Array<{ input: UIMessage[]; stepNumber: number }>;
-	pending: UIMessage[];
+export declare const projectHostedSteeredGenerationBoundary: (args: {
+	consumed: ReadonlyArray<{
+		input: readonly UIMessage[];
+		stepNumber: number;
+	}>;
+	continuesGeneration: boolean;
+	pending: readonly UIMessage[];
 	responseMessage: UIMessage;
-}) => UIMessage[];
+}) => {
+	completedAssistantMessages: UIMessage[];
+	liveAssistantMessage: UIMessage | null;
+	orderedMessageIds: string[];
+	transcript: UIMessage[];
+};
 
 export declare const createHostedChatRunResponseStream: <
 	AssistantRunId extends string,

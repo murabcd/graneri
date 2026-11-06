@@ -72,6 +72,7 @@ test("stop and failure prevent background dispatch until explicitly resolved", a
 		await asOwner.query(api.assistantQueuedMessageDispatch.getHead, scope),
 	).toBeNull();
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		...scope,
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
 	});

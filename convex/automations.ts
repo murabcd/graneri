@@ -2,7 +2,6 @@ import {
 	type AutomationSchedule,
 	normalizeAutomationSchedule,
 } from "@workspace/ai/automation-schedule";
-import { getChatModel, isSupportedChatModel } from "@workspace/ai/models";
 import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -45,6 +44,7 @@ import {
 	automationDestinationValidator,
 	automationScheduleValidator,
 } from "./automationValidators";
+import { chatModelValidator } from "./chatSettingsModel";
 import {
 	clampWhitespace,
 	createResourceAccess,
@@ -66,10 +66,10 @@ const automationValidator = v.object({
 	projectId: v.union(v.id("projects"), v.null()),
 	title: v.string(),
 	prompt: v.string(),
-	model: v.string(),
+	model: chatModelValidator,
 	reasoningEffort: reasoningEffortValidator,
 	serviceTier: serviceTierValidator,
-	authorName: v.optional(v.string()),
+	authorName: v.string(),
 	webSearchEnabled: v.boolean(),
 	appsEnabled: v.boolean(),
 	appSources: v.array(automationAppSourceValidator),
@@ -169,12 +169,12 @@ const automationCreateArgs = {
 	projectId: v.union(v.id("projects"), v.null()),
 	title: v.string(),
 	prompt: v.string(),
-	model: v.string(),
+	model: chatModelValidator,
 	reasoningEffort: reasoningEffortValidator,
 	serviceTier: serviceTierValidator,
 	webSearchEnabled: v.boolean(),
-	appsEnabled: v.optional(v.boolean()),
-	appSources: v.optional(v.array(automationAppSourceValidator)),
+	appsEnabled: v.boolean(),
+	appSources: v.array(automationAppSourceValidator),
 	schedule: automationScheduleValidator,
 	target: automationTargetValidator,
 	destination: automationDestinationValidator,
@@ -188,12 +188,12 @@ const automationUpdateArgs = {
 	projectId: v.union(v.id("projects"), v.null()),
 	title: v.string(),
 	prompt: v.string(),
-	model: v.string(),
+	model: chatModelValidator,
 	reasoningEffort: reasoningEffortValidator,
 	serviceTier: serviceTierValidator,
 	webSearchEnabled: v.boolean(),
-	appsEnabled: v.optional(v.boolean()),
-	appSources: v.optional(v.array(automationAppSourceValidator)),
+	appsEnabled: v.boolean(),
+	appSources: v.array(automationAppSourceValidator),
 	schedule: automationScheduleValidator,
 	deliveryPolicy: automationDeliveryPolicyValidator,
 	stopCondition: v.optional(v.string()),
@@ -335,11 +335,11 @@ const normalizeStopCondition = (stopCondition: string | undefined) => {
 	return normalized;
 };
 
-const normalizeAppSources = (appSources: AutomationAppSource[] | undefined) => {
+const normalizeAppSources = (appSources: AutomationAppSource[]) => {
 	const normalizedSources = [];
 	const seenIds = new Set<string>();
 
-	for (const source of appSources ?? []) {
+	for (const source of appSources) {
 		const id = clampWhitespace(source.id);
 		const label = truncate(clampWhitespace(source.label), 80);
 
@@ -371,18 +371,6 @@ const normalizeAppSources = (appSources: AutomationAppSource[] | undefined) => {
 	return normalizedSources;
 };
 
-const normalizeModel = (model: string) => {
-	const normalized = clampWhitespace(model);
-
-	if (normalized && isSupportedChatModel(normalized)) {
-		return normalized;
-	}
-
-	throw new ConvexError({
-		code: "UNSUPPORTED_MODEL",
-		message: "Unsupported automation model.",
-	});
-};
 const normalizeSchedule = (schedule: AutomationSchedule) => {
 	try {
 		return normalizeAutomationSchedule(schedule);
@@ -402,13 +390,13 @@ const toAutomation = (automation: Doc<"automations">) => ({
 	projectId: automation.projectId,
 	title: automation.title,
 	prompt: automation.prompt,
-	model: getChatModel(automation.model).id,
+	model: automation.model,
 	reasoningEffort: automation.reasoningEffort,
 	serviceTier: automation.serviceTier,
 	authorName: automation.authorName,
 	webSearchEnabled: automation.webSearchEnabled,
-	appsEnabled: automation.appsEnabled ?? true,
-	appSources: automation.appSources ?? [],
+	appsEnabled: automation.appsEnabled,
+	appSources: automation.appSources,
 	schedule: automation.schedule,
 	target:
 		automation.targetKind === "notes"
@@ -563,11 +551,11 @@ const createAutomationForOwner = async (
 		authorName: args.authorName,
 		title: normalizeTitle(args.title),
 		prompt,
-		model: normalizeModel(args.model),
+		model: args.model,
 		reasoningEffort: args.reasoningEffort,
 		serviceTier: args.serviceTier,
 		webSearchEnabled: args.webSearchEnabled,
-		appsEnabled: args.appsEnabled ?? true,
+		appsEnabled: args.appsEnabled,
 		appSources,
 		schedule,
 		targetKind: target.kind,
@@ -694,11 +682,11 @@ const updateAutomationForOwner = async (
 		projectId,
 		title: normalizeTitle(args.title),
 		prompt,
-		model: normalizeModel(args.model),
+		model: args.model,
 		reasoningEffort: args.reasoningEffort,
 		serviceTier: args.serviceTier,
 		webSearchEnabled: args.webSearchEnabled,
-		appsEnabled: args.appsEnabled ?? true,
+		appsEnabled: args.appsEnabled,
 		appSources,
 		schedule,
 		deliveryPolicy: args.deliveryPolicy,

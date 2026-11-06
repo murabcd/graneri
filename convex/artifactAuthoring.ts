@@ -141,25 +141,6 @@ const buildOutputSpecs = (
 	}
 };
 
-/**
- * Expected outputs are stored on the job so worker callbacks and status polls
- * never load or parse the (potentially large) authoring operation.
- */
-const getJobOutputSpecs = (job: Doc<"artifactJobs">) => {
-	if (job.outputs) {
-		return job.outputs;
-	}
-	if (job.operationJson === undefined) {
-		throw new ConvexError({
-			code: "ARTIFACT_JOB_INVALID",
-			message: "Artifact job has no expected outputs.",
-		});
-	}
-	return buildOutputSpecs(
-		artifactAuthoringInputSchema.parse(JSON.parse(job.operationJson)),
-	);
-};
-
 const buildSourceSpecs = (input: ArtifactAuthoringInput) =>
 	"source" in input ? [input.source] : [];
 
@@ -404,7 +385,7 @@ export const complete = internalMutation({
 			});
 		}
 
-		const expectedOutputs = getJobOutputSpecs(job);
+		const expectedOutputs = job.outputs;
 		if (expectedOutputs.length !== args.outputs.length) {
 			throw new ConvexError({
 				code: "INVALID_ARTIFACT_OUTPUT",
@@ -489,7 +470,7 @@ export const fail = internalMutation({
 			return null;
 		}
 
-		const expectedOutputs = getJobOutputSpecs(job);
+		const expectedOutputs = job.outputs;
 		for (const output of args.outputs) {
 			const expected = expectedOutputs.find(
 				(candidate) => candidate.filename === output.filename,

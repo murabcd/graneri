@@ -41,3 +41,9 @@ export const sendJson = (
 };
 
 export type SendJson = typeof sendJson;
+
+// The request succeeded and has no body to return.
+export const sendNoContent = (response: ServerResponse) => {
+	response.statusCode = 204;
+	response.end();
+};

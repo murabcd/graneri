@@ -104,7 +104,7 @@ export const createHostedAssistantRunFinalizer = ({
 	};
 
 	const closePersistenceForTerminalization = async () => {
-		await activeStreamSession.closePersistence();
+		await activeStreamSession.persister.closePersistence();
 	};
 
 	const failRunAfterFinalizeError = async (error) => {

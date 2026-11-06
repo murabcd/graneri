@@ -1,5 +1,6 @@
 import { openai } from "@ai-sdk/openai";
 import { createIdGenerator, generateText } from "ai";
+import { parseChatMessageMetadata } from "./chat-message-metadata.mjs";
 import { CHAT_MODE, getChatModeInstructions } from "./chat-mode.mjs";
 import {
 	buildChatTitlePrompt,
@@ -29,13 +30,12 @@ import { projectStoredUiMessagesForAssistantRun } from "./stored-ui-message-cont
 import { getToolApprovalResponse } from "./tool-approval-state.mjs";
 import {
 	encodeUiMessage,
-	tryParseUiMessageMetadataJson,
+	parseUiMessageMetadataJson,
 } from "./ui-message-codec.mjs";
 
 const WHITESPACE_RUN_PATTERN = /\s+/g;
 const CARRIAGE_RETURN_PATTERN = /\r/g;
 
-const MAX_CHAT_PREVIEW_LENGTH = 180;
 const MAX_CHAT_TITLE_LENGTH = 80;
 const MAX_NOTE_CONTEXT_LENGTH = 16_000;
 export const HOSTED_CHAT_INPUT_EMPTY_ERROR_CODE = "input_empty";
@@ -126,6 +126,14 @@ const missingConvexFunctionPattern =
 export const HOSTED_CHAT_CONVEX_DEPLOYMENT_OUT_OF_SYNC_ERROR_CODE =
 	"convex_deployment_out_of_sync";
 
+// The route response for a recognized failure: the event records the same
+// code the client receives.
+const toHostedChatRouteError = ({ error, errorCode, statusCode }) => ({
+	eventErrorCode: errorCode,
+	payload: { error, errorCode },
+	statusCode,
+});
+
 const getHostedChatConvexDeploymentSkewError = (error) => {
 	const message = typeof error?.message === "string" ? error.message : "";
 	const match = message.match(missingConvexFunctionPattern);
@@ -134,11 +142,11 @@ const getHostedChatConvexDeploymentSkewError = (error) => {
 	}
 
 	const missingFunction = match[1];
-	return {
+	return toHostedChatRouteError({
 		error: `Convex deployment is out of sync with this Graneri checkout. Missing Convex function: ${missingFunction}. Run or sync Convex for this workspace, for example with \`bunx convex dev\`, then retry the chat request.`,
 		errorCode: HOSTED_CHAT_CONVEX_DEPLOYMENT_OUT_OF_SYNC_ERROR_CODE,
 		statusCode: 500,
-	};
+	});
 };
 
 export const getHostedChatConvexRouteError = (error) => {
@@ -193,7 +201,7 @@ export const getHostedChatConvexRouteError = (error) => {
 		return null;
 	}
 
-	return {
+	return toHostedChatRouteError({
 		error:
 			hostedChatConvexRouteErrorMessages.get(code) ??
 			(typeof data.message === "string"
@@ -213,7 +221,7 @@ export const getHostedChatConvexRouteError = (error) => {
 				: code === "TOOL_APPROVAL_NOT_PENDING"
 					? 409
 					: 400,
-	};
+	});
 };
 
 export const getHostedChatSteerTelemetry = ({
@@ -349,8 +357,8 @@ export const parseHostedChatTurnIntent = ({
 			ok: true,
 			intent: {
 				type: "steer",
+				continueRunId,
 				queuedMessageId: steerQueuedMessageId,
-				runId: continueRunId,
 			},
 		};
 	}
@@ -369,6 +377,7 @@ export const parseHostedChatTurnIntent = ({
 			ok: true,
 			intent: {
 				type: "replay",
+				continueRunId: null,
 				expectedStatus: replayQueuedMessageStatus,
 				queuedMessageId: replayQueuedMessageId,
 			},
@@ -393,8 +402,20 @@ export const getHostedChatInputValidationErrorResponse = (error) => {
 	};
 };
 
+// Continuation input answers the run's own pending work, so it carries no
+// user text to validate. The route checks the question answer by shape before
+// the run is loaded; the turn controller checks it against the loaded decision.
+export const isHostedChatContinuationInput = ({
+	hasLocalCapabilitySession,
+	isUserQuestionAnswer,
+	message,
+}) =>
+	Boolean(getToolApprovalResponse(message)) ||
+	isUserQuestionAnswer ||
+	(hasLocalCapabilitySession && isLocalFolderToolContinuationMessage(message));
+
 export const validateHostedChatRequestInput = ({
-	allowLocalFolderToolContinuation = false,
+	hasLocalCapabilitySession,
 	message,
 	turnIntent,
 }) => {
@@ -411,12 +432,13 @@ export const validateHostedChatRequestInput = ({
 	if (
 		message &&
 		turnIntent.type === "direct" &&
-		!getToolApprovalResponse(message) &&
-		!(turnIntent.continueRunId && isHostedUserQuestionAnswerMessage(message)) &&
-		!(
-			allowLocalFolderToolContinuation &&
-			isLocalFolderToolContinuationMessage(message)
-		)
+		!isHostedChatContinuationInput({
+			hasLocalCapabilitySession,
+			isUserQuestionAnswer: Boolean(
+				turnIntent.continueRunId && isHostedUserQuestionAnswerMessage(message),
+			),
+			message,
+		})
 	) {
 		try {
 			validateHostedChatInput(message);
@@ -435,15 +457,9 @@ export const validateHostedChatRequestInput = ({
 export const validateHostedChatActiveRunPolicy = ({
 	attachableRun,
 	continueRunId,
-	supersedeActiveRun = false,
 	trigger,
 }) => {
-	if (
-		trigger === "regenerate-message" ||
-		continueRunId ||
-		supersedeActiveRun ||
-		!attachableRun
-	) {
+	if (trigger === "regenerate-message" || continueRunId || !attachableRun) {
 		return null;
 	}
 
@@ -471,11 +487,6 @@ export const clampHostedNoteContext = (value) =>
 		.trim()
 		.slice(0, MAX_NOTE_CONTEXT_LENGTH);
 
-const truncate = (value, maxLength) =>
-	value.length > maxLength
-		? `${value.slice(0, maxLength - 1).trimEnd()}…`
-		: value;
-
 export const getHostedChatMessageText = (message) =>
 	clampHostedChatWhitespace(
 		message.parts
@@ -501,9 +512,6 @@ export const validateHostedChatInput = (message) => {
 	}
 };
 
-export const getHostedChatPreviewFromMessage = (message) =>
-	truncate(getHostedChatMessageText(message), MAX_CHAT_PREVIEW_LENGTH);
-
 export const toHostedStoredMessage = (message) => ({
 	...encodeUiMessage({ createId: generateMessageId, message }),
 	text: getHostedChatMessageText(message),
@@ -520,9 +528,23 @@ export const buildHostedChatSaveMessageArgs = ({
 	chatId,
 	noteId: noteId ?? undefined,
 	title,
-	preview: getHostedChatPreviewFromMessage(message),
 	message: toHostedStoredMessage(message),
 });
+
+// Queued metadata is validated when the row is written, so a row that no longer
+// parses is a broken invariant, not input to recover from.
+const parseQueuedUserMessageMetadata = (metadataJson) => {
+	if (metadataJson === undefined) {
+		return undefined;
+	}
+	const metadata = parseChatMessageMetadata(
+		parseUiMessageMetadataJson(metadataJson),
+	);
+	if (!metadata) {
+		throw new Error("Queued chat message metadata is invalid.");
+	}
+	return metadata;
+};
 
 export const toHostedQueuedUserMessage = (queuedMessage) => {
 	const { text } = queuedMessage;
@@ -530,11 +552,12 @@ export const toHostedQueuedUserMessage = (queuedMessage) => {
 	if (!hasQueuedChatMessageContent({ files, text })) {
 		throw new Error("Queued chat message cannot be empty.");
 	}
+	const metadata = parseQueuedUserMessageMetadata(queuedMessage.metadataJson);
 
 	return {
 		id: queuedMessage.messageId,
 		role: "user",
-		metadata: tryParseUiMessageMetadataJson(queuedMessage.metadataJson),
+		...(metadata !== undefined && { metadata }),
 		parts: toQueuedChatMessageParts({ files, text }),
 	};
 };
@@ -759,5 +782,3 @@ export const generateHostedChatTitle = async ({
 		});
 	}
 };
-export { createHostedActiveChatStreamSession } from "./hosted-chat-active-stream.mjs";
-export { buildHostedSteeredGenerationTranscript } from "./hosted-chat-stream-lifecycle.mjs";

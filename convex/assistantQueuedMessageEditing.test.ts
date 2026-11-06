@@ -3,7 +3,6 @@ import { api } from "./_generated/api";
 import {
 	createChat,
 	createWorkspace,
-	insertDuplicateActiveRun,
 	queuedMessageInput,
 	startRun,
 } from "./assistantQueuedMessage.fixtures";
@@ -141,44 +140,6 @@ test("queued follow-ups cannot be edited from another chat scope", async () => {
 	expect(persistedMessage?.text).toBe("Original");
 });
 
-test("updateQueued fails closed when multiple active runs exist", async () => {
-	const { asOwner, t, workspaceId } = await createWorkspace();
-	await createChat({ asOwner, chatId: "chat-duplicate-edit", workspaceId });
-	const run = await startRun({
-		asOwner,
-		chatId: "chat-duplicate-edit",
-		workspaceId,
-	});
-	const queuedMessage = await asOwner.mutation(
-		api.assistantQueuedMessages.enqueueForActiveRun,
-		{
-			workspaceId,
-			chatId: "chat-duplicate-edit",
-			runId: run._id,
-			message: queuedMessageInput("queued-1", "Original"),
-		},
-	);
-	await asOwner.mutation(api.assistantQueuedMessageEditing.begin, {
-		workspaceId,
-		chatId: "chat-duplicate-edit",
-		queuedMessageId: queuedMessage._id,
-	});
-	await insertDuplicateActiveRun({ run, t, workspaceId });
-
-	await expect(
-		asOwner.mutation(api.assistantQueuedMessages.updateQueued, {
-			claimVersion: 1,
-			workspaceId,
-			chatId: "chat-duplicate-edit",
-			queuedMessageId: queuedMessage._id,
-			message: queuedMessageInput("queued-1", "Blocked edit"),
-		}),
-	).rejects.toThrow("ASSISTANT_RUN_INVARIANT_VIOLATION");
-
-	const persistedMessage = await t.run((ctx) => ctx.db.get(queuedMessage._id));
-	expect(persistedMessage?.text).toBe("Original");
-});
-
 const editingFixture = async () => {
 	const fixture = await createWorkspace();
 	const { asOwner, workspaceId } = fixture;
@@ -284,6 +245,7 @@ test("stop leaves the edit non-executable and cancel restores it paused", async 
 		assistantMessageId: run.assistantMessageId,
 	});
 	await asOwner.mutation(api.assistantRuns.finishStoppedAssistantRun, {
+		...scope,
 		runId: run._id,
 		assistantMessageId: run.assistantMessageId,
 	});

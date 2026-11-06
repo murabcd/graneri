@@ -39,7 +39,6 @@ export const recoverPendingLocalCapabilityToolCalls = async ({
 	executeToolCall,
 	onExecutionError,
 	run,
-	setLatestRequestBody,
 	submitToolOutput,
 }: {
 	buildRequestBody: (
@@ -52,7 +51,6 @@ export const recoverPendingLocalCapabilityToolCalls = async ({
 	}) => Promise<unknown>;
 	onExecutionError: (error: unknown) => void;
 	run: RecoverableLocalCapabilityRun | null;
-	setLatestRequestBody: (requestBody: ChatRequestBody) => void;
 	submitToolOutput: (
 		submission: LocalCapabilityToolOutputSubmission,
 	) => PromiseLike<unknown> | unknown;
@@ -74,7 +72,6 @@ export const recoverPendingLocalCapabilityToolCalls = async ({
 			const options = {
 				body: { ...requestBody, continueRunId: run._id },
 			};
-			setLatestRequestBody(options.body);
 			const toolCall = {
 				input: parsePersistedLocalToolInput(pendingToolCall.inputJson),
 				toolCallId: pendingToolCall.toolCallId,
