@@ -11,6 +11,10 @@ import { getOwnedActiveChatById } from "./assistantRunLifecycle";
 import { requireOwnedAutomation } from "./automationAccess";
 import { readAutomationRunResultText } from "./automationResultStore";
 import {
+	getStaleAutomationRunCutoff,
+	reconcileStaleAutomationRun,
+} from "./automationRunStateMachine";
+import {
 	automationDeliveryStatusValidator,
 	automationRunReasonValidator,
 	automationRunStatusValidator,
@@ -34,6 +38,7 @@ const automationRunItemValidator = v.object({
 });
 
 const { requireIdentity } = createResourceAccess("automation runs");
+const STALE_RUN_BATCH_SIZE = 25;
 const MAX_LEASED_NOTIFICATIONS = 5;
 const NOTIFICATION_LEASE_DURATION_MS = 60_000;
 
@@ -396,5 +401,43 @@ export const archive = mutation({
 			});
 		}
 		return null;
+	},
+});
+
+/**
+ * Settles automation runs left `running` after their assistant run ended
+ * without reporting back, so a lost callback cannot hold a definition's
+ * active-run slot forever. Pages through one fixed cutoff per sweep.
+ */
+export const reconcileStaleRuns = internalMutation({
+	args: {
+		cursor: v.optional(v.string()),
+		startedBefore: v.optional(v.number()),
+	},
+	returns: v.object({ checked: v.number(), isDone: v.boolean() }),
+	handler: async (ctx, args) => {
+		const now = Date.now();
+		const startedBefore =
+			args.startedBefore ?? getStaleAutomationRunCutoff(now);
+		const page = await ctx.db
+			.query("automationRuns")
+			.withIndex("by_status_and_startedAt", (q) =>
+				q.eq("status", "running").lt("startedAt", startedBefore),
+			)
+			.paginate({
+				cursor: args.cursor ?? null,
+				numItems: STALE_RUN_BATCH_SIZE,
+			});
+		for (const run of page.page) {
+			await reconcileStaleAutomationRun(ctx, run, now);
+		}
+		if (!page.isDone) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.automationRuns.reconcileStaleRuns,
+				{ cursor: page.continueCursor, startedBefore },
+			);
+		}
+		return { checked: page.page.length, isDone: page.isDone };
 	},
 });

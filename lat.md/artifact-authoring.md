@@ -24,7 +24,9 @@ The tool description, typed operation schema, and format worker modules form one
 
 Convex owns authorization, durable idempotency, source access, short-lived upload URLs, final metadata, and chat lifetime references.
 
-The assistant action creates or reuses a job keyed to the tool call, resolves only storage files already owned by the chat, and invokes the worker with URLs instead of transporting file bytes through function arguments. The authenticated worker callback is the normal terminal boundary; completion publishes validated metadata, while failure records the error and deletes any partial uploads. Definite request-layer rejection terminates the job directly, while an ambiguous transport or server failure waits for the durable callback instead of reporting a false failure. A retry reads the terminal job instead of producing another output.
+The assistant action creates or reuses a job keyed to the tool call, resolves only storage files already owned by the chat, and invokes the worker with URLs instead of transporting file bytes through function arguments. The authenticated worker callback is the normal terminal boundary; completion publishes validated metadata, while failure records the error and deletes any partial uploads. Definite request-layer rejection terminates the job directly, while an ambiguous transport or server failure waits for the durable callback instead of reporting a false failure. The dispatching action owns the wait deadline: when it expires the action closes the job as failed, so retries read a terminal result instead of waiting for the processing lease. A retry reads the terminal job instead of producing another output.
+
+Every callback settles its uploads. A completion that reports invalid outputs fails the job, and a completion or failure that arrives after the job closed (lease expiry, dispatcher deadline, or an earlier failure) is answered with HTTP 409. Both paths delete uploads whose stored hash and size match the report unless a job output or chat, note, or queue reference already owns them, so duplicate callbacks stay harmless. The worker treats 409 as terminal: it neither retries nor sends a follow-up failure callback, and a failure callback that cannot be delivered never masks the original authoring error.
 
 The job document stays small because it is read on every status poll and callback. It stores the request hash for idempotency and the expected `outputs` (filename, format, MIME type) that callbacks validate against, never the authoring operation itself, which travels only in the worker request.
 
@@ -41,7 +43,7 @@ The worker separates document, spreadsheet, presentation, PDF, validation, proce
 - `presentation_author.py` creates or edits PPTX using stable layouts and density-based text sizing.
 - `pdf_author.py` performs PDF page operations and appends newly authored pages without claiming arbitrary text reflow support.
 - `validation.py` reopens every final artifact structurally, converts Office artifacts with LibreOffice, renders every PDF page or slide with Poppler, checks dimensions and blank renders, and rejects formula-error literals.
-- `network.py` streams size-bounded storage downloads, retries safe downloads and idempotent terminal callbacks, and never retries an output upload after an ambiguous transport failure.
+- `network.py` streams size-bounded storage downloads, retries safe downloads and idempotent terminal callbacks, stops on a 409 closed-job callback, and never retries an output upload after an ambiguous transport failure.
 
 ## Validation and visibility
 

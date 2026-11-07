@@ -13,11 +13,14 @@ import {
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { admitHostedOpenAiRequest } from "./hosted-openai-admission.js";
-import { readJsonBody, sendJson } from "./http-utils.js";
+import {
+	failHostedRouteRequest,
+	readHostedRouteJsonBody,
+} from "./hosted-route-response.js";
+import { sendJson } from "./http-utils.js";
 import {
 	createServerWideEvent,
 	createServerWideEventEmitter,
-	recordServerError,
 } from "./server-logger.js";
 
 const transcriptWordPattern = /\S+/gu;
@@ -65,23 +68,17 @@ export const handleClassifyMeetingEndRequest = async (
 		return;
 	}
 
-	let rawRequestBody: unknown;
-	try {
-		rawRequestBody = await readJsonBody<unknown>(request);
-	} catch (error) {
-		recordServerError({
-			error,
-			event: wideEvent,
-			operation: "request_parse",
-		});
-		wideEvent.outcome = "error";
-		wideEvent.status_code = 400;
-		wideEvent.error_code = "request_parse_failed";
-		emitWideEvent("error");
-		throw error;
+	const rawRequestBody = await readHostedRouteJsonBody<unknown>({
+		emit: () => emitWideEvent("error"),
+		event: wideEvent,
+		request,
+		response,
+	});
+	if (!rawRequestBody.ok) {
+		return;
 	}
 
-	const requestBody = meetingEndRequestSchema.safeParse(rawRequestBody);
+	const requestBody = meetingEndRequestSchema.safeParse(rawRequestBody.body);
 	const transcriptWordCount = requestBody.success
 		? countWords(requestBody.data.transcript)
 		: 0;
@@ -120,16 +117,15 @@ export const handleClassifyMeetingEndRequest = async (
 		});
 		ended = meetingEndOutputSchema.parse(result.output).ended;
 	} catch (error) {
-		recordServerError({
+		failHostedRouteRequest({
+			emit: () => emitWideEvent("error"),
 			error,
+			errorCode: "meeting_end_classification_failed",
 			event: wideEvent,
 			operation: "meeting_end_classification",
+			response,
 		});
-		wideEvent.outcome = "error";
-		wideEvent.status_code = 500;
-		wideEvent.error_code = "meeting_end_classification_failed";
-		emitWideEvent("error");
-		throw error;
+		return;
 	}
 
 	wideEvent.meeting_ended = ended;

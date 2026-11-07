@@ -86,10 +86,18 @@ import {
 } from "@/components/layout/use-docked-panel-widths";
 import { NoteCommentActionsMenu } from "@/components/note/note-comment-actions-menu";
 import { NoteCommentComposerField } from "@/components/note/note-comment-composer-field";
+import {
+	appendOptimisticReply,
+	applyOptimisticCommentEdit,
+	createOptimisticId,
+	insertOptimisticThread,
+	isOptimisticId,
+} from "@/components/note/note-comments-optimistic";
 import { getDesktopCommentsPanelPinnedStorageKey } from "@/components/note/note-comments-panel-state";
 import { NoteCommentsThreadSummary } from "@/components/note/note-comments-thread-summary";
 import {
 	buildCommentTree,
+	type CommentsUiState,
 	type CommentViewer,
 	commentsUiReducer,
 	type FlattenedThreadComment,
@@ -109,6 +117,10 @@ import { getAvatarLabel } from "@/lib/avatar";
 import { DESKTOP_MAIN_HEADER_CONTENT_CLASS } from "@/lib/desktop-chrome";
 import { getErrorMessage } from "@/lib/error-message";
 import { logError } from "@/lib/logger";
+import {
+	type TrackedEditorRange,
+	trackEditorRange,
+} from "@/lib/note-comment-extension";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 
@@ -126,6 +138,20 @@ const INITIAL_VISIBLE_THREAD_COMMENTS = 2;
 const THREAD_COMMENT_PAGE_SIZE = 4;
 
 type FlattenedNoteComment = FlattenedThreadComment<ThreadComment>;
+type CommentsUiUpdate =
+	| Partial<CommentsUiState>
+	| ((state: CommentsUiState) => Partial<CommentsUiState>);
+
+// Function updates let async completions patch state against the latest UI
+// (for example, restore a failed draft only if the user has not moved on).
+const applyCommentsUiUpdate = (
+	state: CommentsUiState,
+	update: CommentsUiUpdate,
+) =>
+	commentsUiReducer(
+		state,
+		typeof update === "function" ? update(state) : update,
+	);
 
 export type PendingNoteCommentSelection = {
 	from: number;
@@ -133,7 +159,14 @@ export type PendingNoteCommentSelection = {
 	text: string;
 };
 
-const collectVisibleThreadOrder = (editor: Editor | null) => {
+/**
+ * Thread order follows comment marks in the document. Threads still being
+ * created have no mark yet, so they are placed at their tracked selection.
+ */
+const collectVisibleThreadOrder = (
+	editor: Editor | null,
+	pendingThreadRanges: ReadonlyMap<string, TrackedEditorRange> = new Map(),
+) => {
 	const threadIds = new Set<string>();
 	const orderedThreadIds: string[] = [];
 
@@ -141,7 +174,24 @@ const collectVisibleThreadOrder = (editor: Editor | null) => {
 		return orderedThreadIds;
 	}
 
-	editor.state.doc.descendants((node) => {
+	const pendingThreads = [...pendingThreadRanges]
+		.flatMap(([threadId, range]) => {
+			const anchor = range.resolve();
+			return anchor ? [{ threadId, from: anchor.from }] : [];
+		})
+		.sort((left, right) => left.from - right.from);
+	let nextPendingIndex = 0;
+	const appendPendingThreadsBefore = (position: number) => {
+		let pendingThread = pendingThreads[nextPendingIndex];
+		while (pendingThread && pendingThread.from <= position) {
+			orderedThreadIds.push(pendingThread.threadId);
+			nextPendingIndex += 1;
+			pendingThread = pendingThreads[nextPendingIndex];
+		}
+	};
+
+	editor.state.doc.descendants((node, position) => {
+		appendPendingThreadsBefore(position);
 		for (const mark of node.marks) {
 			if (mark.type.name !== "noteComment") {
 				continue;
@@ -159,6 +209,7 @@ const collectVisibleThreadOrder = (editor: Editor | null) => {
 
 		return true;
 	});
+	appendPendingThreadsBefore(Number.POSITIVE_INFINITY);
 
 	return orderedThreadIds;
 };
@@ -201,7 +252,6 @@ function ThreadCommentNodeItem({
 	handleDeleteComment,
 	editingCommentId,
 	editBody,
-	isReplySubmitting,
 	setEditBody,
 	handleSaveEdit,
 }: {
@@ -214,7 +264,6 @@ function ThreadCommentNodeItem({
 	handleDeleteComment: (comment: ThreadComment) => void;
 	editingCommentId: Id<"noteComments"> | null;
 	editBody: string;
-	isReplySubmitting: boolean;
 	setEditBody: (value: string) => void;
 	handleSaveEdit: () => void;
 }) {
@@ -316,7 +365,6 @@ function ThreadCommentNodeItem({
 									onSubmit={handleSaveEdit}
 									shouldFocusOnMount
 									variant="single-line"
-									isSubmitting={isReplySubmitting}
 									ariaLabel="Edit comment"
 									sendAriaLabel="Save comment"
 									placeholder="Edit Comment..."
@@ -356,7 +404,6 @@ function DiscussionThreadRow({
 	threadActionsOpenId,
 	expandedThread,
 	optimisticReadThreadIds,
-	isReplySubmitting,
 	replyBody,
 	handleMarkThreadRead,
 	handleMarkThreadUnread,
@@ -386,7 +433,6 @@ function DiscussionThreadRow({
 	threadActionsOpenId: Id<"noteCommentThreads"> | null;
 	expandedThread: ThreadDetail | null | undefined;
 	optimisticReadThreadIds: Set<string>;
-	isReplySubmitting: boolean;
 	replyBody: string;
 	handleMarkThreadRead: (thread: ThreadSummary) => void;
 	handleMarkThreadUnread: (threadId: Id<"noteCommentThreads">) => void;
@@ -454,7 +500,6 @@ function DiscussionThreadRow({
 				editingCommentId={editingCommentId}
 				editBody={editBody}
 				replyBody={replyBody}
-				isReplySubmitting={isReplySubmitting}
 				setEditBody={setEditBody}
 				setReplyBody={setReplyBody}
 				handleSaveEdit={handleSaveEdit}
@@ -498,7 +543,6 @@ function ExpandedDiscussionThread({
 	editingCommentId,
 	editBody,
 	replyBody,
-	isReplySubmitting,
 	setEditBody,
 	setReplyBody,
 	handleSaveEdit,
@@ -514,7 +558,6 @@ function ExpandedDiscussionThread({
 	editingCommentId: Id<"noteComments"> | null;
 	editBody: string;
 	replyBody: string;
-	isReplySubmitting: boolean;
 	setEditBody: (value: string) => void;
 	setReplyBody: (value: string) => void;
 	handleSaveEdit: () => void;
@@ -594,7 +637,6 @@ function ExpandedDiscussionThread({
 						handleDeleteComment={handleDeleteComment}
 						editingCommentId={editingCommentId}
 						editBody={editBody}
-						isReplySubmitting={isReplySubmitting}
 						setEditBody={setEditBody}
 						handleSaveEdit={handleSaveEdit}
 					/>
@@ -634,7 +676,6 @@ function ExpandedDiscussionThread({
 								handleDeleteComment={handleDeleteComment}
 								editingCommentId={editingCommentId}
 								editBody={editBody}
-								isReplySubmitting={isReplySubmitting}
 								setEditBody={setEditBody}
 								handleSaveEdit={handleSaveEdit}
 							/>
@@ -652,7 +693,6 @@ function ExpandedDiscussionThread({
 						onSubmit={handleReply}
 						shouldFocusOnMount
 						variant="auto-grow"
-						isSubmitting={isReplySubmitting}
 						ariaLabel="Reply to thread"
 						sendAriaLabel="Send reply"
 						placeholder="Reply..."
@@ -668,7 +708,6 @@ type CommentsSheetBodyProps = {
 	draftBody: string;
 	setDraftBody: (value: string) => void;
 	handleCreateThread: () => void;
-	isCreating: boolean;
 	visibleThreads: ThreadSummary[] | null | undefined;
 	activeThreadId: Id<"noteCommentThreads"> | null;
 	expandedThreadId: Id<"noteCommentThreads"> | null;
@@ -690,7 +729,6 @@ type CommentsSheetBodyProps = {
 	setCommentActionsOpenId: (commentId: Id<"noteComments"> | null) => void;
 	editBody: string;
 	replyBody: string;
-	isReplySubmitting: boolean;
 	setEditBody: (value: string) => void;
 	setReplyBody: (value: string) => void;
 	handleSaveEdit: () => void;
@@ -706,7 +744,6 @@ const CommentsSheetBody = React.memo(function CommentsSheetBody({
 	draftBody,
 	setDraftBody,
 	handleCreateThread,
-	isCreating,
 	visibleThreads,
 	activeThreadId,
 	expandedThreadId,
@@ -728,7 +765,6 @@ const CommentsSheetBody = React.memo(function CommentsSheetBody({
 	setCommentActionsOpenId,
 	editBody,
 	replyBody,
-	isReplySubmitting,
 	setEditBody,
 	setReplyBody,
 	handleSaveEdit,
@@ -791,7 +827,6 @@ const CommentsSheetBody = React.memo(function CommentsSheetBody({
 							threadActionsOpenId={threadActionsOpenId}
 							expandedThread={expandedThread}
 							optimisticReadThreadIds={optimisticReadThreadIds}
-							isReplySubmitting={isReplySubmitting}
 							replyBody={replyBody}
 							handleMarkThreadRead={handleMarkThreadRead}
 							handleMarkThreadUnread={handleMarkThreadUnread}
@@ -826,7 +861,6 @@ const CommentsSheetBody = React.memo(function CommentsSheetBody({
 								onSubmit={handleCreateThread}
 								shouldFocusOnMount
 								variant="auto-grow"
-								isSubmitting={isCreating}
 								ariaLabel="New comment"
 								sendAriaLabel="Send comment"
 								placeholder="Add comment..."
@@ -1028,7 +1062,7 @@ function useNoteCommentsSheetController({
 	const workspaceId = useActiveWorkspaceId();
 	const convex = useConvex();
 	const [uiState, setUiState] = React.useReducer(
-		commentsUiReducer,
+		applyCommentsUiUpdate,
 		INITIAL_COMMENTS_UI_STATE,
 	);
 	const {
@@ -1037,7 +1071,6 @@ function useNoteCommentsSheetController({
 		replyBody,
 		editBody,
 		expandedThreadId,
-		editingThreadId,
 		editingCommentId,
 		threadActionsOpenId,
 		commentActionsOpenId,
@@ -1049,6 +1082,22 @@ function useNoteCommentsSheetController({
 	const [visibleThreadOrder, setVisibleThreadOrder] = React.useState<string[]>(
 		() => collectVisibleThreadOrder(editor),
 	);
+	// Threads created optimistically have no comment mark until the server
+	// returns their id; their tracked selection positions them in the list.
+	const pendingThreadRangesRef = React.useRef(
+		new Map<string, TrackedEditorRange>(),
+	);
+	const syncVisibleThreadOrder = React.useCallback(() => {
+		setVisibleThreadOrder(
+			collectVisibleThreadOrder(editor, pendingThreadRangesRef.current),
+		);
+	}, [editor]);
+	// Latest panel mode, read when an optimistic submit settles so a late result
+	// never overrides a thread or selection the user moved to meanwhile.
+	const panelModeRef = React.useRef({ activeThreadId, pendingSelection });
+	React.useEffect(() => {
+		panelModeRef.current = { activeThreadId, pendingSelection };
+	}, [activeThreadId, pendingSelection]);
 	const lastAnchorSyncKeyRef = React.useRef<string>("");
 	const lastSyncedActiveThreadIdRef =
 		React.useRef<Id<"noteCommentThreads"> | null>(null);
@@ -1074,8 +1123,6 @@ function useNoteCommentsSheetController({
 		(count: number) => count + 1,
 		0,
 	);
-	const [isCreating, startCreating] = React.useTransition();
-	const [isReplySubmitting, startReplying] = React.useTransition();
 	const setDraftBody = React.useCallback(
 		(value: string) => setUiState({ draftBody: value }),
 		[],
@@ -1095,30 +1142,6 @@ function useNoteCommentsSheetController({
 		collapseExpandedThread();
 		onActiveThreadIdChange(null);
 	}, [collapseExpandedThread, onActiveThreadIdChange]);
-	const syncEditingThreadStarterComment = React.useCallback(
-		(thread: ThreadDetail) => {
-			const starterComment =
-				thread.comments.find((comment) => !comment.parentCommentId) ??
-				thread.comments[0];
-
-			if (!starterComment) {
-				setUiState({
-					editingThreadId: null,
-					editingCommentId: null,
-					editBody: "",
-				});
-				return;
-			}
-
-			setUiState({
-				editingCommentId: starterComment._id,
-				editBody: starterComment.body,
-				editingThreadId: null,
-			});
-		},
-		[],
-	);
-
 	const threads = useQuery(
 		api.noteComments.listThreads,
 		// Thread query input follows note/workspace props; no event handler owns route changes.
@@ -1140,11 +1163,8 @@ function useNoteCommentsSheetController({
 				}
 			: "skip",
 	) as ThreadDetail | null | undefined;
-	const createThread = useMutation(api.noteComments.createThread);
-	const addComment = useMutation(api.noteComments.addComment);
 	const markRead = useMutation(api.noteComments.markRead);
 	const markUnread = useMutation(api.noteComments.markUnread);
-	const updateComment = useMutation(api.noteComments.updateComment);
 	const deleteComment = useMutation(api.noteComments.deleteComment);
 	const toggleMuteReplies = useMutation(api.noteComments.toggleMuteReplies);
 	const setResolvedThread = useMutation(api.noteComments.setResolved);
@@ -1201,7 +1221,7 @@ function useNoteCommentsSheetController({
 
 	const prefetchThreadDetail = React.useCallback(
 		(threadId: Id<"noteCommentThreads">) => {
-			if (!workspaceId || !noteId) {
+			if (!workspaceId || !noteId || isOptimisticId(threadId)) {
 				return Promise.resolve<ThreadDetail | null>(null);
 			}
 
@@ -1256,8 +1276,8 @@ function useNoteCommentsSheetController({
 
 		lastAnchorSyncKeyRef.current = nextSyncKey;
 		// Comment anchor order is read from the live editor document after content changes.
-		setVisibleThreadOrder(collectVisibleThreadOrder(editor));
-	}, [editor, noteContent, noteId]);
+		syncVisibleThreadOrder();
+	}, [noteContent, noteId, syncVisibleThreadOrder]);
 
 	React.useEffect(() => {
 		if (
@@ -1309,15 +1329,11 @@ function useNoteCommentsSheetController({
 			return;
 		}
 
-		const syncVisibleThreads = () => {
-			setVisibleThreadOrder(collectVisibleThreadOrder(editor));
-		};
-
-		editor.on("update", syncVisibleThreads);
+		editor.on("update", syncVisibleThreadOrder);
 		return () => {
-			editor.off("update", syncVisibleThreads);
+			editor.off("update", syncVisibleThreadOrder);
 		};
-	}, [editor]);
+	}, [editor, syncVisibleThreadOrder]);
 
 	React.useEffect(() => {
 		if (!pendingSelection) {
@@ -1342,19 +1358,21 @@ function useNoteCommentsSheetController({
 
 		setUiState({
 			replyBody: "",
-			editingThreadId: null,
 			editingCommentId: null,
 			editBody: "",
 			commentActionsOpenId: null,
 		});
 	}, [expandedThreadId]);
 
+	// The sheet owns the live thread subscription; remote deletion must clear
+	// the editor's active anchor even when no local click caused the removal.
 	React.useEffect(() => {
 		if (
 			expandedThreadId &&
 			visibleThreads &&
 			!visibleThreads.some((thread) => thread._id === expandedThreadId)
 		) {
+			// eslint-disable-next-line react-doctor/no-pass-data-to-parent
 			handleCollapseExpandedThread();
 		}
 	}, [expandedThreadId, handleCollapseExpandedThread, visibleThreads]);
@@ -1376,28 +1394,12 @@ function useNoteCommentsSheetController({
 			view: "all",
 			expandedThreadId: activeThreadId,
 			replyBody: "",
-			editingThreadId: null,
 			editingCommentId: null,
 			editBody: "",
 			threadActionsOpenId: null,
 			commentActionsOpenId: null,
 		});
 	}, [activeThreadId, collapseExpandedThread]);
-
-	React.useEffect(() => {
-		if (
-			!resolvedExpandedThread ||
-			editingThreadId !== resolvedExpandedThread._id
-		) {
-			return;
-		}
-
-		syncEditingThreadStarterComment(resolvedExpandedThread);
-	}, [
-		editingThreadId,
-		resolvedExpandedThread,
-		syncEditingThreadStarterComment,
-	]);
 
 	React.useEffect(() => {
 		if (!editingCommentId) {
@@ -1411,7 +1413,6 @@ function useNoteCommentsSheetController({
 
 			event.preventDefault();
 			setUiState({
-				editingThreadId: null,
 				editingCommentId: null,
 				editBody: "",
 				commentActionsOpenId: null,
@@ -1435,43 +1436,86 @@ function useNoteCommentsSheetController({
 			return;
 		}
 
-		startCreating(() => {
-			void createThread({
-				workspaceId,
-				noteId,
-				excerpt: pendingSelection.text,
-				body: draftBody,
-			})
-				.then((threadId) => {
-					editor
-						.chain()
-						.focus()
-						.setTextSelection({
-							from: pendingSelection.from,
-							to: pendingSelection.to,
-						})
-						.setNoteComment({ threadId: String(threadId) })
-						.run();
-					setUiState({
-						draftBody: "",
-						expandedThreadId: null,
-					});
-					onPendingSelectionChange(null);
-					onActiveThreadIdChange(threadId);
+		const body = draftBody;
+		const selection = pendingSelection;
+		const optimisticThreadId = createOptimisticId<"noteCommentThreads">();
+		const createdAt = Date.now();
+		const trackedSelection = trackEditorRange(editor, selection);
+		const pendingThreadRanges = pendingThreadRangesRef.current;
+		const settleTrackedSelection = () => {
+			pendingThreadRanges.delete(optimisticThreadId);
+			const anchor = trackedSelection.resolve();
+			trackedSelection.dispose();
+			return anchor;
+		};
+
+		// The composer closes at once; the thread card renders from the
+		// optimistic update and its comment mark lands once the real id exists.
+		pendingThreadRanges.set(optimisticThreadId, trackedSelection);
+		syncVisibleThreadOrder();
+		setUiState({ draftBody: "", expandedThreadId: null });
+		onPendingSelectionChange(null);
+
+		void convex
+			.mutation(
+				api.noteComments.createThread,
+				{ workspaceId, noteId, excerpt: selection.text, body },
+				{
+					optimisticUpdate: (localStore, args) =>
+						insertOptimisticThread(localStore, args, {
+							threadId: optimisticThreadId,
+							authorName: currentUser.name,
+							createdAt,
+						}),
+				},
+			)
+			.then(
+				(threadId) => {
+					const anchor = settleTrackedSelection();
+					const noteCommentMark = editor.state.schema.marks.noteComment;
+					if (anchor && noteCommentMark) {
+						// Mark the tracked text without moving the user's selection or focus.
+						editor.view.dispatch(
+							editor.state.tr.addMark(
+								anchor.from,
+								anchor.to,
+								noteCommentMark.create({ threadId: String(threadId) }),
+							),
+						);
+					}
+					syncVisibleThreadOrder();
+					const panelMode = panelModeRef.current;
+					if (!panelMode.activeThreadId && !panelMode.pendingSelection) {
+						onActiveThreadIdChange(threadId);
+					}
 					toast.success("Comment added");
-				})
-				.catch((error) => {
+				},
+				(error) => {
+					const anchor = settleTrackedSelection();
+					syncVisibleThreadOrder();
+					const panelMode = panelModeRef.current;
+					// Reopen the composer with the unsent text unless the user moved on.
+					if (
+						anchor &&
+						!panelMode.activeThreadId &&
+						!panelMode.pendingSelection
+					) {
+						onPendingSelectionChange({ ...anchor, text: selection.text });
+						setUiState({ draftBody: body });
+					}
 					toast.error(getErrorMessage(error, "Failed to add comment"));
-				});
-		});
+				},
+			);
 	}, [
-		createThread,
+		convex,
+		currentUser.name,
 		draftBody,
 		editor,
 		noteId,
 		onActiveThreadIdChange,
 		onPendingSelectionChange,
 		pendingSelection,
+		syncVisibleThreadOrder,
 		workspaceId,
 	]);
 
@@ -1485,22 +1529,49 @@ function useNoteCommentsSheetController({
 			return;
 		}
 
-		startReplying(() => {
-			void addComment({
-				workspaceId,
-				noteId,
-				threadId: expandedThreadId,
-				body: replyBody,
-			})
-				.then(() => {
-					setUiState({ replyBody: "" });
+		const body = replyBody;
+		const threadId = expandedThreadId;
+		const commentId = createOptimisticId<"noteComments">();
+		const createdAt = Date.now();
+		setUiState({ replyBody: "" });
+
+		void convex
+			.mutation(
+				api.noteComments.addComment,
+				{ workspaceId, noteId, threadId, body },
+				{
+					optimisticUpdate: (localStore, args) =>
+						appendOptimisticReply(localStore, args, {
+							commentId,
+							authorName: currentUser.name,
+							createdAt,
+						}),
+				},
+			)
+			.then(
+				() => {
 					toast.success("Reply sent");
-				})
-				.catch((error) => {
+				},
+				(error) => {
+					// Put the unsent reply back unless the user moved to other work.
+					setUiState((state) =>
+						state.expandedThreadId === threadId &&
+						state.editingCommentId === null &&
+						state.replyBody.length === 0
+							? { replyBody: body }
+							: {},
+					);
 					toast.error(getErrorMessage(error, "Failed to send reply"));
-				});
-		});
-	}, [addComment, expandedThreadId, noteId, replyBody, workspaceId]);
+				},
+			);
+	}, [
+		convex,
+		currentUser.name,
+		expandedThreadId,
+		noteId,
+		replyBody,
+		workspaceId,
+	]);
 
 	const handleMarkThreadRead = React.useCallback(
 		(thread: ThreadSummary) => {
@@ -1584,6 +1655,11 @@ function useNoteCommentsSheetController({
 
 	const handleOpenThread = React.useCallback(
 		(thread: ThreadSummary) => {
+			// A thread still being created has no server id to load or act on yet.
+			if (isOptimisticId(thread._id)) {
+				return;
+			}
+
 			onPendingSelectionChange(null);
 			if (expandedThreadId === thread._id) {
 				handleCollapseExpandedThread();
@@ -1646,7 +1722,6 @@ function useNoteCommentsSheetController({
 	}, []);
 	const handleCancelEdit = React.useCallback(() => {
 		setUiState({
-			editingThreadId: null,
 			editingCommentId: null,
 			editBody: "",
 			commentActionsOpenId: null,
@@ -1664,32 +1739,50 @@ function useNoteCommentsSheetController({
 			return;
 		}
 
-		startReplying(() => {
-			void updateComment({
-				workspaceId,
-				noteId,
-				threadId: expandedThreadId,
-				commentId: editingCommentId,
-				body: editBody,
-			})
-				.then(() => {
-					setUiState({
-						editingCommentId: null,
-						editBody: "",
-						commentActionsOpenId: null,
-					});
-					toast.success("Comment updated");
-				})
-				.catch((error) => {
-					toast.error(getErrorMessage(error, "Failed to update comment"));
-				});
+		const body = editBody;
+		const threadId = expandedThreadId;
+		const commentId = editingCommentId;
+		const updatedAt = Date.now();
+		setUiState({
+			editingCommentId: null,
+			editBody: "",
+			commentActionsOpenId: null,
 		});
+
+		void convex
+			.mutation(
+				api.noteComments.updateComment,
+				{ workspaceId, noteId, threadId, commentId, body },
+				{
+					optimisticUpdate: (localStore, args) =>
+						applyOptimisticCommentEdit(localStore, args, { updatedAt }),
+				},
+			)
+			.then(
+				() => {
+					toast.success("Comment updated");
+				},
+				(error) => {
+					// Reopen the edit with the unsaved text unless the user moved on.
+					setUiState((state) =>
+						state.expandedThreadId === threadId &&
+						state.editingCommentId === null
+							? {
+									editingCommentId: commentId,
+									editBody: body,
+									commentActionsOpenId: null,
+								}
+							: {},
+					);
+					toast.error(getErrorMessage(error, "Failed to update comment"));
+				},
+			);
 	}, [
+		convex,
 		editBody,
 		editingCommentId,
 		expandedThreadId,
 		noteId,
-		updateComment,
 		workspaceId,
 	]);
 
@@ -1878,7 +1971,6 @@ function useNoteCommentsSheetController({
 			draftBody={draftBody}
 			setDraftBody={setDraftBody}
 			handleCreateThread={handleCreateThread}
-			isCreating={isCreating}
 			visibleThreads={visibleThreads}
 			activeThreadId={activeThreadId}
 			expandedThreadId={expandedThreadId}
@@ -1887,12 +1979,14 @@ function useNoteCommentsSheetController({
 			optimisticReadThreadIds={optimisticReadThreadIds}
 			currentUser={currentUser}
 			threadActionsOpenId={threadActionsOpenId}
-			setThreadActionsOpenId={(threadId) =>
+			setThreadActionsOpenId={(threadId) => {
+				// Threads still being created cannot be acted on yet.
+				if (threadId !== null && isOptimisticId(threadId)) return;
 				setUiState({
 					threadActionsOpenId: threadId,
 					commentActionsOpenId: null,
-				})
-			}
+				});
+			}}
 			handleMarkThreadRead={handleMarkThreadRead}
 			handleMarkThreadUnread={handleMarkThreadUnread}
 			handleCopyThreadLink={handleCopyThreadLink}
@@ -1902,15 +1996,16 @@ function useNoteCommentsSheetController({
 			handleOpenThread={handleOpenThread}
 			handlePrefetchThread={prefetchThreadDetail}
 			commentActionsOpenId={commentActionsOpenId}
-			setCommentActionsOpenId={(commentId) =>
+			setCommentActionsOpenId={(commentId) => {
+				// Comments still being sent cannot be edited or deleted yet.
+				if (commentId !== null && isOptimisticId(commentId)) return;
 				setUiState({
 					commentActionsOpenId: commentId,
 					threadActionsOpenId: null,
-				})
-			}
+				});
+			}}
 			editBody={editBody}
 			replyBody={replyBody}
-			isReplySubmitting={isReplySubmitting}
 			setEditBody={setEditBody}
 			setReplyBody={setReplyBody}
 			handleSaveEdit={handleSaveEdit}

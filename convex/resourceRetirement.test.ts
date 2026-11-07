@@ -68,8 +68,9 @@ test("chat retirement reports progress and retries exact message batches", async
 		chatId,
 	});
 
-	expect(progress).toEqual({ retiredCount: 0, hasMore: true });
-	expect(await t.run(async (ctx) => ctx.db.get(chatId))).not.toBeNull();
+	// The chat row retires first; its messages follow in continuation batches.
+	expect(progress).toEqual({ retiredCount: 1, hasMore: true });
+	expect(await t.run(async (ctx) => ctx.db.get(chatId))).toBeNull();
 
 	await t.finishAllScheduledFunctions(vi.runAllTimers);
 
@@ -234,7 +235,7 @@ test("chat retirement deletes preserved branch messages and metadata", async () 
 	const progress = await t.mutation(internal.resourceRetirement.retireChat, {
 		chatId,
 	});
-	expect(progress).toEqual({ retiredCount: 0, hasMore: true });
+	expect(progress).toEqual({ retiredCount: 1, hasMore: true });
 
 	await t.finishAllScheduledFunctions(vi.runAllTimers);
 
@@ -314,4 +315,57 @@ test("note retirement owns linked chat continuation and is idempotent", async ()
 			noteId,
 		}),
 	).resolves.toBeNull();
+});
+
+test("trash expiry skips a chat that left the archived generation it was selected in", async () => {
+	vi.useFakeTimers();
+	const { t, workspaceId } = await createWorkspace();
+	const chatId = await t.run(async (ctx) => {
+		const chatId = await ctx.db.insert("chats", {
+			projectId: null,
+			...DEFAULT_CHAT_SETTINGS,
+			ownerTokenIdentifier,
+			workspaceId,
+			chatId: "re-archived-chat",
+			starredSortOrder: 0,
+			title: "Re-archived chat",
+			preview: "",
+			// Restored and trashed again after expiry selected archivedAt 1_000.
+			isArchived: true,
+			archivedAt: 9_000,
+			createdAt: 1_000,
+			updatedAt: 9_000,
+			lastMessageAt: 1_000,
+		});
+		await writeChatMessage(ctx, {
+			chatId,
+			ownerTokenIdentifier,
+			messageId: "message-0",
+			role: "user",
+			partsJson: "[]",
+			text: "Keep me",
+			createdAt: 1_000,
+		});
+		return chatId;
+	});
+
+	await expect(
+		t.mutation(internal.resourceRetirement.retireChat, {
+			chatId,
+			archivedAt: 1_000,
+		}),
+	).resolves.toEqual({ retiredCount: 0, hasMore: false });
+	await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+	const remaining = await t.run(async (ctx) => ({
+		chat: await ctx.db.get(chatId),
+		messageCount: (
+			await ctx.db
+				.query("chatMessages")
+				.withIndex("by_chatId_and_createdAt", (q) => q.eq("chatId", chatId))
+				.collect()
+		).length,
+	}));
+	expect(remaining.chat).not.toBeNull();
+	expect(remaining.messageCount).toBe(1);
 });

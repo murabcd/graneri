@@ -26,6 +26,7 @@ import {
 } from "@/lib/transcript";
 import { createTranscriptText } from "@/lib/transcript-session";
 import { transcriptionSessionManager } from "@/lib/transcription-session-manager";
+import { getTranscriptionCaptureActivityForScope } from "@/lib/transcription-session-types";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
 export const useNoteTranscriptSession = ({
@@ -50,6 +51,7 @@ export const useNoteTranscriptSession = ({
 	const lastQueuedAutoStartKeyRef = React.useRef<string | null>(null);
 	const hasHandledAutoStartRef = React.useRef(false);
 	const {
+		captureActivity,
 		captureScopeKey,
 		captureScopeNoteId,
 		captureTranscriptDraftKey,
@@ -241,8 +243,9 @@ export const useNoteTranscriptSession = ({
 	const currentPendingAutoStartKey =
 		pendingAutoStartKey === queuedAutoStartKey ? pendingAutoStartKey : null;
 
+	const isCaptureScopeOwned = captureActivity !== "inactive";
 	React.useEffect(() => {
-		if (isSpeechListening) {
+		if (isCaptureScopeOwned) {
 			return;
 		}
 
@@ -252,7 +255,7 @@ export const useNoteTranscriptSession = ({
 				? currentScopeKey
 				: resolvedCaptureScopeKey,
 		);
-	}, [isSpeechListening, resolvedCaptureScopeKey, setCaptureScopeKey]);
+	}, [isCaptureScopeOwned, resolvedCaptureScopeKey, setCaptureScopeKey]);
 
 	React.useEffect(() => {
 		if (!queuedAutoStartKey) {
@@ -662,13 +665,12 @@ export const useNoteTranscriptSession = ({
 				await targetTranscriptSessionRepository.clearDraft(
 					targetTranscriptDraftKey,
 				);
-				if (isViewingCaptureScope) {
+				if (isViewingCaptureScope && captureSession.clearAfterGeneration()) {
 					updateScopedTranscriptState((currentState) => ({
 						...currentState,
 						activeTranscriptSessionId: null,
 						pendingGenerateTranscript: "",
 					}));
-					captureSession.clearAfterGeneration();
 				}
 			} catch (error) {
 				logError({
@@ -735,44 +737,63 @@ export const useNoteTranscriptSession = ({
 	);
 
 	React.useEffect(() => {
-		return transcriptionSessionManager.store.subscribeToEvents((event) => {
-			const snapshot = transcriptionSessionManager.store.getSnapshot();
-			if (
-				event.type === "session.state_patch" &&
-				event.patch.isListening !== undefined
-			) {
-				const nextIsSpeechListening =
-					snapshot.scopeKey === captureScopeKey && snapshot.isListening;
-				const listeningTransition = captureSession.observeSpeechListening(
-					nextIsSpeechListening,
-				);
-				if (listeningTransition === "started") {
-					markSpeechListeningStarted();
-				}
-
-				if (listeningTransition === "stopped") {
-					const completedSessionId = markSpeechListeningStopped();
-					if (completedSessionId) {
-						void completeCaptureTranscriptSession({
-							sessionId: completedSessionId,
-						}).catch((error) => {
-							logError({
-								event: "client.error",
-								error: error,
-								message: "Failed to complete transcript session",
-							});
-						});
-					}
-				}
+		const { store } = transcriptionSessionManager;
+		// Capture start/stop is derived from session state so the browser
+		// controller and the desktop proxy (which only replaces state) share one
+		// source of truth, and transport reconnects never end the capture.
+		const observeCaptureState = () => {
+			const activity = getTranscriptionCaptureActivityForScope(
+				store.getSnapshot(),
+				captureScopeKey,
+			);
+			// A settling stop keeps the Convex session open so utterances the
+			// runtime commits while stopping are persisted before completion.
+			if (activity === "settling") {
+				return;
 			}
 
+			const listeningTransition = captureSession.observeSpeechListening(
+				activity === "active",
+			);
+			if (listeningTransition === "started") {
+				markSpeechListeningStarted();
+				return;
+			}
+
+			if (listeningTransition !== "stopped") {
+				return;
+			}
+
+			const completedSessionId = markSpeechListeningStopped();
+			if (!completedSessionId) {
+				return;
+			}
+
+			void completeCaptureTranscriptSession({
+				sessionId: completedSessionId,
+			}).catch((error) => {
+				logError({
+					event: "client.error",
+					error: error,
+					message: "Failed to complete transcript session",
+				});
+			});
+		};
+		const unsubscribeState = store.subscribe(observeCaptureState);
+		const unsubscribeEvents = store.subscribeToEvents((event) => {
 			if (
-				snapshot.scopeKey === captureScopeKey &&
-				event.type === "session.utterance_committed"
+				event.type === "session.utterance_committed" &&
+				store.getSnapshot().scopeKey === captureScopeKey
 			) {
 				handleTranscriptUtterance(event.utterance);
 			}
 		});
+		observeCaptureState();
+
+		return () => {
+			unsubscribeState();
+			unsubscribeEvents();
+		};
 	}, [
 		captureScopeKey,
 		captureSession,

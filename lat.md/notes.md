@@ -33,6 +33,26 @@ matching required search projection in the same transaction. Note catalog rows
 do not accept or store document bodies, and editor JSON is read only from its
 side table as described in [[convex#Large field placement]].
 
+## Note archive transitions
+
+One note archive helper moves the note, its search projection, its calendar relationship projections, and its chats together.
+
+`setNoteArchived` in [[convex/noteRecords.ts]] is the only note archive
+transition. Note trash and restore, project trash, and the implicit unarchive
+performed by saving or restoring a version of a trashed note all enter through
+it. It updates the note and document projection, mirrors `noteIsArchived` onto
+calendar attendee and company associations, and applies the state to the
+note's chats in the same transaction through
+`chats.applyNoteArchiveStateToChatsBatch` in [[convex/chats.ts]]. Chat batches
+beyond the first continue asynchronously through
+`chats.applyNoteArchiveStateToChats`, and each continuation is fenced on the
+note's current archive state, so a continuation
+left over from an earlier trash or restore stops instead of undoing a newer
+transition. Every chat archive transition, user- or note-driven, records its
+`archiveCause` and pauses or resumes linked automations; restoring a note
+restores only chats it archived (and legacy chats without a cause), leaving
+chats the user trashed independently in trash.
+
 ## Editor files and images
 
 Open-source Tiptap extensions own document flow and image interaction while Graneri owns authenticated storage, file metadata, and custom node views.
@@ -208,6 +228,22 @@ as autosave; commit metadata carries the template slug so one serializer owns
 ordering for every document write. Note UI code must not bypass the document
 session with a competing direct save.
 
+### Structured rewrites and external replacement
+
+Template rewrites, transcript enhancement, and version restore cannot race local edits or land on another note.
+
+A newer document that supersedes an unsaved metadata-bearing request inherits
+its commit metadata, and `saveNow` resolves only once a request covering its
+document has been saved. `saveNow` accepts the target note id and rejects when
+the session has moved to another note.
+[[apps/web/src/components/note/use-note-structured-rewrite.ts#useNoteStructuredRewrite]]
+runs one structured rewrite at a time behind a synchronous guard; the run keeps
+the editor read-only and autosave paused, and navigating away abandons it so
+the result is never committed. Version restore calls `prepareNoteForRemoteReplace` in
+[[apps/web/src/lib/note-document-session.ts]], which suspends every open editor
+of that note (dropping pending saves and drafts, awaiting in-flight writes)
+before the restore mutation and rehydrates from the restored document after.
+
 ## Project description generation
 
 Project description context is bounded, project-scoped, authorization-aware, and selected from either notes or the previous description.
@@ -236,6 +272,20 @@ text measure keeps that layout stable across typing and panel resizing. Edits
 retain a single-line input. The shared lazy picker in
 [[apps/web/src/components/emoji-picker/emoji-picker-entry.tsx]] inserts Unicode
 at the current selection and returns focus to the draft. Enter submits only a
-nonempty idle draft, Shift+Enter preserves multiline replies, and IME
-composition never submits. Empty send controls stay mounted and use
-`aria-disabled` without dimming the whole input group.
+nonempty draft, Shift+Enter preserves multiline replies, and IME composition
+never submits. Empty send controls stay mounted and use `aria-disabled` without
+dimming the whole input group; the send icon never changes while a mutation is
+in flight.
+
+Sends are optimistic. [[apps/web/src/components/note/note-comments-sheet.tsx]]
+clears the composer (or leaves edit mode) synchronously, so a repeated Enter or
+click has nothing to send, and
+[[apps/web/src/components/note/note-comments-optimistic.ts]] writes the new
+thread, reply, or edit into the cached `listThreads` and `getThread` queries.
+Optimistic documents carry `optimistic:` ids that never reach the server: they
+are not opened, prefetched, or given action menus. A new thread is placed in
+the list at its tracked selection, then receives its comment mark and becomes
+active once the server returns the real id, unless the user has since opened
+another thread or selection. On failure Convex rolls the cache back, the
+unsent text returns to its composer or edit when the user has not moved on,
+and an error toast is shown.

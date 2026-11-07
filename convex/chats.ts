@@ -12,7 +12,7 @@ import {
 	parseUiMessagePartsJson,
 	type StoredUiMessageRole,
 } from "@workspace/ai/ui-message-codec";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -109,6 +109,7 @@ const chatFields = {
 	unreadAssistantCompletedAt: v.optional(v.number()),
 	isArchived: v.boolean(),
 	archivedAt: v.optional(v.number()),
+	archiveCause: v.optional(v.union(v.literal("user"), v.literal("note"))),
 	createdAt: v.number(),
 	updatedAt: v.number(),
 	lastMessageAt: v.number(),
@@ -191,7 +192,10 @@ const REMOVE_CHAT_MESSAGES_BATCH_SIZE = 100;
 const REMOVE_CHAT_RUNTIME_BATCH_SIZE = 100;
 const NOTE_CHAT_BATCH_SIZE = 25;
 
-type ChatArchiveState = "archived" | "active";
+type ChatArchiveCause = NonNullable<Doc<"chats">["archiveCause"]>;
+type ChatArchiveTransition =
+	| { state: "archived"; cause: ChatArchiveCause }
+	| { state: "active" };
 
 const { requireIdentity, requireTokenIdentifier } =
 	createResourceAccess("chats");
@@ -267,17 +271,42 @@ const moveAutomationToFreshChat = async (
 	);
 };
 
-const patchChatArchiveState = async (
+/**
+ * The one chat archive transition: records why the chat was archived and
+ * pauses or resumes its linked automation, whether the user or a note cascade
+ * moved it.
+ */
+const applyChatArchiveTransition = async (
 	ctx: MutationCtx,
 	chat: Doc<"chats">,
-	state: ChatArchiveState,
+	transition: ChatArchiveTransition,
 	timestamp: number,
 ) => {
+	const isArchived = transition.state === "archived";
 	await ctx.db.patch(chat._id, {
-		isArchived: state === "archived",
-		archivedAt: state === "archived" ? timestamp : undefined,
+		isArchived,
+		archivedAt: isArchived ? timestamp : undefined,
+		archiveCause: isArchived ? transition.cause : undefined,
 		updatedAt: timestamp,
 	});
+
+	if (isArchived) {
+		await pauseLinkedAutomationForChat(
+			ctx,
+			chat.ownerTokenIdentifier,
+			chat.workspaceId,
+			chat.chatId,
+			timestamp,
+		);
+	} else {
+		await resumeLinkedAutomationForChat(
+			ctx,
+			chat.ownerTokenIdentifier,
+			chat.workspaceId,
+			chat.chatId,
+			timestamp,
+		);
+	}
 };
 
 const setOwnedChatArchiveState = async (
@@ -286,7 +315,7 @@ const setOwnedChatArchiveState = async (
 		workspaceId: Id<"workspaces">;
 		chatId: string;
 	},
-	state: ChatArchiveState,
+	state: ChatArchiveTransition["state"],
 ) => {
 	const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
 	await requireOwnedWorkspace(ctx, ownerTokenIdentifier, args.workspaceId);
@@ -301,26 +330,12 @@ const setOwnedChatArchiveState = async (
 		return null;
 	}
 
-	const timestamp = Date.now();
-	await patchChatArchiveState(ctx, chat, state, timestamp);
-
-	if (state === "archived") {
-		await pauseLinkedAutomationForChat(
-			ctx,
-			ownerTokenIdentifier,
-			args.workspaceId,
-			chat.chatId,
-			timestamp,
-		);
-	} else {
-		await resumeLinkedAutomationForChat(
-			ctx,
-			ownerTokenIdentifier,
-			args.workspaceId,
-			chat.chatId,
-			timestamp,
-		);
-	}
+	await applyChatArchiveTransition(
+		ctx,
+		chat,
+		state === "archived" ? { state, cause: "user" } : { state },
+		Date.now(),
+	);
 
 	return null;
 };
@@ -623,24 +638,6 @@ const deleteChatMessageBatch = async (
 	};
 };
 
-const getNoteChatsByArchiveState = async (
-	ctx: MutationCtx,
-	ownerTokenIdentifier: string,
-	workspaceId: Id<"workspaces">,
-	noteId: Id<"notes">,
-	isArchived: boolean,
-) =>
-	await ctx.db
-		.query("chats")
-		.withIndex("by_owner_ws_note_chat_arch_upd", (q) =>
-			q
-				.eq("ownerTokenIdentifier", ownerTokenIdentifier)
-				.eq("workspaceId", workspaceId)
-				.eq("noteId", noteId)
-				.eq("isArchived", isArchived),
-		)
-		.take(NOTE_CHAT_BATCH_SIZE);
-
 export const saveMessageForOwnerInternal = async (
 	ctx: MutationCtx,
 	args: {
@@ -754,6 +751,7 @@ export const saveMessageForOwnerInternal = async (
 			...chatSettings,
 			isArchived: false,
 			archivedAt: undefined,
+			archiveCause: undefined,
 			updatedAt: now,
 			lastMessageAt: messageCreatedAt,
 		});
@@ -1009,34 +1007,51 @@ export const getMessagesForOwner = internalQuery({
 	},
 });
 
+/**
+ * Retires one chat. The first batch deletes only the chat row (after the
+ * optional `archivedAt` eligibility check) and its runtime, so a chat can never
+ * be restored, unarchived, or posted to while its messages are still being
+ * removed; later batches only remove messages that are already unreachable.
+ */
 export const retireChatRecordBatch = internalMutation({
 	args: {
 		chatId: v.id("chats"),
+		archivedAt: v.optional(v.number()),
 	},
 	returns: chatRetirementBatchResultValidator,
 	handler: async (ctx, args) => {
-		const result = await deleteChatMessageBatch(ctx, args.chatId);
-
-		if (result.hasMore) {
-			return {
-				deletedMessageCount: result.deletedCount,
-				hasMore: true,
-				retiredChat: false,
-			};
-		}
-
 		const chat = await ctx.db.get(args.chatId);
 
 		if (chat) {
+			if (
+				args.archivedAt !== undefined &&
+				!(chat.isArchived && chat.archivedAt === args.archivedAt)
+			) {
+				return {
+					deletedMessageCount: 0,
+					hasMore: false,
+					retiredChat: false,
+				};
+			}
 			await moveAutomationToFreshChat(ctx, chat);
 			await deleteChatRuntimeRecords(ctx, args.chatId);
 			await ctx.db.delete(args.chatId);
+
+			// Keep the row-retiring transaction small for inline callers; the
+			// now-unreachable messages are removed by continuation batches.
+			return {
+				deletedMessageCount: 0,
+				hasMore: true,
+				retiredChat: true,
+			};
 		}
+
+		const result = await deleteChatMessageBatch(ctx, args.chatId);
 
 		return {
 			deletedMessageCount: result.deletedCount,
-			hasMore: false,
-			retiredChat: chat !== null,
+			hasMore: result.hasMore,
+			retiredChat: false,
 		};
 	},
 });
@@ -1059,64 +1074,98 @@ export const removeChatRuntimeRecords = internalMutation({
 	},
 });
 
-export const archiveForNote = internalMutation({
-	args: {
-		ownerTokenIdentifier: v.string(),
-		workspaceId: v.id("workspaces"),
-		noteId: v.id("notes"),
-	},
+const noteArchiveChatsArgs = {
+	ownerTokenIdentifier: v.string(),
+	workspaceId: v.id("workspaces"),
+	noteId: v.id("notes"),
+	isArchived: v.boolean(),
+	cursor: v.optional(v.string()),
+};
+
+/**
+ * Applies a note's archive state to one bounded batch of its chats and
+ * schedules {@link applyNoteArchiveStateToChats} for the rest. Archiving
+ * records the note as the cause; restoring skips chats the user archived
+ * independently. Callers must have just committed the note's `isArchived`.
+ */
+export const applyNoteArchiveStateToChatsBatch = async (
+	ctx: MutationCtx,
+	args: ObjectType<typeof noteArchiveChatsArgs>,
+) => {
+	const chatsInSourceState = ctx.db
+		.query("chats")
+		.withIndex("by_owner_ws_note_chat_arch_upd", (q) =>
+			q
+				.eq("ownerTokenIdentifier", args.ownerTokenIdentifier)
+				.eq("workspaceId", args.workspaceId)
+				.eq("noteId", args.noteId)
+				.eq("isArchived", !args.isArchived),
+		);
+	const timestamp = Date.now();
+
+	if (args.isArchived) {
+		// Archived chats leave the active range, so each batch restarts at the front.
+		const chats = await chatsInSourceState.take(NOTE_CHAT_BATCH_SIZE);
+		for (const chat of chats) {
+			await applyChatArchiveTransition(
+				ctx,
+				chat,
+				{ state: "archived", cause: "note" },
+				timestamp,
+			);
+		}
+		if (chats.length === NOTE_CHAT_BATCH_SIZE) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.chats.applyNoteArchiveStateToChats,
+				args,
+			);
+		}
+		return;
+	}
+
+	// User-archived chats stay in the archived range, so restore pages by cursor.
+	const page = await chatsInSourceState.paginate({
+		numItems: NOTE_CHAT_BATCH_SIZE,
+		cursor: args.cursor ?? null,
+	});
+	for (const chat of page.page) {
+		if (chat.archiveCause !== "user") {
+			await applyChatArchiveTransition(
+				ctx,
+				chat,
+				{ state: "active" },
+				timestamp,
+			);
+		}
+	}
+	if (!page.isDone) {
+		await ctx.scheduler.runAfter(
+			0,
+			internal.chats.applyNoteArchiveStateToChats,
+			{ ...args, cursor: page.continueCursor },
+		);
+	}
+};
+
+/**
+ * Continuation batch of {@link applyNoteArchiveStateToChatsBatch}, fenced on
+ * the note's current archive state so a continuation left over from an earlier
+ * trash or restore stops instead of undoing a newer transition.
+ */
+export const applyNoteArchiveStateToChats = internalMutation({
+	args: noteArchiveChatsArgs,
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		const chats = await getNoteChatsByArchiveState(
-			ctx,
-			args.ownerTokenIdentifier,
-			args.workspaceId,
-			args.noteId,
-			false,
-		);
-		const timestamp = Date.now();
+		const note = await ctx.db.get(args.noteId);
 
-		await Promise.all(
-			chats.map((chat) =>
-				patchChatArchiveState(ctx, chat, "archived", timestamp),
-			),
-		);
-
-		if (chats.length === NOTE_CHAT_BATCH_SIZE) {
-			await ctx.scheduler.runAfter(0, internal.chats.archiveForNote, args);
+		if (
+			note?.ownerTokenIdentifier === args.ownerTokenIdentifier &&
+			note.workspaceId === args.workspaceId &&
+			note.isArchived === args.isArchived
+		) {
+			await applyNoteArchiveStateToChatsBatch(ctx, args);
 		}
-
-		return null;
-	},
-});
-
-export const restoreForNote = internalMutation({
-	args: {
-		ownerTokenIdentifier: v.string(),
-		workspaceId: v.id("workspaces"),
-		noteId: v.id("notes"),
-	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		const chats = await getNoteChatsByArchiveState(
-			ctx,
-			args.ownerTokenIdentifier,
-			args.workspaceId,
-			args.noteId,
-			true,
-		);
-		const timestamp = Date.now();
-
-		await Promise.all(
-			chats.map((chat) =>
-				patchChatArchiveState(ctx, chat, "active", timestamp),
-			),
-		);
-
-		if (chats.length === NOTE_CHAT_BATCH_SIZE) {
-			await ctx.scheduler.runAfter(0, internal.chats.restoreForNote, args);
-		}
-
 		return null;
 	},
 });

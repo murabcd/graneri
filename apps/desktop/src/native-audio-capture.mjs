@@ -5,9 +5,24 @@ import { createCombinedAudioCaptureController } from "./combined-audio-capture-s
 import { resolveDesktopRuntimeExecutablePath } from "./desktop-runtime-paths.mjs";
 import { isHelperStderrError } from "./line-event-helper-session.mjs";
 import { logError, logInfo } from "./logger.mjs";
-import { stopNativeAudioHelperSession } from "./native-audio-helper-session.mjs";
+import {
+	NativeAudioCaptureSupersededError,
+	stopNativeAudioHelperSession,
+} from "./native-audio-helper-session.mjs";
 
 const captureHealthTimeoutMs = 3_000;
+
+// Every native capture start names the consumer that requested it. The owner
+// that started a live capture is the only consumer allowed to stop it; other
+// consumers tap the already-running stream. Transcription always takes over
+// because it needs the paired combined helper, so a dictation or renderer
+// consumer that owned the stream observes a `stopped` event instead.
+export const nativeAudioCaptureOwners = Object.freeze({
+	dictation: "dictation",
+	permissionProbe: "permissionProbe",
+	renderer: "renderer",
+	transcription: "transcription",
+});
 
 export const isLikelySystemAudioPermissionError = (error) => {
 	const message = error instanceof Error ? error.message : String(error);
@@ -68,6 +83,339 @@ export const resolveCombinedAudioHelperPath = ({ runtimeDir }) => {
 	});
 };
 
+// One standalone (unpaired) macOS capture helper for a single source. Each
+// start supersedes earlier ones, and only the latest request may publish the
+// helper's ready payload or its failure.
+const createStandaloneHelperCapture = ({
+	audioFramesName,
+	createReadyPayload,
+	emitCaptureEvent,
+	eventPrefix,
+	isCombinedCaptureActive,
+	logLabel,
+	name,
+	onReady,
+	onStartFailure,
+	releaseCombinedCapture,
+	resolveHelperPath,
+	spawnImpl,
+	title,
+}) => {
+	let activeSession = null;
+	let startRequestId = 0;
+
+	const stop = async () => {
+		if (!activeSession) {
+			return { ok: true };
+		}
+
+		const session = activeSession;
+		activeSession = null;
+		await stopNativeAudioHelperSession({
+			clearSessionTimeouts: clearCaptureHealthTimeout,
+			notReadyMessage: `macOS ${name} capture stopped before it became ready.`,
+			session,
+		});
+
+		emitCaptureEvent({ type: "stopped" });
+		return { ok: true };
+	};
+
+	const start = async ({ owner, runtimeDir }) => {
+		const helperPath = resolveHelperPath({ runtimeDir });
+		if (!helperPath) {
+			throw new Error(`The macOS ${logLabel} helper is missing.`);
+		}
+
+		logInfo({
+			message: `[${logLabel}] starting macOS helper`,
+			details: { helperPath, owner },
+		});
+
+		const requestId = ++startRequestId;
+		// Only the transcription owner starts a standalone helper while the
+		// paired helper runs, to replace it. A start that finds the paired
+		// helper live after releasing it lost the race to a transcription start.
+		await releaseCombinedCapture();
+		await stop();
+		if (requestId !== startRequestId || isCombinedCaptureActive()) {
+			throw new NativeAudioCaptureSupersededError(name);
+		}
+
+		return await new Promise((resolvePromise, rejectPromise) => {
+			const child = spawnImpl(helperPath, [], {
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			const lineReader = createInterface({
+				input: child.stdout,
+				crlfDelay: Infinity,
+			});
+			let didResolve = false;
+			let session;
+
+			const settleSuperseded = (details) => {
+				logInfo({
+					message: `[${logLabel}] settling superseded helper start`,
+					details: {
+						...details,
+						currentRequestId: startRequestId,
+						didResolve,
+						requestId,
+					},
+				});
+				if (didResolve) {
+					return;
+				}
+
+				didResolve = true;
+				rejectPromise(new NativeAudioCaptureSupersededError(name));
+			};
+
+			const rejectStart = (error) => {
+				if (requestId !== startRequestId) {
+					settleSuperseded({
+						message: error instanceof Error ? error.message : String(error),
+					});
+					return;
+				}
+
+				onStartFailure(error);
+				logError({
+					error: error instanceof Error ? error.message : error,
+					message: `[${logLabel}] helper failed to start`,
+				});
+				if (didResolve) {
+					emitCaptureEvent({
+						type: "error",
+						message: error instanceof Error ? error.message : String(error),
+					});
+					return;
+				}
+
+				didResolve = true;
+				rejectPromise(error);
+			};
+
+			const resolveStart = (payload) => {
+				if (requestId !== startRequestId) {
+					settleSuperseded({ event: "ready" });
+					return;
+				}
+
+				if (didResolve) {
+					return;
+				}
+
+				logInfo({
+					message: `[${logLabel}] helper reported ready`,
+					details: payload,
+				});
+				session.hasStarted = true;
+				onReady(payload);
+				didResolve = true;
+				resolvePromise(payload);
+			};
+
+			const cleanupTimeout = setTimeout(() => {
+				if (requestId !== startRequestId) {
+					settleSuperseded({ event: "startup_timeout" });
+					return;
+				}
+
+				logError({
+					event: `${eventPrefix}.helper_startup_timeout`,
+					message: `[${logLabel}] helper startup timed out after 5000ms`,
+					startup_timeout_ms: 5_000,
+				});
+				rejectStart(
+					new Error(`Timed out while starting macOS ${name} capture.`),
+				);
+				child.kill("SIGKILL");
+			}, 5_000);
+
+			const resetHealthTimeout = () => {
+				if (!session || session.isStopping) {
+					return;
+				}
+
+				clearCaptureHealthTimeout(session);
+				session.healthTimeout = setTimeout(() => {
+					if (activeSession !== session || session.isStopping) {
+						return;
+					}
+
+					const timeoutError = new Error(
+						`Timed out while receiving macOS ${audioFramesName} frames.`,
+					);
+					logError({
+						event: `${eventPrefix}.helper_audio_timeout`,
+						message: `[${logLabel}] helper stopped producing audio frames`,
+					});
+
+					if (didResolve) {
+						emitCaptureEvent({
+							type: "error",
+							message: timeoutError.message,
+						});
+					} else {
+						rejectStart(timeoutError);
+					}
+
+					child.kill("SIGKILL");
+				}, captureHealthTimeoutMs);
+			};
+
+			session = {
+				isStopping: false,
+				cleanupTimeout,
+				healthTimeout: null,
+				hasStarted: false,
+				lineReader,
+				owner,
+				process: child,
+				rejectStart,
+				requestId,
+				sampleRate: null,
+			};
+			activeSession = session;
+
+			const clearSessionTimeouts = () => {
+				clearTimeout(cleanupTimeout);
+				session.cleanupTimeout = null;
+				clearCaptureHealthTimeout(session);
+			};
+
+			child.stderr.setEncoding("utf8");
+			child.stderr.on("data", (chunk) => {
+				const message = String(chunk).trim();
+				if (message) {
+					logNativeAudioHelperStderr({
+						label: `${logLabel}-helper`,
+						message,
+					});
+				}
+			});
+
+			lineReader.on("line", (line) => {
+				let event;
+
+				try {
+					event = JSON.parse(line);
+				} catch (error) {
+					logError({
+						error: error,
+						message: `Failed to parse ${name} helper event`,
+						details: line,
+					});
+					return;
+				}
+
+				if (event?.type !== "chunk") {
+					logInfo({
+						message: `[${logLabel}] helper event`,
+						details: event?.type ?? "unknown",
+					});
+				}
+
+				if (event?.type === "ready") {
+					clearTimeout(cleanupTimeout);
+					session.cleanupTimeout = null;
+					session.sampleRate = Number(event.sampleRate) || 48_000;
+					resetHealthTimeout();
+					resolveStart(createReadyPayload(event, session.sampleRate));
+					return;
+				}
+
+				if (event?.type === "error") {
+					const nextError = new Error(
+						typeof event.message === "string"
+							? event.message
+							: `${title} capture failed.`,
+					);
+					clearSessionTimeouts();
+					rejectStart(nextError);
+					return;
+				}
+
+				if (event?.type === "chunk") {
+					resetHealthTimeout();
+				}
+
+				emitCaptureEvent(event);
+			});
+
+			child.on("error", (error) => {
+				clearSessionTimeouts();
+				if (activeSession === session) {
+					activeSession = null;
+				}
+				logError({
+					error: error,
+					message: `[${logLabel}] helper process error`,
+				});
+				rejectStart(error);
+			});
+
+			child.on("exit", (code, signal) => {
+				clearSessionTimeouts();
+				if (activeSession === session) {
+					activeSession = null;
+				}
+
+				logInfo({
+					message: `[${logLabel}] helper exited`,
+					details: {
+						code,
+						signal,
+						didResolve,
+						isStopping: session.isStopping,
+					},
+				});
+
+				if (!session.isStopping && !didResolve) {
+					rejectStart(
+						new Error(
+							`${title} capture exited before it became ready (code ${code ?? "null"}, signal ${signal ?? "null"}).`,
+						),
+					);
+					return;
+				}
+
+				if (!session.isStopping) {
+					emitCaptureEvent({ type: "stopped", code, signal });
+				}
+			});
+		});
+	};
+
+	return {
+		getSession: () => activeSession,
+		logLabel,
+		name,
+		start,
+		stop,
+	};
+};
+
+const createMicrophoneReadyPayload = (event, sampleRate) => ({
+	channels: Number(event.channels) || 1,
+	route: event?.route && typeof event.route === "object" ? event.route : null,
+	sampleRate,
+	voiceProcessingDuckingEnabled: event?.voiceProcessingDuckingEnabled === true,
+	voiceProcessingDuckingLevel:
+		typeof event?.voiceProcessingDuckingLevel === "string"
+			? event.voiceProcessingDuckingLevel
+			: null,
+	voiceProcessingEnabled: event?.voiceProcessingEnabled === true,
+	voiceProcessingMode:
+		typeof event?.route?.voiceProcessingMode === "string"
+			? event.route.voiceProcessingMode
+			: null,
+	voiceProcessingOutputEnabled: event?.voiceProcessingOutputEnabled === true,
+	voiceProcessingRouteAllowed:
+		event?.route?.voiceProcessingRouteAllowed === true,
+});
+
 export const createNativeAudioCapture = ({
 	audioDebugBaseDir,
 	runtimeDir,
@@ -81,67 +429,145 @@ export const createNativeAudioCapture = ({
 	spawnImpl = nodeSpawn,
 }) => {
 	let combinedAudioCaptureController;
-	let microphoneCaptureSession = null;
-	let microphoneCaptureStartRequestId = 0;
-	let systemAudioCaptureSession = null;
-	let systemAudioCaptureStartRequestId = 0;
 	const audioDebugRecorder = createAudioDebugRecorder({
 		baseDir: audioDebugBaseDir,
 	});
+	// The paired controller is created below; standalone helpers only reach it
+	// once a start runs.
+	const combinedCaptureAccess = {
+		isCombinedCaptureActive: () => combinedAudioCaptureController.isActive(),
+		releaseCombinedCapture: () => combinedAudioCaptureController.stop(),
+	};
+	const standaloneCaptures = {
+		microphone: createStandaloneHelperCapture({
+			audioFramesName: "microphone audio",
+			createReadyPayload: createMicrophoneReadyPayload,
+			emitCaptureEvent: emitMicrophoneCaptureEvent,
+			eventPrefix: "microphone",
+			logLabel: "microphone",
+			name: "microphone",
+			onReady: ({
+				channels,
+				route,
+				sampleRate,
+				voiceProcessingDuckingEnabled,
+				voiceProcessingDuckingLevel,
+				voiceProcessingEnabled,
+				voiceProcessingOutputEnabled,
+			}) => {
+				logDesktopTurnDebug("microphone.helper_ready", {
+					channels,
+					route,
+					sampleRate,
+					voiceProcessingDuckingEnabled,
+					voiceProcessingDuckingLevel,
+					voiceProcessingEnabled,
+					voiceProcessingOutputEnabled,
+				});
+			},
+			onStartFailure: () => {},
+			resolveHelperPath: resolveMicrophoneHelperPath,
+			...combinedCaptureAccess,
+			spawnImpl,
+			title: "Microphone",
+		}),
+		systemAudio: createStandaloneHelperCapture({
+			audioFramesName: "system audio",
+			createReadyPayload: (event, sampleRate) => ({
+				channels: Number(event.channels) || 1,
+				sampleRate,
+			}),
+			emitCaptureEvent: emitSystemAudioCaptureEvent,
+			eventPrefix: "system_audio",
+			logLabel: "system-audio",
+			name: "system audio",
+			onReady: markSystemAudioPermissionGranted,
+			onStartFailure: (error) => {
+				if (isLikelySystemAudioPermissionError(error)) {
+					markSystemAudioPermissionBlocked();
+				} else if (getSystemAudioPermissionState() !== "granted") {
+					markSystemAudioPermissionPrompt();
+				}
+			},
+			resolveHelperPath: resolveSystemAudioHelperPath,
+			...combinedCaptureAccess,
+			spawnImpl,
+			title: "System audio",
+		}),
+	};
 
 	const stopCombinedAudioCapture = async () =>
 		await combinedAudioCaptureController.stop();
 
-	const stopStandaloneMicrophoneCapture = async () => {
-		if (!microphoneCaptureSession) {
+	// Omitting `owner` force-stops the source; this is reserved for app
+	// shutdown. Every other caller only stops a capture it started.
+	const stopSourceCapture = async (source, { owner } = {}) => {
+		if (combinedAudioCaptureController.isActive()) {
+			if (!owner) {
+				return await stopCombinedAudioCapture();
+			}
+
+			// Only transcription starts the paired helper, so it alone owns it.
+			if (owner !== nativeAudioCaptureOwners.transcription) {
+				return { ok: true };
+			}
+
+			if (source === "microphone") {
+				return await stopCombinedAudioCapture();
+			}
+
+			// The combined helper also feeds the owner's microphone lane, so
+			// releasing system audio only detaches that stream.
+			combinedAudioCaptureController.detachSystemAudio();
 			return { ok: true };
 		}
 
-		const session = microphoneCaptureSession;
-		microphoneCaptureSession = null;
-		await stopNativeAudioHelperSession({
-			clearSessionTimeouts: clearCaptureHealthTimeout,
-			notReadyMessage:
-				"macOS microphone capture stopped before it became ready.",
-			session,
-		});
-
-		emitMicrophoneCaptureEvent({ type: "stopped" });
-		return { ok: true };
-	};
-
-	const stopStandaloneSystemAudioCapture = async () => {
-		if (!systemAudioCaptureSession) {
+		const standaloneCapture = standaloneCaptures[source];
+		if (owner && owner !== standaloneCapture.getSession()?.owner) {
 			return { ok: true };
 		}
 
-		const session = systemAudioCaptureSession;
-		systemAudioCaptureSession = null;
-		await stopNativeAudioHelperSession({
-			clearSessionTimeouts: clearCaptureHealthTimeout,
-			notReadyMessage:
-				"macOS system audio capture stopped before it became ready.",
-			session,
-		});
-
-		emitSystemAudioCaptureEvent({ type: "stopped" });
-		return { ok: true };
+		return await standaloneCapture.stop();
 	};
 
-	const stopMicrophoneCapture = async () => {
+	// Returns the ready payload of a live capture that `owner` should share
+	// instead of starting its own helper, or null when `owner` must start one.
+	// Throws while a paired helper is still starting, because starting a
+	// standalone helper then would tear down the transcription's capture.
+	const resolveSharedCapture = (source, owner) => {
 		if (combinedAudioCaptureController.isActive()) {
-			return await stopCombinedAudioCapture();
+			if (
+				source === "microphone" &&
+				owner === nativeAudioCaptureOwners.transcription
+			) {
+				return null;
+			}
+
+			if (source === "systemAudio") {
+				// Re-attaching is the only way to (re)start system audio while the
+				// paired helper runs; restarting it would drop the microphone lane.
+				combinedAudioCaptureController.attachSystemAudio();
+			}
+
+			const sampleRate = combinedAudioCaptureController.getSampleRate(source);
+			if (!sampleRate) {
+				throw new Error("Combined audio capture is still starting.");
+			}
+
+			return { channels: 1, sampleRate };
 		}
 
-		return await stopStandaloneMicrophoneCapture();
-	};
-
-	const stopSystemAudioCapture = async () => {
-		if (combinedAudioCaptureController.isActive()) {
-			return await stopCombinedAudioCapture();
+		const standaloneSession = standaloneCaptures[source].getSession();
+		if (
+			owner === nativeAudioCaptureOwners.transcription ||
+			!standaloneSession?.hasStarted ||
+			standaloneSession.isStopping ||
+			standaloneSession.owner === owner
+		) {
+			return null;
 		}
 
-		return await stopStandaloneSystemAudioCapture();
+		return { channels: 1, sampleRate: standaloneSession.sampleRate };
 	};
 
 	combinedAudioCaptureController = createCombinedAudioCaptureController({
@@ -159,586 +585,33 @@ export const createNativeAudioCapture = ({
 		spawnImpl,
 		stopExistingCapture: async () => {
 			await Promise.all([
-				stopStandaloneMicrophoneCapture(),
-				stopStandaloneSystemAudioCapture(),
+				standaloneCaptures.microphone.stop(),
+				standaloneCaptures.systemAudio.stop(),
 			]);
 		},
 	});
 
+	// The paired helper always belongs to transcription.
 	const startCombinedAudioCapture = async () =>
 		await combinedAudioCaptureController.start();
 
-	const startMicrophoneCapture = async () => {
+	const startSourceCapture = async (source, { owner }) => {
+		const standaloneCapture = standaloneCaptures[source];
+		const { logLabel, name } = standaloneCapture;
 		if (process.platform !== "darwin") {
-			throw new Error("Native microphone capture is only available on macOS.");
+			throw new Error(`Native ${name} capture is only available on macOS.`);
 		}
 
-		const helperPath = resolveMicrophoneHelperPath({ runtimeDir });
-		if (!helperPath) {
-			throw new Error("The macOS microphone helper is missing.");
+		const sharedCapture = resolveSharedCapture(source, owner);
+		if (sharedCapture) {
+			logInfo({
+				message: `[${logLabel}] sharing live capture`,
+				details: { owner },
+			});
+			return sharedCapture;
 		}
 
-		logInfo({
-			message: "[microphone] starting macOS helper",
-			details: { helperPath },
-		});
-
-		const requestId = ++microphoneCaptureStartRequestId;
-		await stopCombinedAudioCapture();
-		await stopStandaloneMicrophoneCapture();
-
-		return await new Promise((resolvePromise, rejectPromise) => {
-			const child = spawnImpl(helperPath, [], {
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-			const lineReader = createInterface({
-				input: child.stdout,
-				crlfDelay: Infinity,
-			});
-			let didResolve = false;
-			let session;
-
-			const rejectStart = (error) => {
-				if (requestId !== microphoneCaptureStartRequestId) {
-					logInfo({
-						message: "[microphone] ignoring stale helper start failure",
-						details: {
-							requestId,
-							currentRequestId: microphoneCaptureStartRequestId,
-							message: error instanceof Error ? error.message : String(error),
-						},
-					});
-					return;
-				}
-
-				logError({
-					error: error instanceof Error ? error.message : error,
-					message: "[microphone] helper failed to start",
-				});
-				if (didResolve) {
-					emitMicrophoneCaptureEvent({
-						type: "error",
-						message: error instanceof Error ? error.message : String(error),
-					});
-					return;
-				}
-
-				didResolve = true;
-				rejectPromise(error);
-			};
-
-			const resolveStart = (payload) => {
-				if (requestId !== microphoneCaptureStartRequestId) {
-					logInfo({
-						message: "[microphone] ignoring stale helper ready event",
-						details: {
-							requestId,
-							currentRequestId: microphoneCaptureStartRequestId,
-						},
-					});
-					return;
-				}
-
-				if (didResolve) {
-					return;
-				}
-
-				logInfo({
-					message: "[microphone] helper reported ready",
-					details: payload,
-				});
-				session.hasStarted = true;
-				logDesktopTurnDebug("microphone.helper_ready", {
-					channels: payload?.channels ?? null,
-					route:
-						payload?.route && typeof payload.route === "object"
-							? payload.route
-							: null,
-					sampleRate: payload?.sampleRate ?? null,
-					voiceProcessingDuckingEnabled:
-						payload?.voiceProcessingDuckingEnabled === true,
-					voiceProcessingDuckingLevel:
-						typeof payload?.voiceProcessingDuckingLevel === "string"
-							? payload.voiceProcessingDuckingLevel
-							: null,
-					voiceProcessingEnabled: payload?.voiceProcessingEnabled === true,
-					voiceProcessingOutputEnabled:
-						payload?.voiceProcessingOutputEnabled === true,
-				});
-				didResolve = true;
-				resolvePromise(payload);
-			};
-
-			const cleanupTimeout = setTimeout(() => {
-				if (requestId !== microphoneCaptureStartRequestId) {
-					logInfo({
-						message: "[microphone] cleared stale helper startup timeout",
-						details: {
-							requestId,
-							currentRequestId: microphoneCaptureStartRequestId,
-						},
-					});
-					return;
-				}
-
-				logError({
-					event: "microphone.helper_startup_timeout",
-					message: "[microphone] helper startup timed out after 5000ms",
-					startup_timeout_ms: 5_000,
-				});
-				rejectStart(
-					new Error("Timed out while starting macOS microphone capture."),
-				);
-				child.kill("SIGKILL");
-			}, 5_000);
-
-			const resetHealthTimeout = () => {
-				if (!session || session.isStopping) {
-					return;
-				}
-
-				clearCaptureHealthTimeout(session);
-				session.healthTimeout = setTimeout(() => {
-					if (microphoneCaptureSession !== session || session.isStopping) {
-						return;
-					}
-
-					const timeoutError = new Error(
-						"Timed out while receiving macOS microphone audio frames.",
-					);
-					logError({
-						event: "microphone.helper_audio_timeout",
-						message: "[microphone] helper stopped producing audio frames",
-					});
-
-					if (didResolve) {
-						emitMicrophoneCaptureEvent({
-							type: "error",
-							message: timeoutError.message,
-						});
-					} else {
-						rejectStart(timeoutError);
-					}
-
-					child.kill("SIGKILL");
-				}, captureHealthTimeoutMs);
-			};
-
-			session = {
-				isStopping: false,
-				cleanupTimeout,
-				healthTimeout: null,
-				hasStarted: false,
-				lineReader,
-				process: child,
-				rejectStart,
-				requestId,
-				sampleRate: null,
-			};
-			microphoneCaptureSession = session;
-
-			child.stderr.setEncoding("utf8");
-			child.stderr.on("data", (chunk) => {
-				const message = String(chunk).trim();
-				if (message) {
-					logNativeAudioHelperStderr({
-						label: "microphone-helper",
-						message,
-					});
-				}
-			});
-
-			lineReader.on("line", (line) => {
-				let event;
-
-				try {
-					event = JSON.parse(line);
-				} catch (error) {
-					logError({
-						error: error,
-						message: "Failed to parse microphone helper event",
-						details: line,
-					});
-					return;
-				}
-
-				if (event?.type !== "chunk") {
-					logInfo({
-						message: "[microphone] helper event",
-						details: event?.type ?? "unknown",
-					});
-				}
-
-				if (event?.type === "ready") {
-					clearTimeout(cleanupTimeout);
-					session.cleanupTimeout = null;
-					session.sampleRate = Number(event.sampleRate) || 48_000;
-					resetHealthTimeout();
-					resolveStart({
-						channels: Number(event.channels) || 1,
-						route:
-							event?.route && typeof event.route === "object"
-								? event.route
-								: null,
-						sampleRate: session.sampleRate,
-						voiceProcessingDuckingEnabled:
-							event?.voiceProcessingDuckingEnabled === true,
-						voiceProcessingDuckingLevel:
-							typeof event?.voiceProcessingDuckingLevel === "string"
-								? event.voiceProcessingDuckingLevel
-								: null,
-						voiceProcessingEnabled: event?.voiceProcessingEnabled === true,
-						voiceProcessingMode:
-							typeof event?.route?.voiceProcessingMode === "string"
-								? event.route.voiceProcessingMode
-								: null,
-						voiceProcessingOutputEnabled:
-							event?.voiceProcessingOutputEnabled === true,
-						voiceProcessingRouteAllowed:
-							event?.route?.voiceProcessingRouteAllowed === true,
-					});
-					return;
-				}
-
-				if (event?.type === "error") {
-					const nextError = new Error(
-						typeof event.message === "string"
-							? event.message
-							: "Microphone capture failed.",
-					);
-					clearTimeout(cleanupTimeout);
-					session.cleanupTimeout = null;
-					clearCaptureHealthTimeout(session);
-					rejectStart(nextError);
-					return;
-				}
-
-				if (event?.type === "chunk") {
-					resetHealthTimeout();
-				}
-
-				emitMicrophoneCaptureEvent(event);
-			});
-
-			child.on("error", (error) => {
-				clearTimeout(cleanupTimeout);
-				session.cleanupTimeout = null;
-				clearCaptureHealthTimeout(session);
-				if (microphoneCaptureSession === session) {
-					microphoneCaptureSession = null;
-				}
-				logError({
-					error: error,
-					message: "[microphone] helper process error",
-				});
-				rejectStart(error);
-			});
-
-			child.on("exit", (code, signal) => {
-				clearTimeout(cleanupTimeout);
-				session.cleanupTimeout = null;
-				clearCaptureHealthTimeout(session);
-				if (microphoneCaptureSession === session) {
-					microphoneCaptureSession = null;
-				}
-
-				logInfo({
-					message: "[microphone] helper exited",
-					details: {
-						code,
-						signal,
-						didResolve,
-						isStopping: session.isStopping,
-					},
-				});
-
-				if (!session.isStopping && !didResolve) {
-					rejectStart(
-						new Error(
-							`Microphone capture exited before it became ready (code ${code ?? "null"}, signal ${signal ?? "null"}).`,
-						),
-					);
-					return;
-				}
-
-				if (!session.isStopping) {
-					emitMicrophoneCaptureEvent({ type: "stopped", code, signal });
-				}
-			});
-		});
-	};
-
-	const startSystemAudioCapture = async () => {
-		if (process.platform !== "darwin") {
-			throw new Error(
-				"Native system audio capture is only available on macOS.",
-			);
-		}
-
-		const helperPath = resolveSystemAudioHelperPath({ runtimeDir });
-		if (!helperPath) {
-			throw new Error("The macOS system-audio helper is missing.");
-		}
-
-		logInfo({
-			message: "[system-audio] starting macOS helper",
-			details: { helperPath },
-		});
-
-		const requestId = ++systemAudioCaptureStartRequestId;
-		await stopCombinedAudioCapture();
-		await stopStandaloneSystemAudioCapture();
-
-		return await new Promise((resolvePromise, rejectPromise) => {
-			const child = spawnImpl(helperPath, [], {
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-			const lineReader = createInterface({
-				input: child.stdout,
-				crlfDelay: Infinity,
-			});
-			let didResolve = false;
-			let session;
-
-			const rejectStart = (error) => {
-				if (requestId !== systemAudioCaptureStartRequestId) {
-					logInfo({
-						message: "[system-audio] ignoring stale helper start failure",
-						details: {
-							requestId,
-							currentRequestId: systemAudioCaptureStartRequestId,
-							message: error instanceof Error ? error.message : String(error),
-						},
-					});
-					return;
-				}
-
-				if (isLikelySystemAudioPermissionError(error)) {
-					markSystemAudioPermissionBlocked();
-				} else if (getSystemAudioPermissionState() !== "granted") {
-					markSystemAudioPermissionPrompt();
-				}
-
-				logError({
-					error: error instanceof Error ? error.message : error,
-					message: "[system-audio] helper failed to start",
-				});
-				if (didResolve) {
-					emitSystemAudioCaptureEvent({
-						type: "error",
-						message: error instanceof Error ? error.message : String(error),
-					});
-					return;
-				}
-
-				didResolve = true;
-				rejectPromise(error);
-			};
-
-			const resolveStart = (payload) => {
-				if (requestId !== systemAudioCaptureStartRequestId) {
-					logInfo({
-						message: "[system-audio] ignoring stale helper ready event",
-						details: {
-							requestId,
-							currentRequestId: systemAudioCaptureStartRequestId,
-						},
-					});
-					return;
-				}
-
-				if (didResolve) {
-					return;
-				}
-
-				logInfo({
-					message: "[system-audio] helper reported ready",
-					details: payload,
-				});
-				markSystemAudioPermissionGranted();
-				session.hasStarted = true;
-				didResolve = true;
-				resolvePromise(payload);
-			};
-
-			const cleanupTimeout = setTimeout(() => {
-				if (requestId !== systemAudioCaptureStartRequestId) {
-					logInfo({
-						message: "[system-audio] cleared stale helper startup timeout",
-						details: {
-							requestId,
-							currentRequestId: systemAudioCaptureStartRequestId,
-						},
-					});
-					return;
-				}
-
-				logError({
-					event: "system_audio.helper_startup_timeout",
-					message: "[system-audio] helper startup timed out after 5000ms",
-					startup_timeout_ms: 5_000,
-				});
-				rejectStart(
-					new Error("Timed out while starting macOS system audio capture."),
-				);
-				child.kill("SIGKILL");
-			}, 5_000);
-
-			const resetHealthTimeout = () => {
-				if (!session || session.isStopping) {
-					return;
-				}
-
-				clearCaptureHealthTimeout(session);
-				session.healthTimeout = setTimeout(() => {
-					if (systemAudioCaptureSession !== session || session.isStopping) {
-						return;
-					}
-
-					const timeoutError = new Error(
-						"Timed out while receiving macOS system audio frames.",
-					);
-					logError({
-						event: "system_audio.helper_audio_timeout",
-						message: "[system-audio] helper stopped producing audio frames",
-					});
-
-					if (didResolve) {
-						emitSystemAudioCaptureEvent({
-							type: "error",
-							message: timeoutError.message,
-						});
-					} else {
-						rejectStart(timeoutError);
-					}
-
-					child.kill("SIGKILL");
-				}, captureHealthTimeoutMs);
-			};
-
-			session = {
-				isStopping: false,
-				cleanupTimeout,
-				healthTimeout: null,
-				hasStarted: false,
-				lineReader,
-				process: child,
-				rejectStart,
-				requestId,
-				sampleRate: null,
-			};
-			systemAudioCaptureSession = session;
-
-			child.stderr.setEncoding("utf8");
-			child.stderr.on("data", (chunk) => {
-				const message = String(chunk).trim();
-				if (message) {
-					logNativeAudioHelperStderr({
-						label: "system-audio-helper",
-						message,
-					});
-				}
-			});
-
-			lineReader.on("line", (line) => {
-				let event;
-
-				try {
-					event = JSON.parse(line);
-				} catch (error) {
-					logError({
-						error: error,
-						message: "Failed to parse system audio helper event",
-						details: line,
-					});
-					return;
-				}
-
-				if (event?.type !== "chunk") {
-					logInfo({
-						message: "[system-audio] helper event",
-						details: event?.type ?? "unknown",
-					});
-				}
-
-				if (event?.type === "ready") {
-					clearTimeout(cleanupTimeout);
-					session.cleanupTimeout = null;
-					session.sampleRate = Number(event.sampleRate) || 48_000;
-					resetHealthTimeout();
-					resolveStart({
-						channels: Number(event.channels) || 1,
-						sampleRate: session.sampleRate,
-					});
-					return;
-				}
-
-				if (event?.type === "error") {
-					const nextError = new Error(
-						typeof event.message === "string"
-							? event.message
-							: "System audio capture failed.",
-					);
-					clearTimeout(cleanupTimeout);
-					session.cleanupTimeout = null;
-					clearCaptureHealthTimeout(session);
-					rejectStart(nextError);
-					return;
-				}
-
-				if (event?.type === "chunk") {
-					resetHealthTimeout();
-				}
-
-				emitSystemAudioCaptureEvent(event);
-			});
-
-			child.on("error", (error) => {
-				clearTimeout(cleanupTimeout);
-				session.cleanupTimeout = null;
-				clearCaptureHealthTimeout(session);
-				if (systemAudioCaptureSession === session) {
-					systemAudioCaptureSession = null;
-				}
-				logError({
-					error: error,
-					message: "[system-audio] helper process error",
-				});
-				rejectStart(error);
-			});
-
-			child.on("exit", (code, signal) => {
-				clearTimeout(cleanupTimeout);
-				session.cleanupTimeout = null;
-				clearCaptureHealthTimeout(session);
-				if (systemAudioCaptureSession === session) {
-					systemAudioCaptureSession = null;
-				}
-
-				logInfo({
-					message: "[system-audio] helper exited",
-					details: {
-						code,
-						signal,
-						didResolve,
-						isStopping: session.isStopping,
-					},
-				});
-
-				if (!session.isStopping && !didResolve) {
-					rejectStart(
-						new Error(
-							`System audio capture exited before it became ready (code ${code ?? "null"}, signal ${signal ?? "null"}).`,
-						),
-					);
-					return;
-				}
-
-				if (!session.isStopping) {
-					emitSystemAudioCaptureEvent({ type: "stopped", code, signal });
-				}
-			});
-		});
+		return await standaloneCapture.start({ owner, runtimeDir });
 	};
 
 	return {
@@ -749,11 +622,7 @@ export const createNativeAudioCapture = ({
 				return combinedSampleRate;
 			}
 
-			const session =
-				source === "microphone"
-					? microphoneCaptureSession
-					: systemAudioCaptureSession;
-			return session?.sampleRate ?? null;
+			return standaloneCaptures[source].getSession()?.sampleRate ?? null;
 		},
 		resolveCombinedAudioHelperPath: () =>
 			resolveCombinedAudioHelperPath({ runtimeDir }),
@@ -762,10 +631,14 @@ export const createNativeAudioCapture = ({
 		resolveSystemAudioHelperPath: () =>
 			resolveSystemAudioHelperPath({ runtimeDir }),
 		startCombinedAudioCapture,
-		startMicrophoneCapture,
-		startSystemAudioCapture,
+		startMicrophoneCapture: (options) =>
+			startSourceCapture("microphone", options),
+		startSystemAudioCapture: (options) =>
+			startSourceCapture("systemAudio", options),
 		stopCombinedAudioCapture,
-		stopMicrophoneCapture,
-		stopSystemAudioCapture,
+		stopMicrophoneCapture: (options) =>
+			stopSourceCapture("microphone", options),
+		stopSystemAudioCapture: (options) =>
+			stopSourceCapture("systemAudio", options),
 	};
 };

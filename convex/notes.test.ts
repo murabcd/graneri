@@ -926,3 +926,73 @@ test("notes reject unowned images on first save", async () => {
 	).rejects.toThrow("must be uploaded before they are saved");
 	expect(await t.run((ctx) => ctx.db.query("notes").collect())).toHaveLength(1);
 });
+
+test("a quick restore fences the stale note-trash chat cascade and keeps user-archived chats in trash", async () => {
+	vi.useFakeTimers();
+	const { asOwner, noteId, t, workspaceId } = await createWorkspaceAndNote();
+	const noteChatCount = 30;
+	await t.run(async (ctx) => {
+		for (let index = 0; index < noteChatCount; index += 1) {
+			await ctx.db.insert("chats", {
+				projectId: null,
+				...DEFAULT_CHAT_SETTINGS,
+				ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+				workspaceId,
+				chatId: `note-chat-${index}`,
+				noteId,
+				starredSortOrder: 0,
+				title: `Note chat ${index}`,
+				preview: "",
+				isArchived: false,
+				createdAt: 1_000,
+				updatedAt: 1_000 + index,
+				lastMessageAt: 1_000,
+			});
+		}
+		await ctx.db.insert("chats", {
+			projectId: null,
+			...DEFAULT_CHAT_SETTINGS,
+			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+			workspaceId,
+			chatId: "user-archived-chat",
+			noteId,
+			starredSortOrder: 0,
+			title: "User archived chat",
+			preview: "",
+			isArchived: false,
+			createdAt: 1_000,
+			updatedAt: 1_000,
+			lastMessageAt: 1_000,
+		});
+	});
+	await asOwner.mutation(api.chats.moveToTrash, {
+		workspaceId,
+		chatId: "user-archived-chat",
+	});
+
+	// Trash archives one bounded batch and schedules the rest; restoring before
+	// that continuation runs must win.
+	await asOwner.mutation(api.notes.moveToTrash, { workspaceId, id: noteId });
+	await asOwner.mutation(api.notes.restore, { workspaceId, id: noteId });
+	await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+	const chats = await t.run((ctx) =>
+		ctx.db
+			.query("chats")
+			.withIndex(
+				"by_ownerTokenIdentifier_and_workspaceId_and_noteId_and_chatId",
+				(q) =>
+					q
+						.eq("ownerTokenIdentifier", ownerIdentity.tokenIdentifier)
+						.eq("workspaceId", workspaceId)
+						.eq("noteId", noteId),
+			)
+			.collect(),
+	);
+	expect(
+		chats
+			.filter((chat) => chat.isArchived)
+			.map((chat) => [chat.chatId, chat.archiveCause]),
+	).toEqual([["user-archived-chat", "user"]]);
+	expect(chats.filter((chat) => !chat.isArchived)).toHaveLength(noteChatCount);
+});

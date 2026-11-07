@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { createTranscriptionLifecycle } from "./desktop-transcription-lifecycle.mjs";
 import {
 	createEmptyLiveTranscriptState,
 	createTranscriptRecoveryStatus,
 } from "./desktop-transcription-runtime.mjs";
+import { createDesktopSystemAudioAttachment } from "./desktop-transcription-system-audio.mjs";
 
 const maxRecoveryAttempts = 3;
 const recoveryBackoffMs = [750, 1_500, 3_000];
-const systemAudioAttachRetryBackoffMs = [750, 1_500, 3_000];
 const realtimeSessionRolloverMs = 29 * 60 * 1000;
 
 export function createDesktopTranscriptionSession({
@@ -26,15 +27,9 @@ export function createDesktopTranscriptionSession({
 	};
 	let transcriptionPolicy = null;
 	let transcriptionRecoveryAttempt = 0;
-	let transcriptionReconnectTimeoutId = null;
 	let transcriptionRolloverTimeoutId = null;
-	let systemAudioAttachRetryTimeoutId = null;
-	let systemAudioAttachRetryAttempt = 0;
 	let transcriptionLastHandledAutoStartKey = null;
-	let transcriptionLifecycleOperationId = 0;
-	let transcriptionPendingSystemAudioAttachPromise = null;
-	let transcriptionPendingStartPromise = null;
-	let transcriptionPendingStopPromise = null;
+	const lifecycle = createTranscriptionLifecycle();
 	let currentTranscriptionSessionCorrelationId = null;
 	const getTranscriptionSessionState = state.get;
 	const patchState = state.patch;
@@ -107,15 +102,6 @@ export function createDesktopTranscriptionSession({
 		};
 	};
 
-	const clearTranscriptionReconnectTimeout = () => {
-		if (transcriptionReconnectTimeoutId == null) {
-			return;
-		}
-
-		clearTimeout(transcriptionReconnectTimeoutId);
-		transcriptionReconnectTimeoutId = null;
-	};
-
 	const clearTranscriptionRolloverTimeout = () => {
 		if (transcriptionRolloverTimeoutId == null) {
 			return;
@@ -138,22 +124,6 @@ export function createDesktopTranscriptionSession({
 		}, realtimeSessionRolloverMs);
 	};
 
-	const isCurrentTranscriptionOperation = (operationId) =>
-		transcriptionLifecycleOperationId === operationId;
-
-	const clearSystemAudioAttachRetryTimeout = ({
-		resetAttempt = false,
-	} = {}) => {
-		if (systemAudioAttachRetryTimeoutId != null) {
-			clearTimeout(systemAudioAttachRetryTimeoutId);
-			systemAudioAttachRetryTimeoutId = null;
-		}
-
-		if (resetAttempt) {
-			systemAudioAttachRetryAttempt = 0;
-		}
-	};
-
 	const refreshTranscriptionPolicy = () => {
 		transcriptionPolicy = environment.createPolicy();
 
@@ -164,6 +134,16 @@ export function createDesktopTranscriptionSession({
 
 		return transcriptionPolicy;
 	};
+
+	const getTranscriptionPolicy = () =>
+		transcriptionPolicy ?? refreshTranscriptionPolicy();
+
+	// The system-audio status to publish once speakers changed; before any
+	// policy is resolved there is nothing newer than the published status.
+	const resolveSessionSystemAudioStatus = () =>
+		transcriptionPolicy
+			? resolveCurrentSystemAudioStatus(transcriptionPolicy)
+			: getTranscriptionSessionState().systemAudioStatus;
 
 	const ensureDesktopMicrophonePermissionGranted = async () => {
 		let microphonePermission = environment.getMicrophonePermission();
@@ -272,6 +252,7 @@ export function createDesktopTranscriptionSession({
 	};
 
 	const stopTranscriptionSpeakerCapture = async (speaker) => {
+		lifecycle.releaseSpeaker(speaker);
 		await speakerCaptures[speaker].stop();
 		runtime.reset(speaker);
 	};
@@ -281,10 +262,7 @@ export function createDesktopTranscriptionSession({
 		await stopTranscriptionSpeakerCapture(speaker);
 	};
 
-	const cleanupDesktopTranscriptionSession = async ({
-		operationId,
-		preserveUtterances,
-	}) => {
+	const cleanupDesktopTranscriptionSession = async () => {
 		await Promise.all([
 			stopTranscriptionSpeakerTransport("you"),
 			stopTranscriptionSpeakerTransport("them"),
@@ -293,22 +271,39 @@ export function createDesktopTranscriptionSession({
 		await stopTranscriptionSpeakerCapture("them");
 		await attribution.stop();
 		clearTranscriptionRolloverTimeout();
+	};
 
-		if (transcriptionLifecycleOperationId !== operationId) {
-			return;
-		}
+	// State shared by every lifecycle exit once speakers are torn down. Callers
+	// add the resulting phase so no intermediate phase is ever published.
+	const createReleasedSessionPatch = ({ preserveUtterances }) => ({
+		isConnecting: false,
+		isListening: false,
+		liveTranscript: createEmptyLiveTranscriptState(),
+		systemAudioStatus: resolveSessionSystemAudioStatus(),
+		utterances: preserveUtterances
+			? getTranscriptionSessionState().utterances
+			: [],
+	});
 
+	const enterFailedTranscriptionState = ({
+		error,
+		powerSaveReason,
+		preserveUtterances,
+	}) => {
+		currentTranscriptionSessionCorrelationId = null;
 		patchState({
-			isConnecting: false,
-			isListening: false,
-			liveTranscript: createEmptyLiveTranscriptState(),
-			phase: "idle",
-			systemAudioStatus: transcriptionPolicy
-				? resolveCurrentSystemAudioStatus(transcriptionPolicy)
-				: getTranscriptionSessionState().systemAudioStatus,
-			utterances: preserveUtterances
-				? getTranscriptionSessionState().utterances
-				: [],
+			...createReleasedSessionPatch({ preserveUtterances }),
+			error,
+			phase: "failed",
+			recoveryStatus: createTranscriptRecoveryStatus({
+				attempt: transcriptionRecoveryAttempt,
+				maxAttempts: maxRecoveryAttempts,
+				message: error.message,
+				state: "failed",
+			}),
+		});
+		powerSaveBlocker.stop({
+			reason: powerSaveReason,
 		});
 	};
 
@@ -324,7 +319,7 @@ export function createDesktopTranscriptionSession({
 			await speakerCapture.start();
 		}
 
-		if (!isCurrentTranscriptionOperation(operationId)) {
+		if (!lifecycle.isCurrent(operationId)) {
 			await speakerCapture.stop().catch(() => {});
 			return false;
 		}
@@ -340,219 +335,81 @@ export function createDesktopTranscriptionSession({
 			throw error;
 		}
 
-		if (!isCurrentTranscriptionOperation(operationId)) {
+		if (!lifecycle.isCurrent(operationId)) {
 			await transport.stop(speaker).catch(() => {});
 			await speakerCapture.stop().catch(() => {});
 			return false;
 		}
 
 		runtime.connect(speaker, sourceMode);
+		lifecycle.markSpeakerConnected(speaker, operationId);
 		return true;
 	};
 
-	const scheduleAutomaticSystemAudioAttachRetry = ({
-		attempt,
-		message,
-		operationId,
-	}) => {
-		if (
-			attempt >= systemAudioAttachRetryBackoffMs.length ||
-			transcriptionLifecycleOperationId !== operationId ||
-			getTranscriptionSessionState().phase !== "listening" ||
-			runtime.isActive("them")
-		) {
-			return false;
-		}
-
-		const policy = transcriptionPolicy ?? refreshTranscriptionPolicy();
-		if (
-			!policy.systemAudioCapability.shouldAutoBootstrap ||
-			policy.systemAudioCapability.sourceMode !== "desktop-native"
-		) {
-			return false;
-		}
-
-		clearSystemAudioAttachRetryTimeout();
-		systemAudioAttachRetryAttempt = attempt + 1;
-
-		const delay =
-			systemAudioAttachRetryBackoffMs[attempt] ??
-			systemAudioAttachRetryBackoffMs[
-				systemAudioAttachRetryBackoffMs.length - 1
-			];
-
-		diagnostics.logError({
-			error: {
-				attempt: systemAudioAttachRetryAttempt,
-				delay,
-				message,
-			},
-			message: "[transcription] scheduling automatic system audio retry",
-		});
-
-		systemAudioAttachRetryTimeoutId = setTimeout(() => {
-			systemAudioAttachRetryTimeoutId = null;
-
-			if (
-				transcriptionLifecycleOperationId !== operationId ||
-				getTranscriptionSessionState().phase !== "listening" ||
-				runtime.isActive("them")
-			) {
-				return;
-			}
-
-			void attachDesktopSystemAudio({
-				automatic: true,
-				attempt: systemAudioAttachRetryAttempt,
+	const systemAudio = createDesktopSystemAudioAttachment({
+		connectSpeaker: ({ operationId, sourceMode }) =>
+			connectDesktopTranscriptionSpeaker({
+				lang: transcriptionConfig.lang,
 				operationId,
-			});
-		}, delay);
+				sourceMode,
+				speaker: "them",
+			}),
+		diagnostics,
+		getPhase: () => getTranscriptionSessionState().phase,
+		getPolicy: getTranscriptionPolicy,
+		isCurrentOperation: lifecycle.isCurrent,
+		publishStatus: (policy) =>
+			patchState({
+				systemAudioStatus: resolveCurrentSystemAudioStatus(policy),
+			}),
+		runtime,
+	});
 
-		return true;
+	// Every new lifecycle operation drops the timers the previous one armed.
+	const cancelLifecycleTimers = () => {
+		lifecycle.clearReconnect();
+		clearTranscriptionRolloverTimeout();
+		systemAudio.cancelRetry();
 	};
 
-	const attachDesktopSystemAudio = async ({
-		automatic,
-		attempt = 0,
-		operationId,
-	}) => {
-		if (transcriptionPendingSystemAudioAttachPromise) {
-			return await transcriptionPendingSystemAudioAttachPromise;
-		}
-
-		const attachPromise = (async () => {
-			const policy = transcriptionPolicy ?? refreshTranscriptionPolicy();
-
-			if (
-				!isCurrentTranscriptionOperation(operationId) ||
-				!policy.systemAudioCapability.isSupported ||
-				policy.systemAudioCapability.sourceMode !== "desktop-native" ||
-				runtime.isActive("them")
-			) {
-				diagnostics.logTurnDebug("system_audio.attach_skipped", {
-					automatic,
-					attempt,
-					isCurrentOperation: isCurrentTranscriptionOperation(operationId),
-					isSupported: policy.systemAudioCapability.isSupported,
-					operationId,
-					sourceMode: policy.systemAudioCapability.sourceMode,
-					themTransportActive: runtime.isActive("them"),
-				});
-				return false;
-			}
-
-			try {
-				diagnostics.logTurnDebug("system_audio.attach_started", {
-					automatic,
-					attempt,
-					operationId,
-					sourceMode: policy.systemAudioCapability.sourceMode,
-				});
-				const didConnect = await connectDesktopTranscriptionSpeaker({
-					lang: transcriptionConfig.lang,
-					operationId,
-					sourceMode: policy.systemAudioCapability.sourceMode,
-					speaker: "them",
-				});
-
-				if (!didConnect || !isCurrentTranscriptionOperation(operationId)) {
-					return false;
-				}
-
-				patchState({
-					systemAudioStatus: resolveCurrentSystemAudioStatus(policy),
-				});
-
-				clearSystemAudioAttachRetryTimeout({
-					resetAttempt: true,
-				});
-				diagnostics.logTurnDebug("system_audio.attach_succeeded", {
-					automatic,
-					attempt,
-					operationId,
-					sourceMode: policy.systemAudioCapability.sourceMode,
-				});
-				return true;
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				diagnostics.logError({
-					error: {
-						automatic,
-						attempt,
-						message,
-					},
-					message: "[transcription] system audio attach failed",
-				});
-				patchState({
-					systemAudioStatus: resolveCurrentSystemAudioStatus(policy),
-				});
-
-				if (automatic) {
-					scheduleAutomaticSystemAudioAttachRetry({
-						attempt,
-						message,
-						operationId,
-					});
-				}
-
-				return false;
-			}
-		})();
-
-		transcriptionPendingSystemAudioAttachPromise = attachPromise;
-
-		try {
-			return await attachPromise;
-		} finally {
-			if (transcriptionPendingSystemAudioAttachPromise === attachPromise) {
-				transcriptionPendingSystemAudioAttachPromise = null;
-			}
-		}
-	};
-
-	const scheduleDesktopTranscriptionReconnect = ({
-		message,
-		nextAttempt,
-		preserveUtterances,
-	}) => {
-		transcriptionRecoveryAttempt = nextAttempt;
+	const enterReconnectingState = ({ attempt, message }) => {
+		transcriptionRecoveryAttempt = attempt;
 		patchState({
+			...createReleasedSessionPatch({ preserveUtterances: true }),
 			error: null,
 			isConnecting: true,
-			isListening: false,
 			phase: "reconnecting",
 			recoveryStatus: createTranscriptRecoveryStatus({
-				attempt: nextAttempt,
+				attempt,
 				maxAttempts: maxRecoveryAttempts,
 				message,
 				state: "reconnecting",
 			}),
 		});
-
-		const delay =
-			recoveryBackoffMs[nextAttempt - 1] ??
-			recoveryBackoffMs[recoveryBackoffMs.length - 1];
-		transcriptionReconnectTimeoutId = setTimeout(() => {
-			transcriptionReconnectTimeoutId = null;
-			void runDesktopTranscriptionStart({
-				preserveUtterances,
-				reason: "reconnect",
-			});
-		}, delay);
 	};
 
+	const scheduleDesktopTranscriptionReconnect = ({ delay, operationId }) =>
+		lifecycle.scheduleReconnect({
+			delay,
+			operationId,
+			restart: () =>
+				startTrackedDesktopTranscription({
+					preserveUtterances: true,
+					reason: "reconnect",
+				}),
+		});
+
+	const getReconnectDelay = (attempt) =>
+		recoveryBackoffMs[attempt - 1] ??
+		recoveryBackoffMs[recoveryBackoffMs.length - 1];
+
 	const runDesktopTranscriptionStart = async ({
+		operationId,
 		preserveUtterances,
 		reason,
 	}) => {
-		const operationId = ++transcriptionLifecycleOperationId;
-		clearTranscriptionReconnectTimeout();
-		clearTranscriptionRolloverTimeout();
-		clearSystemAudioAttachRetryTimeout({
-			resetAttempt: true,
-		});
-		const policy = transcriptionPolicy ?? refreshTranscriptionPolicy();
-		transcriptionPolicy = policy;
+		cancelLifecycleTimers();
+		const policy = getTranscriptionPolicy();
 		currentTranscriptionSessionCorrelationId = randomUUID();
 		capture.clearBufferedChunks();
 		powerSaveBlocker.start({
@@ -590,7 +447,7 @@ export function createDesktopTranscriptionSession({
 				speaker: "you",
 			});
 
-			if (transcriptionLifecycleOperationId !== operationId) {
+			if (!lifecycle.isCurrent(operationId)) {
 				return false;
 			}
 
@@ -600,13 +457,13 @@ export function createDesktopTranscriptionSession({
 					operationId,
 					sourceMode: policy.systemAudioCapability.sourceMode,
 				});
-				didAutoAttachSystemAudio = await attachDesktopSystemAudio({
+				didAutoAttachSystemAudio = await systemAudio.attach({
 					automatic: true,
 					operationId,
 				});
 			}
 
-			if (transcriptionLifecycleOperationId !== operationId) {
+			if (!lifecycle.isCurrent(operationId)) {
 				return false;
 			}
 
@@ -625,7 +482,7 @@ export function createDesktopTranscriptionSession({
 				policy.systemAudioCapability.shouldAutoBootstrap &&
 				!didAutoAttachSystemAudio
 			) {
-				scheduleAutomaticSystemAudioAttachRetry({
+				systemAudio.scheduleRetry({
 					attempt: 0,
 					message: "Automatic system audio did not attach before listening.",
 					operationId,
@@ -634,47 +491,36 @@ export function createDesktopTranscriptionSession({
 
 			return true;
 		} catch (error) {
-			if (transcriptionLifecycleOperationId !== operationId) {
+			if (!lifecycle.isCurrent(operationId)) {
 				return false;
 			}
 
 			const normalizedError = normalizeTranscriptionError(error);
-			await cleanupDesktopTranscriptionSession({
-				operationId,
-				preserveUtterances,
-			});
+			await cleanupDesktopTranscriptionSession();
+
+			if (!lifecycle.isCurrent(operationId)) {
+				return false;
+			}
 
 			if (normalizedError.code === "connection_failed") {
 				const nextAttempt = transcriptionRecoveryAttempt + 1;
 				if (nextAttempt <= maxRecoveryAttempts) {
-					scheduleDesktopTranscriptionReconnect({
+					enterReconnectingState({
+						attempt: nextAttempt,
 						message: normalizedError.message,
-						nextAttempt,
-						preserveUtterances: true,
+					});
+					scheduleDesktopTranscriptionReconnect({
+						delay: getReconnectDelay(nextAttempt),
+						operationId,
 					});
 					return false;
 				}
 			}
 
-			patchState({
+			enterFailedTranscriptionState({
 				error: normalizedError,
-				isConnecting: false,
-				isListening: false,
-				liveTranscript: createEmptyLiveTranscriptState(),
-				phase: "failed",
-				recoveryStatus: createTranscriptRecoveryStatus({
-					attempt: transcriptionRecoveryAttempt,
-					maxAttempts: maxRecoveryAttempts,
-					message: normalizedError.message,
-					state: "failed",
-				}),
-				systemAudioStatus: resolveCurrentSystemAudioStatus(policy),
-				utterances: preserveUtterances
-					? getTranscriptionSessionState().utterances
-					: [],
-			});
-			powerSaveBlocker.stop({
-				reason: "start_failed",
+				powerSaveReason: "start_failed",
+				preserveUtterances,
 			});
 
 			if (normalizedError.code === "permission_denied") {
@@ -693,9 +539,13 @@ export function createDesktopTranscriptionSession({
 		planned = false,
 		speaker,
 	}) {
+		const operationId = lifecycle.current();
+		const isCurrentSpeaker = lifecycle.isCurrentSpeaker(speaker);
 		diagnostics.logError({
 			error: {
+				isCurrentSpeaker,
 				message,
+				operationId,
 				phase: getTranscriptionSessionState().phase,
 				speaker,
 				themActive: runtime.isActive("them"),
@@ -704,120 +554,85 @@ export function createDesktopTranscriptionSession({
 			message: "[transcription] transport interrupted",
 		});
 
-		if (getTranscriptionSessionState().phase === "stopping") {
+		// Stops, restarts, and an earlier interruption all claim a new operation
+		// before tearing speakers down, so anything reported afterwards by the
+		// superseded transports is already handled.
+		if (!isCurrentSpeaker) {
 			return;
 		}
 
 		if (speaker === "them") {
 			await stopTranscriptionSpeaker("them");
-			clearSystemAudioAttachRetryTimeout({
-				resetAttempt: true,
-			});
+			if (!lifecycle.isCurrent(operationId)) {
+				return;
+			}
+
+			systemAudio.cancelRetry();
 			patchState({
-				error: null,
-				isConnecting: false,
-				isListening: runtime.isActive("you"),
-				phase: runtime.isActive("you") ? "listening" : "idle",
-				systemAudioStatus: transcriptionPolicy
-					? resolveCurrentSystemAudioStatus(transcriptionPolicy)
-					: {
-							sourceMode: "unsupported",
-							state: "unsupported",
-						},
+				systemAudioStatus: resolveSessionSystemAudioStatus(),
 			});
 
-			if (
-				transcriptionPolicy?.systemAudioCapability.shouldAutoBootstrap &&
-				runtime.isActive("you")
-			) {
-				scheduleAutomaticSystemAudioAttachRetry({
+			if (transcriptionPolicy?.systemAudioCapability.shouldAutoBootstrap) {
+				systemAudio.scheduleRetry({
 					attempt: 0,
 					message,
-					operationId: transcriptionLifecycleOperationId,
+					operationId,
 				});
 			}
 
 			return;
 		}
 
-		const operationId = ++transcriptionLifecycleOperationId;
-		await cleanupDesktopTranscriptionSession({
-			operationId,
-			preserveUtterances: true,
-		});
+		const recoveryOperationId = lifecycle.claim();
+		cancelLifecycleTimers();
 
-		if (planned) {
-			transcriptionRecoveryAttempt = 0;
-			patchState({
-				error: null,
-				isConnecting: true,
-				isListening: false,
-				phase: "reconnecting",
-				recoveryStatus: createTranscriptRecoveryStatus({
-					attempt: 0,
-					maxAttempts: maxRecoveryAttempts,
-					message,
-					state: "reconnecting",
-				}),
+		const nextAttempt = planned ? 0 : transcriptionRecoveryAttempt + 1;
+		const canRecover = nextAttempt <= maxRecoveryAttempts;
+		if (canRecover) {
+			enterReconnectingState({
+				attempt: nextAttempt,
+				message,
 			});
+		}
 
-			transcriptionReconnectTimeoutId = setTimeout(() => {
-				transcriptionReconnectTimeoutId = null;
-				void runDesktopTranscriptionStart({
-					preserveUtterances: true,
-					reason: "reconnect",
-				});
-			}, 0);
+		await lifecycle.runRecoveryTeardown(cleanupDesktopTranscriptionSession);
+
+		if (!lifecycle.isCurrent(recoveryOperationId)) {
 			return;
 		}
 
-		const nextAttempt = transcriptionRecoveryAttempt + 1;
-		if (nextAttempt > maxRecoveryAttempts) {
-			patchState({
+		if (!canRecover) {
+			enterFailedTranscriptionState({
 				error: {
 					code: "connection_failed",
 					message,
 				},
-				phase: "failed",
-				recoveryStatus: createTranscriptRecoveryStatus({
-					attempt: transcriptionRecoveryAttempt,
-					maxAttempts: maxRecoveryAttempts,
-					message,
-					state: "failed",
-				}),
-			});
-			powerSaveBlocker.stop({
-				reason: "reconnect_failed",
+				powerSaveReason: "reconnect_failed",
+				preserveUtterances: true,
 			});
 			return;
 		}
 
 		scheduleDesktopTranscriptionReconnect({
-			message,
-			nextAttempt,
-			preserveUtterances: true,
+			delay: planned ? 0 : getReconnectDelay(nextAttempt),
+			operationId: recoveryOperationId,
 		});
 	}
 
-	const startDesktopTranscriptionSession = async () => {
-		await transcriptionPendingStopPromise;
+	const startTrackedDesktopTranscription = ({ preserveUtterances, reason }) =>
+		lifecycle.runStart((operationId) =>
+			runDesktopTranscriptionStart({
+				operationId,
+				preserveUtterances,
+				reason,
+			}),
+		);
 
-		if (transcriptionPendingStartPromise) {
-			return await transcriptionPendingStartPromise;
-		}
-
-		const startPromise = runDesktopTranscriptionStart({
+	const startDesktopTranscriptionSession = async () =>
+		await startTrackedDesktopTranscription({
 			preserveUtterances: false,
 			reason: "manual",
-		}).finally(() => {
-			if (transcriptionPendingStartPromise === startPromise) {
-				transcriptionPendingStartPromise = null;
-			}
 		});
-
-		transcriptionPendingStartPromise = startPromise;
-		return await startPromise;
-	};
 
 	const isDesktopTranscriptionSessionIdle = () =>
 		getTranscriptionSessionState().phase === "idle" &&
@@ -879,62 +694,46 @@ export function createDesktopTranscriptionSession({
 				return;
 			}
 
-			if (transcriptionPendingStopPromise) {
+			const pendingStop = lifecycle.getPendingStop();
+			if (pendingStop) {
 				stopEvent.outcome = "deduplicated";
-				return await transcriptionPendingStopPromise;
+				return await pendingStop;
 			}
 
-			const operationId = ++transcriptionLifecycleOperationId;
+			const phaseBeforeStop = getTranscriptionSessionState().phase;
+			const operationId = lifecycle.claim();
 			stopEvent.operation_id = operationId;
-			clearTranscriptionReconnectTimeout();
-			clearTranscriptionRolloverTimeout();
-			clearSystemAudioAttachRetryTimeout({
-				resetAttempt: true,
-			});
+			cancelLifecycleTimers();
 			patchState({
 				isConnecting: false,
 				isListening: false,
 				phase: "stopping",
 			});
 
-			const stopPromise = cleanupDesktopTranscriptionSession({
-				operationId,
-				preserveUtterances,
-			})
-				.then(() => {
+			await lifecycle.runStop(() =>
+				cleanupDesktopTranscriptionSession().then(() => {
+					if (!lifecycle.isCurrent(operationId)) {
+						return;
+					}
+
 					transcriptionRecoveryAttempt = 0;
 					currentTranscriptionSessionCorrelationId = null;
 					powerSaveBlocker.stop({
 						reason,
 					});
 					patchState({
+						...createReleasedSessionPatch({ preserveUtterances }),
 						error: resetError ? null : getTranscriptionSessionState().error,
-						isConnecting: false,
-						isListening: false,
-						liveTranscript: createEmptyLiveTranscriptState(),
+						// Stopping a failed session keeps its failure visible until the
+						// caller explicitly clears the error.
 						phase:
-							getTranscriptionSessionState().phase === "failed"
-								? "failed"
-								: "idle",
+							phaseBeforeStop === "failed" && !resetError ? "failed" : "idle",
 						recoveryStatus: resetRecovery
 							? createTranscriptRecoveryStatus()
 							: getTranscriptionSessionState().recoveryStatus,
-						systemAudioStatus: transcriptionPolicy
-							? resolveCurrentSystemAudioStatus(transcriptionPolicy)
-							: getTranscriptionSessionState().systemAudioStatus,
-						utterances: preserveUtterances
-							? getTranscriptionSessionState().utterances
-							: [],
 					});
-				})
-				.finally(() => {
-					if (transcriptionPendingStopPromise === stopPromise) {
-						transcriptionPendingStopPromise = null;
-					}
-				});
-
-			transcriptionPendingStopPromise = stopPromise;
-			await stopPromise;
+				}),
+			);
 			stopEvent.outcome = "stopped";
 		} catch (error) {
 			stopEvent.outcome = "error";
@@ -963,25 +762,19 @@ export function createDesktopTranscriptionSession({
 			return false;
 		}
 
-		clearSystemAudioAttachRetryTimeout({
-			resetAttempt: true,
-		});
-		return await attachDesktopSystemAudio({
+		systemAudio.cancelRetry();
+		return await systemAudio.attach({
 			automatic: false,
-			operationId: transcriptionLifecycleOperationId,
+			operationId: lifecycle.current(),
 		});
 	};
 
 	const detachDesktopTranscriptionSystemAudio = async () => {
-		clearSystemAudioAttachRetryTimeout({
-			resetAttempt: true,
-		});
+		systemAudio.cancelRetry();
 		await stopTranscriptionSpeaker("them");
 
 		patchState({
-			systemAudioStatus: transcriptionPolicy
-				? resolveCurrentSystemAudioStatus(transcriptionPolicy)
-				: getTranscriptionSessionState().systemAudioStatus,
+			systemAudioStatus: resolveSessionSystemAudioStatus(),
 		});
 	};
 	return {

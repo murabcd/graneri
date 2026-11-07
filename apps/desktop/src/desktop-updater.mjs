@@ -106,29 +106,35 @@ export const createDesktopUpdater = ({
 		});
 
 		autoUpdater.on("error", async (error) => {
-			isCheckingForUpdates = false;
-			setTrayStatusLabel("Update check failed");
-			setNativeProgress(-1);
-			logError({
-				error: error,
-				message: "Auto updater failed",
-			});
+			await handleUpdateCheckFailure(error);
+		});
+	};
 
-			if (!shouldShowUpdateResultDialogs) {
-				return;
-			}
+	// Shared by the updater `error` event and a rejected checkForUpdates call,
+	// so the interactive check always ends in exactly one result dialog.
+	const handleUpdateCheckFailure = async (error) => {
+		isCheckingForUpdates = false;
+		setTrayStatusLabel("Update check failed");
+		setNativeProgress(-1);
+		logError({
+			error: error,
+			message: "Auto updater failed",
+		});
 
-			shouldShowUpdateResultDialogs = false;
-			await showMessageBox({
-				type: "error",
-				message: "Update check failed.",
-				detail: [
-					"Graneri couldn't check for updates.",
-					error instanceof Error ? error.message : String(error),
-				]
-					.filter(Boolean)
-					.join("\n\n"),
-			});
+		if (!shouldShowUpdateResultDialogs) {
+			return;
+		}
+
+		shouldShowUpdateResultDialogs = false;
+		await showMessageBox({
+			type: "error",
+			message: "Update check failed.",
+			detail: [
+				"Graneri couldn't check for updates.",
+				error instanceof Error ? error.message : String(error),
+			]
+				.filter(Boolean)
+				.join("\n\n"),
 		});
 	};
 
@@ -156,7 +162,11 @@ export const createDesktopUpdater = ({
 		}
 
 		shouldShowUpdateResultDialogs = true;
-		await autoUpdater.checkForUpdates();
+		try {
+			await autoUpdater.checkForUpdates();
+		} catch (error) {
+			await handleUpdateCheckFailure(error);
+		}
 	};
 
 	const checkForUpdatesQuietly = async () => {

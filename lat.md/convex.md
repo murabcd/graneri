@@ -26,7 +26,12 @@ removes the project and schedules independent active-note, archived-note,
 active-chat, archived-chat, and automation detachment jobs. Note and chat
 feature modules expose record-specific retirement adapters, but callers must
 enter through the resource-retirement boundary and must not reproduce record
-ordering or retry loops.
+ordering or retry loops. Chat retirement deletes the chat row, its linked
+automation attachment, and its runtime in the first transaction and removes
+the now-unreachable messages in continuation batches, so a partially retired
+chat can never be restored, unarchived, or posted to. Trash expiry retires
+chats inline and passes the observed `archivedAt`; retirement proceeds only if
+the chat is still in exactly that archived generation.
 
 ## Hosted auth configuration
 

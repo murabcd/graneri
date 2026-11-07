@@ -4,7 +4,7 @@ import {
 	artifactAuthoringInputSchema,
 	getArtifactFormatMediaType,
 } from "@workspace/ai/artifact-authoring-contract";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
@@ -353,93 +353,173 @@ export const prepareForOwner = internalMutation({
 	},
 });
 
+type UploadedOutput = Infer<typeof uploadedOutputValidator>;
+
+const artifactCallbackResultValidator = v.union(
+	v.literal("accepted"),
+	v.literal("stale"),
+	v.literal("rejected"),
+);
+
+/** Terminal outcome of one worker callback; only `accepted` committed it. */
+export type ArtifactCallbackResult = Infer<
+	typeof artifactCallbackResultValidator
+>;
+
+/**
+ * The storage id of a reported worker upload, only when the stored blob's size,
+ * hash, and content type match what the worker reported.
+ */
+const getVerifiedUploadStorageId = async (
+	ctx: MutationCtx,
+	output: UploadedOutput,
+) => {
+	const storageId = ctx.db.system.normalizeId("_storage", output.storageId);
+	const metadata = storageId ? await ctx.db.system.get(storageId) : null;
+	return storageId &&
+		metadata?.size === output.sizeBytes &&
+		storageSha256ToHex(metadata.sha256) === output.sha256 &&
+		(metadata.contentType === undefined ||
+			metadata.contentType === output.mediaType)
+		? storageId
+		: null;
+};
+
+/**
+ * Deletes worker uploads that no job published. Only blobs whose stored bytes
+ * match the reported hash and size are touched, and published job outputs or
+ * referenced files are never deleted, so a duplicate callback stays harmless.
+ */
+const discardUnpublishedUploads = async (
+	ctx: MutationCtx,
+	outputs: UploadedOutput[],
+) => {
+	for (const output of outputs) {
+		const storageId = await getVerifiedUploadStorageId(ctx, output);
+		if (!storageId) {
+			continue;
+		}
+		const published = await ctx.db
+			.query("artifactJobOutputs")
+			.withIndex("by_storageId", (query) => query.eq("storageId", storageId))
+			.unique();
+		if (!published) {
+			await deleteFileStorageIfUnreferenced(ctx, storageId);
+		}
+	}
+};
+
+const markJobFailed = async (
+	ctx: MutationCtx,
+	jobId: Id<"artifactJobs">,
+	errorText: string,
+) => {
+	await ctx.db.patch(jobId, {
+		status: "failed",
+		errorText,
+		updatedAt: Date.now(),
+	});
+	await ctx.scheduler.runAfter(
+		ARTIFACT_JOB_RETENTION_MS,
+		internal.artifactAuthoring.cleanupUnclaimed,
+		{ jobId },
+	);
+};
+
+const getCallbackJob = async (
+	ctx: MutationCtx,
+	args: { jobId: string; callbackToken: string },
+) => {
+	const jobId = ctx.db.normalizeId("artifactJobs", args.jobId);
+	const job = jobId ? await ctx.db.get(jobId) : null;
+	if (!job || job.callbackToken !== args.callbackToken) {
+		throw new ConvexError({
+			code: "ARTIFACT_JOB_NOT_FOUND",
+			message: "Artifact job not found.",
+		});
+	}
+	return job;
+};
+
+const validateCompletedOutputs = async (
+	ctx: MutationCtx,
+	job: Doc<"artifactJobs">,
+	outputs: UploadedOutput[],
+) => {
+	if (job.outputs.length !== outputs.length) {
+		return null;
+	}
+	const validated = [];
+	for (const expected of job.outputs) {
+		const output = outputs.find(
+			(candidate) => candidate.filename === expected.filename,
+		);
+		if (!output || output.mediaType !== expected.mediaType) {
+			return null;
+		}
+		const storageId = await getVerifiedUploadStorageId(ctx, output);
+		if (!storageId) {
+			return null;
+		}
+		validated.push({ ...output, storageId });
+	}
+	return validated;
+};
+
+/**
+ * Publishes worker uploads for a processing job. A callback that arrives after
+ * the job closed (lease expiry, dispatcher deadline, or a prior failure) or
+ * that reports invalid outputs discards its uploads and returns a non-accepted
+ * result instead of throwing, so the worker stops retrying and no blob leaks.
+ */
 export const complete = internalMutation({
 	args: {
 		jobId: v.string(),
 		callbackToken: v.string(),
 		outputs: v.array(uploadedOutputValidator),
 	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		const jobId = ctx.db.normalizeId("artifactJobs", args.jobId);
-		if (!jobId) {
-			throw new ConvexError({
-				code: "ARTIFACT_JOB_NOT_FOUND",
-				message: "Artifact job not found.",
-			});
-		}
-		const job = await ctx.db.get(jobId);
-		if (!job || job.callbackToken !== args.callbackToken) {
-			throw new ConvexError({
-				code: "ARTIFACT_JOB_NOT_FOUND",
-				message: "Artifact job not found.",
-			});
-		}
-		if (job.status === "completed") {
-			return null;
-		}
+	returns: artifactCallbackResultValidator,
+	handler: async (ctx, args): Promise<ArtifactCallbackResult> => {
+		const job = await getCallbackJob(ctx, args);
 		if (job.status !== "processing") {
-			throw new ConvexError({
-				code: "ARTIFACT_JOB_NOT_PROCESSING",
-				message: "Artifact job is not processing.",
-			});
+			await discardUnpublishedUploads(ctx, args.outputs);
+			return job.status === "completed" ? "accepted" : "stale";
 		}
 
-		const expectedOutputs = job.outputs;
-		if (expectedOutputs.length !== args.outputs.length) {
-			throw new ConvexError({
-				code: "INVALID_ARTIFACT_OUTPUT",
-				message: "Artifact worker returned the wrong number of outputs.",
-			});
-		}
-
-		for (const expected of expectedOutputs) {
-			const output = args.outputs.find(
-				(candidate) => candidate.filename === expected.filename,
+		const validated = await validateCompletedOutputs(ctx, job, args.outputs);
+		if (!validated) {
+			await discardUnpublishedUploads(ctx, args.outputs);
+			await markJobFailed(
+				ctx,
+				job._id,
+				"Artifact worker returned outputs that failed validation.",
 			);
-			if (!output || output.mediaType !== expected.mediaType) {
-				throw new ConvexError({
-					code: "INVALID_ARTIFACT_OUTPUT",
-					message: "Artifact worker returned an unexpected output.",
-				});
-			}
-			const storageId = ctx.db.system.normalizeId("_storage", output.storageId);
-			const metadata = storageId ? await ctx.db.system.get(storageId) : null;
-			if (
-				!storageId ||
-				!metadata ||
-				metadata.size !== output.sizeBytes ||
-				storageSha256ToHex(metadata.sha256) !== output.sha256 ||
-				(metadata.contentType !== undefined &&
-					metadata.contentType !== output.mediaType)
-			) {
-				throw new ConvexError({
-					code: "INVALID_ARTIFACT_STORAGE",
-					message: "Artifact upload metadata failed validation.",
-				});
-			}
+			return "rejected";
+		}
+
+		const createdAt = Date.now();
+		for (const output of validated) {
 			await ctx.db.insert("artifactJobOutputs", {
-				jobId,
-				storageId,
+				jobId: job._id,
+				storageId: output.storageId,
 				filename: output.filename,
 				mediaType: output.mediaType,
 				sha256: output.sha256,
 				sizeBytes: output.sizeBytes,
 				claimed: false,
-				createdAt: Date.now(),
+				createdAt,
 			});
 		}
-
-		await ctx.db.patch(jobId, {
+		await ctx.db.patch(job._id, {
 			status: "completed",
-			updatedAt: Date.now(),
+			updatedAt: createdAt,
 		});
 		await ctx.scheduler.runAfter(
 			ARTIFACT_JOB_RETENTION_MS,
 			internal.artifactAuthoring.cleanupUnclaimed,
-			{ jobId },
+			{ jobId: job._id },
 		);
-		return null;
+		return "accepted";
 	},
 });
 
@@ -450,58 +530,15 @@ export const fail = internalMutation({
 		errorText: v.string(),
 		outputs: v.array(uploadedOutputValidator),
 	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		const jobId = ctx.db.normalizeId("artifactJobs", args.jobId);
-		if (!jobId) {
-			throw new ConvexError({
-				code: "ARTIFACT_JOB_NOT_FOUND",
-				message: "Artifact job not found.",
-			});
-		}
-		const job = await ctx.db.get(jobId);
-		if (!job || job.callbackToken !== args.callbackToken) {
-			throw new ConvexError({
-				code: "ARTIFACT_JOB_NOT_FOUND",
-				message: "Artifact job not found.",
-			});
-		}
+	returns: artifactCallbackResultValidator,
+	handler: async (ctx, args): Promise<ArtifactCallbackResult> => {
+		const job = await getCallbackJob(ctx, args);
+		await discardUnpublishedUploads(ctx, args.outputs);
 		if (job.status !== "processing") {
-			return null;
+			return "stale";
 		}
-
-		const expectedOutputs = job.outputs;
-		for (const output of args.outputs) {
-			const expected = expectedOutputs.find(
-				(candidate) => candidate.filename === output.filename,
-			);
-			if (!expected || expected.mediaType !== output.mediaType) {
-				continue;
-			}
-			const storageId = ctx.db.system.normalizeId("_storage", output.storageId);
-			const metadata = storageId ? await ctx.db.system.get(storageId) : null;
-			if (
-				storageId &&
-				metadata?.size === output.sizeBytes &&
-				storageSha256ToHex(metadata.sha256) === output.sha256 &&
-				(metadata.contentType === undefined ||
-					metadata.contentType === output.mediaType)
-			) {
-				await ctx.storage.delete(storageId);
-			}
-		}
-
-		await ctx.db.patch(jobId, {
-			status: "failed",
-			errorText: args.errorText,
-			updatedAt: Date.now(),
-		});
-		await ctx.scheduler.runAfter(
-			ARTIFACT_JOB_RETENTION_MS,
-			internal.artifactAuthoring.cleanupUnclaimed,
-			{ jobId },
-		);
-		return null;
+		await markJobFailed(ctx, job._id, args.errorText);
+		return "accepted";
 	},
 });
 
@@ -514,21 +551,13 @@ export const expireProcessing = internalMutation({
 			job?.status === "processing" &&
 			Date.now() - job.updatedAt >= ARTIFACT_JOB_PROCESSING_LEASE_MS
 		) {
-			await ctx.db.patch(args.jobId, {
-				status: "failed",
-				errorText: "Artifact authoring timed out.",
-				updatedAt: Date.now(),
-			});
-			await ctx.scheduler.runAfter(
-				ARTIFACT_JOB_RETENTION_MS,
-				internal.artifactAuthoring.cleanupUnclaimed,
-				{ jobId: args.jobId },
-			);
+			await markJobFailed(ctx, args.jobId, "Artifact authoring timed out.");
 		}
 		return null;
 	},
 });
 
+/** Closes a processing job that its dispatcher has definitively given up on. */
 export const rejectDispatch = internalMutation({
 	args: {
 		jobId: v.id("artifactJobs"),
@@ -537,19 +566,9 @@ export const rejectDispatch = internalMutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		const job = await ctx.db.get(args.jobId);
-		if (job?.status !== "processing") {
-			return null;
+		if (job?.status === "processing") {
+			await markJobFailed(ctx, args.jobId, args.errorText);
 		}
-		await ctx.db.patch(args.jobId, {
-			status: "failed",
-			errorText: args.errorText,
-			updatedAt: Date.now(),
-		});
-		await ctx.scheduler.runAfter(
-			ARTIFACT_JOB_RETENTION_MS,
-			internal.artifactAuthoring.cleanupUnclaimed,
-			{ jobId: args.jobId },
-		);
 		return null;
 	},
 });
@@ -746,12 +765,27 @@ export const executeArtifactAuthoring = async (
 		});
 	}
 
-	const result =
+	let result =
 		dispatchFailure instanceof ArtifactWorkerHttpError
 			? await ctx.runQuery(internal.artifactAuthoring.getResult, {
 					jobId: prepared.jobId,
 				})
 			: await waitForCompletedResult(ctx, prepared.jobId);
+	if (
+		result.status === "processing" &&
+		prepared.status === "processing" &&
+		prepared.shouldDispatch
+	) {
+		// The dispatcher owns the deadline: close the job so retries read a
+		// terminal failure and a late worker callback discards its uploads.
+		await ctx.runMutation(internal.artifactAuthoring.rejectDispatch, {
+			jobId: prepared.jobId,
+			errorText: "Artifact worker did not complete the request.",
+		});
+		result = await ctx.runQuery(internal.artifactAuthoring.getResult, {
+			jobId: prepared.jobId,
+		});
+	}
 	if (result.status === "failed") {
 		throw new Error(result.errorText);
 	}

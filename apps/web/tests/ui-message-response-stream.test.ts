@@ -95,4 +95,31 @@ describe("UI message response stream", () => {
 		expect(cancel).toHaveBeenCalledWith("HTTP response closed");
 		expect(testResponse.writableEnded).toBe(false);
 	});
+
+	it("cancels the stream when a write finds the response destroyed", async () => {
+		const cancel = vi.fn();
+		const testResponse = new TestServerResponse();
+		testResponse.write = (value: Uint8Array) => {
+			testResponse.writes.push(value);
+			testResponse.destroyed = true;
+			return false;
+		};
+		const stream = new ReadableStream(
+			{
+				pull(controller) {
+					controller.enqueue({ type: "text-start", id: "text-1" } as const);
+				},
+				cancel,
+			},
+			{ highWaterMark: 0 },
+		);
+		await pipeUiMessageStreamToServerResponse({
+			response: testResponse,
+			stream,
+		});
+		await flushMicrotasks();
+
+		expect(testResponse.writes).toHaveLength(1);
+		expect(cancel).toHaveBeenCalledWith("HTTP response closed");
+	});
 });

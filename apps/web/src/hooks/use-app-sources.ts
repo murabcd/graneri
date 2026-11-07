@@ -1,6 +1,7 @@
 import { useAction, useQuery } from "convex/react";
 import * as React from "react";
 import type { ChatAppSourceProvider } from "@/lib/chat-source-display";
+import { logError } from "@/lib/logger";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
@@ -56,9 +57,17 @@ const googleSourcesReducer = (
 	}
 };
 
-export function useAppSources(
+export type AppSourcesStatus = "loading" | "ready" | "failed";
+
+/**
+ * Connected app sources plus whether the list is complete. Google sources load
+ * through a one-shot action; consumers that prune selections must wait for
+ * `ready`, and a failed load degrades to the remaining sources instead of
+ * throwing during render.
+ */
+export function useAppSourcesState(
 	workspaceId: Id<"workspaces"> | null | undefined,
-) {
+): { sources: AppSource[]; status: AppSourcesStatus } {
 	const connectionSources = useQuery(
 		api.appConnections.listSources,
 		workspaceId ? { workspaceId } : "skip",
@@ -86,6 +95,11 @@ export function useAppSources(
 			})
 			.catch((error: unknown) => {
 				if (!cancelled) {
+					logError({
+						event: "client.error",
+						error,
+						message: "Failed to load Google app sources",
+					});
 					dispatchGoogleSources({ type: "failed", error, workspaceId });
 				}
 			});
@@ -95,21 +109,29 @@ export function useAppSources(
 		};
 	}, [listGoogleSources, workspaceId]);
 
-	const googleSources =
-		workspaceId && googleSourcesState.workspaceId === workspaceId
-			? googleSourcesState.sources
-			: EMPTY_APP_SOURCES;
+	const googleSettled =
+		Boolean(workspaceId) && googleSourcesState.workspaceId === workspaceId;
+	const googleSources = googleSettled
+		? googleSourcesState.sources
+		: EMPTY_APP_SOURCES;
 
 	const sources = React.useMemo(
 		() => [...googleSources, ...(connectionSources ?? [])],
 		[connectionSources, googleSources],
 	);
 
-	if (workspaceId && googleSourcesState.workspaceId === workspaceId) {
-		if (googleSourcesState.error) {
-			throw googleSourcesState.error;
-		}
-	}
+	const status: AppSourcesStatus =
+		!googleSettled || connectionSources === undefined
+			? "loading"
+			: googleSourcesState.error
+				? "failed"
+				: "ready";
 
-	return sources;
+	return { sources, status };
+}
+
+export function useAppSources(
+	workspaceId: Id<"workspaces"> | null | undefined,
+) {
+	return useAppSourcesState(workspaceId).sources;
 }

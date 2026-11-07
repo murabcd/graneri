@@ -32,11 +32,15 @@ export const onComplete = internalMutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		if (args.result.kind === "failed") {
+		// A successful workflow already applied its decision; any other ending
+		// must settle the run so the definition is not left holding it.
+		if (args.result.kind !== "success") {
 			await failAutomationDelivery(
 				ctx,
 				args.context.automationRunId,
-				args.result.error,
+				args.result.kind === "failed"
+					? args.result.error
+					: "Automation delivery was canceled.",
 			);
 		}
 		await cleanup(ctx, components.workflow, args.workflowId);

@@ -670,3 +670,166 @@ test("removeOrphanedSession leaves transcript runtime for an active note", async
 	expect(result).toEqual({ deleted: false, hasMore: false });
 	expect(session).not.toBeNull();
 });
+
+const appendTestUtterance = async (
+	asOwner: NoteFixture["asOwner"],
+	sessionId: TranscriptSessionId,
+	utteranceId: string,
+) =>
+	await asOwner.mutation(api.transcriptSessions.appendUtterance, {
+		sessionId,
+		utterance: {
+			utteranceId,
+			speaker: "you",
+			source: "live",
+			text: `Said ${utteranceId}`,
+			startedAt: 1_000,
+			endedAt: 2_000,
+		},
+	});
+
+test("terminal transcript sessions reject late utterances and capture metadata", async () => {
+	const { asOwner, noteId, t } = await createNoteFixture();
+	const sessionId = await asOwner.mutation(
+		api.transcriptSessions.startSession,
+		{ noteId, transcriptionLanguage: null },
+	);
+	await appendTestUtterance(asOwner, sessionId, "first");
+	await asOwner.mutation(api.transcriptSessions.completeSession, {
+		sessionId,
+	});
+
+	await expect(appendTestUtterance(asOwner, sessionId, "late")).rejects.toThrow(
+		"Transcript session is not active.",
+	);
+	await asOwner.mutation(api.transcriptSessions.setSystemAudioSourceMode, {
+		sessionId,
+		systemAudioSourceMode: "desktop-native",
+	});
+
+	const state = await getSessionState(t, sessionId);
+	expect(state?.utteranceCount).toBe(1);
+	expect(state?.systemAudioSourceMode).toBeUndefined();
+	expect((await getSessionDocument(t, sessionId))?.text).toContain(
+		"Said first",
+	);
+});
+
+test("starting a session finishes the note's earlier active capture", async () => {
+	const { asOwner, noteId, t } = await createNoteFixture();
+	const firstSessionId = await asOwner.mutation(
+		api.transcriptSessions.startSession,
+		{ noteId, transcriptionLanguage: null },
+	);
+	await appendTestUtterance(asOwner, firstSessionId, "earlier");
+
+	const secondSessionId = await asOwner.mutation(
+		api.transcriptSessions.startSession,
+		{ noteId, transcriptionLanguage: null },
+	);
+
+	expect((await getSessionState(t, firstSessionId))?.status).toBe("completed");
+	expect((await getSessionDocument(t, firstSessionId))?.text).toContain(
+		"Said earlier",
+	);
+	expect((await getSessionState(t, secondSessionId))?.status).toBe("capturing");
+});
+
+test("refinement only moves along its lifecycle on finished sessions", async () => {
+	const { asOwner, noteId } = await createNoteFixture();
+	const sessionId = await asOwner.mutation(
+		api.transcriptSessions.startSession,
+		{ noteId, transcriptionLanguage: null },
+	);
+
+	await expect(
+		asOwner.mutation(api.transcriptSessions.setRefinementStatus, {
+			sessionId,
+			status: "running",
+		}),
+	).rejects.toThrow("Transcript session is still capturing.");
+
+	await asOwner.mutation(api.transcriptSessions.completeSession, {
+		sessionId,
+	});
+	await expect(
+		asOwner.mutation(api.transcriptSessions.setRefinementStatus, {
+			sessionId,
+			status: "completed",
+		}),
+	).rejects.toThrow(
+		"Transcript refinement cannot move from idle to completed.",
+	);
+	await asOwner.mutation(api.transcriptSessions.setRefinementStatus, {
+		sessionId,
+		status: "running",
+	});
+	await expect(
+		asOwner.mutation(api.transcriptSessions.setRefinementStatus, {
+			sessionId,
+			status: "completed",
+			error: "Should not be recorded",
+		}),
+	).rejects.toThrow("Only failed refinement can record an error.");
+	await asOwner.mutation(api.transcriptSessions.setRefinementStatus, {
+		sessionId,
+		status: "failed",
+		error: "Model unavailable",
+	});
+});
+
+test("the stale-session sweep finishes abandoned captures and keeps live ones", async () => {
+	const { asOwner, noteId, t } = await createNoteFixture();
+	const abandonedSessionId = await asOwner.mutation(
+		api.transcriptSessions.startSession,
+		{ noteId, transcriptionLanguage: null },
+	);
+	await appendTestUtterance(asOwner, abandonedSessionId, "before-crash");
+	const otherNoteId = await t.run(async (ctx) => {
+		const note = await ctx.db.get(noteId);
+		if (!note) {
+			throw new Error("Expected the note.");
+		}
+		return await insertTestNote(ctx, {
+			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+			workspaceId: note.workspaceId,
+			starredSortOrder: 1,
+			title: "Live note",
+			searchableText: "Body",
+			visibility: "private",
+			isArchived: false,
+			createdAt: 1_000,
+			updatedAt: 1_000,
+		});
+	});
+	const liveSessionId = await asOwner.mutation(
+		api.transcriptSessions.startSession,
+		{ noteId: otherNoteId, transcriptionLanguage: null },
+	);
+	await t.run(async (ctx) => {
+		const state = await ctx.db
+			.query("transcriptSessionStates")
+			.withIndex("by_sessionId", (q) => q.eq("sessionId", abandonedSessionId))
+			.unique();
+		if (!state) {
+			throw new Error("Expected the session state.");
+		}
+		await ctx.db.patch(state._id, {
+			updatedAt: Date.now() - 7 * 60 * 60 * 1000,
+		});
+	});
+
+	const result = await t.mutation(
+		internal.transcriptSessions.finalizeStaleSessions,
+		{},
+	);
+
+	expect(result).toEqual({ finalized: 1, hasMore: false });
+	expect((await getSessionState(t, abandonedSessionId))?.status).toBe(
+		"completed",
+	);
+	expect((await getSessionDocument(t, abandonedSessionId))?.text).toContain(
+		"Said before-crash",
+	);
+	expect((await getSessionState(t, liveSessionId))?.status).toBe("capturing");
+});

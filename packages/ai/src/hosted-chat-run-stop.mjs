@@ -5,12 +5,19 @@ import { projectHostedSteeredGenerationBoundary } from "./hosted-chat-stream-lif
 // Seals the live session's generation and projects the accepted steer input it
 // already holds into the durable stop boundary. Steered messages without a
 // durable acceptance have no queue row for the stop to settle, so they are not
-// persisted.
-const sealLiveSessionForStop = async (session) => {
+// persisted. A persister that lost a write stays failed, so its flush can never
+// succeed: the stop still commits, keeping the last persisted snapshot as the
+// live reply, instead of leaving the run stopping until it expires.
+const sealLiveSessionForStop = async (session, onPersistenceFailure) => {
 	session.beginDurableStop();
 	await session.waitForSteeredUserMessageReservations();
 	session.abort("stopped");
-	await session.persister.flush();
+	try {
+		await session.persister.flush();
+	} catch (error) {
+		if (session.persister.failure === null) throw error;
+		onPersistenceFailure(session.persister.failure);
+	}
 	const boundary = session.prepareDurableStopBoundary();
 	const { steerAcceptances } = boundary;
 	if (steerAcceptances.length === 0) {
@@ -65,16 +72,26 @@ export const stopHostedAssistantRun = async ({
 		run,
 		workspaceId,
 	});
-	const steeredGenerationBoundary = liveSession
-		? await sealLiveSessionForStop(liveSession)
-		: null;
-	await finishStoppedAssistantRun({
-		workspaceId,
-		chatId,
-		runId,
-		assistantMessageId,
-		...(steeredGenerationBoundary && { steeredGenerationBoundary }),
-	});
+	try {
+		const steeredGenerationBoundary = liveSession
+			? await sealLiveSessionForStop(liveSession, (error) =>
+					logLatency("stream.stop_persistence_failed", {
+						errorText: error.message,
+						runId,
+					}),
+				)
+			: null;
+		await finishStoppedAssistantRun({
+			workspaceId,
+			chatId,
+			runId,
+			assistantMessageId,
+			...(steeredGenerationBoundary && { steeredGenerationBoundary }),
+		});
+	} catch (error) {
+		liveSession?.failDurableStop();
+		throw error;
+	}
 	liveSession?.commitDurableStop();
 	logLatency("stream.stop_done", { runId });
 };

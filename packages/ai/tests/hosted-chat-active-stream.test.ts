@@ -44,6 +44,7 @@ const collectStream = async <T>(stream: ReadableStream<T>) => {
 const createTestPersister = (
 	overrides: Partial<HostedActiveStreamPersister> = {},
 ): HostedActiveStreamPersister => ({
+	failure: null,
 	messageId: "stream-1",
 	responseMessage: { id: "stream-1", role: "assistant", parts: [] },
 	runId: "run-1",
@@ -461,6 +462,98 @@ describe("hosted active chat stream", () => {
 
 		session.commitDurableStop();
 		expect(controllers.has(streamKey)).toBe(false);
+	});
+
+	it("keeps steering closed for a durable stop when a generation restarts", async () => {
+		const session = createTestActiveStreamSession({
+			controllers: new Map(),
+			streamKey: "workspace-1:chat-1",
+		});
+		const reservation = session.reserveSteeredUserMessageAcceptance();
+		session.beginDurableStop();
+		// A steered generation restarting while the stop awaits reservations.
+		session.openSteeredUserMessageAcceptance();
+		expect(session.reserveSteeredUserMessageAcceptance()).toBeNull();
+		expect(
+			session.acceptSteeredUserMessage({
+				id: "late-steer",
+				role: "user",
+				parts: [{ type: "text", text: "Late" }],
+			}),
+		).toBe(false);
+
+		session.prepareDurableStopBoundary();
+		// Once the boundary is sealed, a reservation can no longer land in it.
+		expect(
+			reservation?.accept({
+				id: "sealed-steer",
+				role: "user",
+				parts: [{ type: "text", text: "Sealed" }],
+			}),
+		).toBe(false);
+	});
+
+	it("disposes a session whose durable stop failed when a newer run replaces it", async () => {
+		const controllers = new Map<string, HostedActiveStreamSession>();
+		const streamKey = "workspace-1:chat-1";
+		const stopped = createTestActiveStreamSession({ controllers, streamKey });
+		const sealing = createTestActiveStreamSession({ controllers, streamKey });
+		await stopped.start();
+		stopped.beginDurableStop();
+		stopped.failDurableStop();
+		// A failed stop stays retained for a repeated stop.
+		stopped.cleanup();
+		expect(controllers.get(streamKey)).toBe(stopped);
+
+		await sealing.start();
+		expect(controllers.get(streamKey)).toBe(sealing);
+		expect(stopped.abortSignal.aborted).toBe(true);
+		expect(stopped.isBroadcastClosed()).toBe(true);
+
+		// A stop still sealing is left to commit and dispose its own session.
+		sealing.beginDurableStop();
+		const replacement = createTestActiveStreamSession({
+			controllers,
+			streamKey,
+		});
+		await replacement.start();
+		expect(sealing.isBroadcastClosed()).toBe(false);
+		expect(() => sealing.prepareDurableStopBoundary()).not.toThrow();
+	});
+
+	it("stops buffering output once an active stream write fails", async () => {
+		vi.useFakeTimers();
+		try {
+			const updateActiveStream = vi
+				.fn()
+				.mockRejectedValueOnce(new Error("append failed"))
+				.mockResolvedValue(undefined);
+			const persister = new HostedActiveChatStreamPersister({
+				workspaceId: "workspace-1",
+				chatId: "chat-1",
+				messageId: "stream-1",
+				runId: "run-1",
+				...createPersisterCallbacks(),
+				updateActiveStream,
+			});
+
+			persister.append("hello");
+			await vi.advanceTimersByTimeAsync(HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS);
+			persister.append(" world");
+			persister.replaceParts([{ type: "text", text: "hello world" }]);
+			await vi.advanceTimersByTimeAsync(
+				HOSTED_ACTIVE_STREAM_FLUSH_INTERVAL_MS * 4,
+			);
+
+			await expect(persister.flush()).rejects.toThrow("append failed");
+			// Nothing after the lost write is sent out of order.
+			expect(updateActiveStream).toHaveBeenCalledTimes(1);
+			expect(persister.responseMessage.parts).toEqual([
+				{ type: "text", text: "hello world" },
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("lets an issued steer reservation attach after the generation gate seals", async () => {

@@ -1,4 +1,5 @@
 import { Chat } from "@ai-sdk/react";
+import type { HostedHumanDecisionResponse } from "@workspace/ai/hosted-human-decision";
 import {
 	isLocalFolderToolContinuationMessage,
 	isLocalFolderToolName,
@@ -34,6 +35,7 @@ import {
 	type RecoverableLocalCapabilityRun,
 	recoverPendingLocalCapabilityToolCalls,
 } from "@/lib/local-capability-run-recovery";
+import { awaitsLocalToolCall } from "@/lib/local-capability-run-state";
 import { logError } from "@/lib/logger";
 import type { QueuedChatSendMessage } from "@/lib/queued-chat-intent";
 import type { QueuedChatAcceptance } from "@/lib/queued-chat-session";
@@ -55,6 +57,16 @@ const getCompletedLocalToolCallIds = (message: UIMessage | undefined) =>
 			: [],
 	);
 
+// Every request this chat sends that can fail, so Retry repeats the failed
+// request itself rather than an older one. Submissions are owned durably by
+// the unconfirmed submission store; recording them only supersedes the rest.
+export type ChatTurnRequest =
+	| { kind: "submit" }
+	| { kind: "regenerate"; assistantMessageId: string }
+	| { kind: "resend" }
+	| { kind: "human_decision"; response: HostedHumanDecisionResponse }
+	| { kind: "local_tool_continuation"; runId: Id<"assistantRuns"> };
+
 // Queue ids identify a single user submission, never an assistant continuation.
 const continuationBody = (body: ChatRequestContext): ChatRequestContext => {
 	const {
@@ -66,6 +78,14 @@ const continuationBody = (body: ChatRequestContext): ChatRequestContext => {
 	} = body;
 	return context;
 };
+
+type LocalToolContinuation = ChatRequestContext & { continueRunId: string };
+
+// The body that continues `continueRunId` from a send's chat context.
+const localToolContinuationBody = (
+	body: ChatRequestContext,
+	continueRunId: string,
+): LocalToolContinuation => ({ ...continuationBody(body), continueRunId });
 
 export const useWorkspaceChatClient = ({
 	chatId,
@@ -112,9 +132,17 @@ export const useWorkspaceChatClient = ({
 		acceptedRuns.record,
 	);
 	const client = React.useMemo(() => {
-		// The body of the latest send. An automatic local tool continuation
-		// carries none, so it continues from this one.
-		let latestRequestBody: ChatRequestContext | null = null;
+		// The context of the latest send, the base of a local tool continuation.
+		let latestRequestContext: ChatRequestContext | null = null;
+		// The body an automatic local tool continuation is sent with, and the run
+		// it continues. Only a local tool resolution sets it, so a send that
+		// starts or steers a turn while a tool executes cannot retarget it.
+		let localToolContinuation: LocalToolContinuation | null = null;
+		// The latest request of this chat, scoped with the chat itself.
+		let lastRequest: ChatTurnRequest | null = null;
+		const recordRequest = (request: ChatTurnRequest) => {
+			lastRequest = request;
+		};
 		const addToolOutputRef: {
 			current: ChatAddToolOutputFunction<UIMessage> | null;
 		} = { current: null };
@@ -194,22 +222,23 @@ export const useWorkspaceChatClient = ({
 							) {
 								recoveryEpoch += 1;
 								if (requestBody)
-									latestRequestBody = continuationBody(requestBody);
+									latestRequestContext = continuationBody(requestBody);
 								return transport.sendMessages(request);
 							}
 							const body = requestBody?.continueRunId
 								? requestBody
-								: latestRequestBody;
+								: localToolContinuation;
 							if (!body?.continueRunId)
 								throw new Error(
 									"Assistant output is missing its continuation run.",
 								);
-							latestRequestBody = continuationBody(body);
+							const continuation = continuationBody(body);
+							latestRequestContext = continuation;
 							// A failed continuation keeps its outputs handed off: it stays
 							// the chat's error until an explicit Retry, never a retry loop.
 							return transport.sendMessages({
 								...request,
-								body: latestRequestBody,
+								body: continuation,
 							});
 						},
 						() => acceptedRuns.read(request.abortSignal),
@@ -278,17 +307,15 @@ export const useWorkspaceChatClient = ({
 						chatId,
 					});
 					if (
-						run?.status !== "running" ||
-						run._id !== latestRequestBody?.continueRunId ||
-						!run.pendingLocalCapabilityToolCalls.some((pending) =>
-							state.messages
-								.at(-1)
-								?.parts.some(
-									(part) =>
-										isToolUIPart(part) &&
-										part.toolCallId === pending.toolCallId &&
-										getToolName(part) === pending.toolName,
-								),
+						!run ||
+						run._id !== localToolContinuation?.continueRunId ||
+						!state.messages.at(-1)?.parts.some(
+							(part) =>
+								isToolUIPart(part) &&
+								awaitsLocalToolCall(run, {
+									toolCallId: part.toolCallId,
+									toolName: getToolName(part),
+								}),
 						)
 					)
 						return false;
@@ -320,6 +347,7 @@ export const useWorkspaceChatClient = ({
 						return false;
 					for (const toolCallId of completedToolCallIds)
 						localToolCalls.handOff(toolCallId);
+					recordRequest({ kind: "local_tool_continuation", runId: run._id });
 					return true;
 				}
 				return true;
@@ -343,7 +371,7 @@ export const useWorkspaceChatClient = ({
 						if (!claim.owned) return null;
 					}
 					try {
-						const body = latestRequestBody;
+						const body = latestRequestContext;
 						if (!body || !workspaceId)
 							throw new Error(
 								"Local tool continuation is missing its chat context.",
@@ -353,24 +381,15 @@ export const useWorkspaceChatClient = ({
 							chatId,
 						});
 						if (
-							(run?.status !== "running" &&
-								run?.status !== "waiting_for_user") ||
-							!run.pendingLocalCapabilityToolCalls.some(
-								(pending) =>
-									pending.toolCallId === toolCall.toolCallId &&
-									pending.toolName === toolCall.toolName,
-							) ||
+							!run ||
+							!awaitsLocalToolCall(run, toolCall) ||
 							run.localCapabilitySession?.id !== body.localCapabilitySession?.id
 						)
 							throw new Error(
 								"Local tool continuation no longer belongs to the active generation.",
 							);
-						const context = {
-							...continuationBody(body),
-							continueRunId: run._id,
-						};
-						latestRequestBody = context;
-						return context;
+						localToolContinuation = localToolContinuationBody(body, run._id);
+						return localToolContinuation;
 					} catch (error) {
 						localToolCalls.release(toolCall.toolCallId);
 						throw error;
@@ -383,7 +402,12 @@ export const useWorkspaceChatClient = ({
 			submission,
 		) => {
 			const body: ChatRequestContext | undefined = submission.options?.body;
-			if (body) latestRequestBody = continuationBody(body);
+			if (body) latestRequestContext = continuationBody(body);
+			if (body?.continueRunId)
+				localToolContinuation = localToolContinuationBody(
+					body,
+					body.continueRunId,
+				);
 			localToolCalls.recordOutput(submission.toolCallId, submission);
 			return chat.addToolOutput(submission);
 		};
@@ -423,9 +447,10 @@ export const useWorkspaceChatClient = ({
 						);
 						return epoch === recoveryEpoch &&
 							current?._id === run._id &&
-							current.pendingLocalCapabilityToolCalls.some(
-								(pending) => pending.toolCallId === submission.toolCallId,
-							)
+							awaitsLocalToolCall(current, {
+								toolCallId: submission.toolCallId,
+								toolName: submission.tool,
+							})
 							? current
 							: null;
 					};
@@ -467,6 +492,8 @@ export const useWorkspaceChatClient = ({
 				}),
 			chat,
 			addToolOutput,
+			readLastRequest: () => lastRequest,
+			recordRequest,
 			resendMessage,
 			sendMessage,
 			sendQueuedMessage,

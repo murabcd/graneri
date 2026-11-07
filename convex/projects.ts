@@ -333,11 +333,6 @@ const moveProjectNotesToTrash = async (
 		await Promise.all(
 			notes.map(async (note) => {
 				await setNoteArchived(ctx, note, true, now);
-				await ctx.runMutation(internal.chats.archiveForNote, {
-					ownerTokenIdentifier,
-					workspaceId,
-					noteId: note._id,
-				});
 			}),
 		);
 

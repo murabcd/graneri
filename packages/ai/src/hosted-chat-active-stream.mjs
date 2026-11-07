@@ -25,17 +25,18 @@ export const getLiveHostedActiveStreamSession = ({
 };
 
 export class HostedActiveChatStreamPersister {
-	#acceptingAppends = true;
 	#buffer = "";
 	#chatId;
-	#discarded = false;
 	#finishActiveStreamToolCall;
-	#flushError = null;
 	#flushPromise = null;
 	#flushTimer = null;
 	#messageId;
 	#latestParts = [];
 	#parts = null;
+	// `open` accepts output and flushes it; `closing` flushes what it holds but
+	// accepts nothing new; `failed` lost a write, so it buffers nothing more and
+	// every flush reports that error; `discarded` drops everything.
+	#phase = { type: "open" };
 	// Parts the server holds after the last successful flush; null forces a
 	// full replacement on the next parts flush.
 	#persistedParts = null;
@@ -76,6 +77,11 @@ export class HostedActiveChatStreamPersister {
 		return this.#runId;
 	}
 
+	// The write this persister lost, or null while persistence holds.
+	get failure() {
+		return this.#phase.type === "failed" ? this.#phase.error : null;
+	}
+
 	get responseMessage() {
 		return {
 			id: this.#messageId,
@@ -93,11 +99,7 @@ export class HostedActiveChatStreamPersister {
 	}
 
 	append(delta) {
-		if (!this.#acceptingAppends || this.#discarded) {
-			return;
-		}
-
-		if (!delta) {
+		if (this.#phase.type !== "open" || !delta) {
 			return;
 		}
 
@@ -108,7 +110,12 @@ export class HostedActiveChatStreamPersister {
 	// `parts` must be an immutable snapshot (as `readUIMessageStream` yields):
 	// it becomes the diff baseline for the next flush.
 	replaceParts(parts) {
-		if (!this.#acceptingAppends || this.#discarded) {
+		if (this.#phase.type === "failed") {
+			// The live response still advances; only its persistence stopped.
+			this.#latestParts = parts;
+			return;
+		}
+		if (this.#phase.type !== "open") {
 			return;
 		}
 
@@ -117,8 +124,17 @@ export class HostedActiveChatStreamPersister {
 		this.#scheduleFlush();
 	}
 
+	get #isDiscarded() {
+		return this.#phase.type === "discarded";
+	}
+
 	#scheduleFlush() {
-		if (this.#flushTimer || this.#flushPromise || this.#flushError) {
+		if (
+			this.#flushTimer ||
+			this.#flushPromise ||
+			this.#phase.type === "failed" ||
+			this.#isDiscarded
+		) {
 			return;
 		}
 
@@ -171,39 +187,51 @@ export class HostedActiveChatStreamPersister {
 	}
 
 	async flush() {
-		if (this.#discarded) return;
-		if (this.#flushError) throw this.#flushError;
-		if (this.#flushTimer) {
-			clearTimeout(this.#flushTimer);
-			this.#flushTimer = null;
-		}
+		if (this.#isDiscarded) return;
+		if (this.#phase.type === "failed") throw this.#phase.error;
+		this.#clearFlushTimer();
 		do {
 			if (!this.#flushPromise) {
 				this.#flushPromise = this.#drain()
 					.catch((error) => {
-						this.#flushError =
-							error instanceof Error
-								? error
-								: new Error("Active stream persistence failed.", {
-										cause: error,
-									});
-						throw this.#flushError;
+						throw this.#fail(error);
 					})
 					.finally(() => {
 						this.#flushPromise = null;
-						if (!this.#discarded && (this.#buffer || this.#parts !== null))
-							this.#scheduleFlush();
+						if (this.#buffer || this.#parts !== null) this.#scheduleFlush();
 					});
 			}
 			await this.#flushPromise;
 		} while (
-			!this.#discarded &&
+			!this.#isDiscarded &&
 			(this.#flushPromise || this.#buffer || this.#parts !== null)
 		);
 	}
 
+	// A lost write leaves the server behind what this process holds, so nothing
+	// later can be persisted in order: the rest is dropped, not buffered.
+	#fail(error) {
+		if (this.#phase.type === "failed") return this.#phase.error;
+		const failure =
+			error instanceof Error
+				? error
+				: new Error("Active stream persistence failed.", { cause: error });
+		if (!this.#isDiscarded) this.#phase = { type: "failed", error: failure };
+		this.#buffer = "";
+		this.#parts = null;
+		this.#clearFlushTimer();
+		return failure;
+	}
+
+	#clearFlushTimer() {
+		if (this.#flushTimer) {
+			clearTimeout(this.#flushTimer);
+			this.#flushTimer = null;
+		}
+	}
+
 	async #drain() {
-		while (!this.#discarded && (this.#buffer || this.#parts !== null)) {
+		while (!this.#isDiscarded && (this.#buffer || this.#parts !== null)) {
 			const delta = this.#buffer;
 			const parts = this.#parts;
 			this.#buffer = "";
@@ -230,24 +258,16 @@ export class HostedActiveChatStreamPersister {
 	}
 
 	async closePersistence() {
-		this.#acceptingAppends = false;
+		if (this.#phase.type === "open") this.#phase = { type: "closing" };
 		await this.flush();
-		this.#discardPending();
+		this.discardPending();
 	}
 
 	discardPending() {
-		this.#acceptingAppends = false;
-		this.#discardPending();
-	}
-
-	#discardPending() {
-		this.#discarded = true;
+		this.#phase = { type: "discarded" };
 		this.#buffer = "";
 		this.#parts = null;
-		if (this.#flushTimer) {
-			clearTimeout(this.#flushTimer);
-			this.#flushTimer = null;
-		}
+		this.#clearFlushTimer();
 	}
 }
 
@@ -261,11 +281,23 @@ export const createHostedActiveStreamSession = ({
 	const broadcast = createHostedChatStreamBroadcast();
 	const steerAcceptancesByMessageId = new Map();
 	const steerReservationWaiters = new Set();
-	let acceptsSteeredUserMessages = true;
-	let isDisposed = false;
 	let outstandingSteerReservations = 0;
-	let preparedDurableStopBoundary = null;
-	let retainsSessionForDurableStop = false;
+	// `live` until a durable stop begins; only a live session accepts steered
+	// input, and only while its generation is open to it. `stopping` retains the
+	// session for that stop: its attempt is `sealing` while a stop operation runs
+	// and `failed` after one failed, so a repeated stop resumes from the same
+	// prepared boundary. `disposed` is terminal.
+	let lifecycle = { phase: "live", acceptsSteering: true };
+	const acceptsSteering = () =>
+		lifecycle.phase === "live" && lifecycle.acceptsSteering;
+	const setLiveSteering = (acceptsSteering) => {
+		if (lifecycle.phase === "live")
+			lifecycle = { phase: "live", acceptsSteering };
+	};
+	const requireStopping = (message) => {
+		if (lifecycle.phase !== "stopping") throw new Error(message);
+		return lifecycle;
+	};
 	const attachSteeredUserMessage = (message, acceptance) => {
 		const existing = steerAcceptancesByMessageId.get(message.id);
 		if (existing) {
@@ -306,8 +338,7 @@ export const createHostedActiveStreamSession = ({
 		}
 	};
 	const disposeSession = () => {
-		isDisposed = true;
-		acceptsSteeredUserMessages = false;
+		lifecycle = { phase: "disposed" };
 		turnInput.clear();
 		steerAcceptancesByMessageId.clear();
 		persister.discardPending();
@@ -323,21 +354,19 @@ export const createHostedActiveStreamSession = ({
 		},
 		abortSignal: abortController.signal,
 		acceptSteeredUserMessage(message, acceptance = null) {
-			if (!acceptsSteeredUserMessages) {
+			if (!acceptsSteering()) {
 				return false;
 			}
 			return attachSteeredUserMessage(message, acceptance);
 		},
 		closeSteeredUserMessageAcceptance() {
-			acceptsSteeredUserMessages = false;
+			setLiveSteering(false);
 		},
 		openSteeredUserMessageAcceptance() {
-			if (!isDisposed && !abortController.signal.aborted) {
-				acceptsSteeredUserMessages = true;
-			}
+			if (!abortController.signal.aborted) setLiveSteering(true);
 		},
 		reserveSteeredUserMessageAcceptance() {
-			if (!acceptsSteeredUserMessages) {
+			if (!acceptsSteering()) {
 				return null;
 			}
 			outstandingSteerReservations += 1;
@@ -345,7 +374,14 @@ export const createHostedActiveStreamSession = ({
 			let attached = false;
 			return {
 				accept(message, acceptance = null) {
-					if (released || attached || isDisposed) {
+					// A reservation taken before a durable stop lands until the stop
+					// seals its boundary, which waits for every reservation.
+					if (
+						released ||
+						attached ||
+						lifecycle.phase === "disposed" ||
+						(lifecycle.phase === "stopping" && lifecycle.boundary)
+					) {
 						return false;
 					}
 					attached = true;
@@ -366,10 +402,8 @@ export const createHostedActiveStreamSession = ({
 		async start() {
 			await persister.start();
 			const existingSession = controllers.get(streamKey);
-			if (existingSession && !existingSession.isBroadcastClosed()) {
-				existingSession.transferPendingInputTo(session);
-				existingSession.abort("superseded");
-				existingSession.cleanup();
+			if (existingSession && existingSession !== session) {
+				existingSession.supersede(session);
 			}
 			controllers.set(streamKey, session);
 		},
@@ -377,35 +411,56 @@ export const createHostedActiveStreamSession = ({
 			return broadcast.isClosed();
 		},
 		cleanup() {
-			if (retainsSessionForDurableStop) {
+			if (lifecycle.phase === "stopping") {
 				return;
 			}
 			disposeSession();
 		},
+		// A newer session for the same chat replaces this one. A live session
+		// still streaming hands it the input it holds; one whose broadcast closed
+		// is finishing, and its finalizer owns that input and disposes it. A
+		// durable stop that already failed can no longer be resumed from this
+		// process, so its retained session is disposed; a stop still sealing
+		// commits and disposes it itself.
+		supersede(targetSession) {
+			if (lifecycle.phase === "live") {
+				if (broadcast.isClosed()) return;
+				session.transferPendingInputTo(targetSession);
+				session.abort("superseded");
+				disposeSession();
+				return;
+			}
+			if (lifecycle.phase === "stopping" && lifecycle.attempt === "failed") {
+				session.abort("superseded");
+				disposeSession();
+			}
+		},
 		beginDurableStop() {
-			retainsSessionForDurableStop = true;
-			acceptsSteeredUserMessages = false;
+			if (lifecycle.phase === "disposed") {
+				throw new Error("Durable stop cannot begin on a disposed session.");
+			}
+			lifecycle =
+				lifecycle.phase === "stopping"
+					? { ...lifecycle, attempt: "sealing" }
+					: { phase: "stopping", attempt: "sealing", boundary: null };
+		},
+		failDurableStop() {
+			if (lifecycle.phase === "stopping") {
+				lifecycle = { ...lifecycle, attempt: "failed" };
+			}
 		},
 		commitDurableStop() {
-			if (!retainsSessionForDurableStop) {
-				throw new Error("Durable stop was not prepared.");
-			}
-			forgetSteerAcceptances(
-				preparedDurableStopBoundary?.steerAcceptances ?? [],
-			);
-			preparedDurableStopBoundary = null;
-			retainsSessionForDurableStop = false;
+			const stopping = requireStopping("Durable stop was not prepared.");
+			forgetSteerAcceptances(stopping.boundary?.steerAcceptances ?? []);
 			disposeSession();
 		},
 		prepareDurableStopBoundary() {
-			if (!retainsSessionForDurableStop) {
-				throw new Error("Durable stop was not started.");
-			}
-			if (preparedDurableStopBoundary) {
-				return preparedDurableStopBoundary;
+			const stopping = requireStopping("Durable stop was not started.");
+			if (stopping.boundary) {
+				return stopping.boundary;
 			}
 			const boundary = turnInput.takeSteerGenerationBoundary();
-			preparedDurableStopBoundary = Object.freeze({
+			const preparedBoundary = Object.freeze({
 				consumed: Object.freeze(
 					boundary.consumed.map((batch) =>
 						Object.freeze({
@@ -418,7 +473,8 @@ export const createHostedActiveStreamSession = ({
 				preparedAt: Date.now(),
 				steerAcceptances: Object.freeze(collectSteerAcceptances(boundary)),
 			});
-			return preparedDurableStopBoundary;
+			lifecycle = { ...stopping, boundary: preparedBoundary };
+			return preparedBoundary;
 		},
 		takePendingSteeredUserMessages(stepNumber) {
 			return turnInput.takeSteerInput(stepNumber);

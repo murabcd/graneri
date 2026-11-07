@@ -39,6 +39,21 @@ const getPcm16Rms = (base64Pcm16) => {
 	return Math.sqrt(sumOfSquares / samples.length);
 };
 
+// A transport session moves `open` -> `flushing` (stop requested, final audio
+// committed) -> `closing` (socket teardown), or `open` -> `failed` when the
+// start never completed. Only an `open` session accepts capture audio or reports
+// an interruption, so a stop can never be mistaken for a dropped connection.
+const transportSessionStates = Object.freeze({
+	closing: "closing",
+	failed: "failed",
+	flushing: "flushing",
+	open: "open",
+});
+
+const canSendTransportAudio = (session) =>
+	session.state === transportSessionStates.open ||
+	session.state === transportSessionStates.flushing;
+
 const createAudioDiagnostics = () => ({
 	firstAcceptedLogged: false,
 	lastRms: 0,
@@ -96,7 +111,7 @@ export const createDesktopRealtimeTransport = ({
 
 	const commitAudioBuffer = (session) => {
 		if (
-			!session.isClosing &&
+			session.state === transportSessionStates.open &&
 			session.socket.readyState === WebSocketImpl.OPEN &&
 			session.audioBatcher.hasBufferedAudio()
 		) {
@@ -104,7 +119,7 @@ export const createDesktopRealtimeTransport = ({
 		}
 
 		if (
-			session.isClosing ||
+			session.state !== transportSessionStates.open ||
 			session.socket.readyState !== WebSocketImpl.OPEN ||
 			!session.hasPendingAudioCommit
 		) {
@@ -127,7 +142,7 @@ export const createDesktopRealtimeTransport = ({
 
 	const scheduleTurnCommit = (session, rms) => {
 		if (
-			session.isClosing ||
+			session.state !== transportSessionStates.open ||
 			session.socket.readyState !== WebSocketImpl.OPEN ||
 			(!session.hasPendingAudioCommit &&
 				!session.audioBatcher.hasBufferedAudio())
@@ -239,12 +254,15 @@ export const createDesktopRealtimeTransport = ({
 		}
 
 		sessions.delete(speaker);
+		// Leave `open` synchronously: capture stop/error events and socket
+		// closes that land while the final audio flushes are part of this stop.
+		session.state = transportSessionStates.flushing;
+		session.unsubscribeCapture?.();
+		session.unsubscribeCapture = null;
 		clearTurnCommitTimers(session);
 		clearTimeout(session.openTimeout);
 		await flushOnStop(session, getLiveItemId);
-		session.unsubscribeCapture?.();
-		session.unsubscribeCapture = null;
-		session.isClosing = true;
+		session.state = transportSessionStates.closing;
 
 		await new Promise((resolvePromise) => {
 			const finalize = () => {
@@ -266,7 +284,10 @@ export const createDesktopRealtimeTransport = ({
 	};
 
 	const flushAudioBatch = (session, { force = false } = {}) => {
-		if (session.isClosing || session.socket.readyState !== WebSocketImpl.OPEN) {
+		if (
+			!canSendTransportAudio(session) ||
+			session.socket.readyState !== WebSocketImpl.OPEN
+		) {
 			return 0;
 		}
 
@@ -350,7 +371,6 @@ export const createDesktopRealtimeTransport = ({
 				audioDiagnostics: createAudioDiagnostics(),
 				hasPendingAudioCommit: false,
 				inFlightCommitIntervals: [],
-				isClosing: false,
 				maxTurnTimeoutId: null,
 				speechPauseTimeoutId: null,
 				openTimeout: setTimeout(() => {
@@ -370,7 +390,7 @@ export const createDesktopRealtimeTransport = ({
 				source,
 				speaker,
 				language,
-				startFailed: false,
+				state: transportSessionStates.open,
 				unsubscribeCapture: null,
 			};
 
@@ -402,7 +422,9 @@ export const createDesktopRealtimeTransport = ({
 			};
 
 			const finalizeStartError = (error) => {
-				session.startFailed = true;
+				if (session.state === transportSessionStates.open) {
+					session.state = transportSessionStates.failed;
+				}
 				logError({
 					error: {
 						didResolve,
@@ -421,70 +443,80 @@ export const createDesktopRealtimeTransport = ({
 				rejectPromise(error);
 			};
 
-			session.unsubscribeCapture = subscribeToCaptureEvents(source, (event) => {
-				if (session.isClosing) {
-					return;
-				}
-
-				if (event.type === "chunk" && event.pcm16) {
-					const audio = resampleChunk(event.pcm16);
-					const capturedAt =
-						typeof event.capturedAt === "number"
-							? event.capturedAt
-							: Date.now();
-
-					if (!audio) {
+			session.unsubscribeCapture = subscribeToCaptureEvents(
+				source,
+				(event) => {
+					if (session.state !== transportSessionStates.open) {
 						return;
 					}
 
-					const rms = getPcm16Rms(audio);
-					session.audioDiagnostics.receivedChunks += 1;
-					session.audioDiagnostics.lastRms = rms;
-					session.audioDiagnostics.maxRms = Math.max(
-						session.audioDiagnostics.maxRms,
-						rms,
-					);
-					if (rms >= 0.0001) {
-						session.audioDiagnostics.nonSilentChunks += 1;
-					}
+					if (event.type === "chunk" && event.pcm16) {
+						const audio = resampleChunk(event.pcm16);
+						const capturedAt =
+							typeof event.capturedAt === "number"
+								? event.capturedAt
+								: Date.now();
 
-					if (socket.readyState !== WebSocketImpl.OPEN) {
-						session.pendingAudio.push({ audio, capturedAt, rms });
-						session.audioDiagnostics.queuedChunks += 1;
-						if (
-							session.pendingAudio.length >
-							desktopRealtimePendingAudioChunkLimit
-						) {
-							session.pendingAudio.shift();
+						if (!audio) {
+							return;
 						}
+
+						const rms = getPcm16Rms(audio);
+						session.audioDiagnostics.receivedChunks += 1;
+						session.audioDiagnostics.lastRms = rms;
+						session.audioDiagnostics.maxRms = Math.max(
+							session.audioDiagnostics.maxRms,
+							rms,
+						);
+						if (rms >= 0.0001) {
+							session.audioDiagnostics.nonSilentChunks += 1;
+						}
+
+						if (socket.readyState !== WebSocketImpl.OPEN) {
+							session.pendingAudio.push({ audio, capturedAt, rms });
+							session.audioDiagnostics.queuedChunks += 1;
+							if (
+								session.pendingAudio.length >
+								desktopRealtimePendingAudioChunkLimit
+							) {
+								session.pendingAudio.shift();
+							}
+							return;
+						}
+
+						const sentChunks = appendAudioToBatch(session, {
+							audio,
+							capturedAt,
+						});
+						if (
+							sentChunks > 0 &&
+							!session.audioDiagnostics.firstAcceptedLogged
+						) {
+							session.audioDiagnostics.firstAcceptedLogged = true;
+							logDesktopTurnDebug("transport.audio_accepted", {
+								rms,
+								source,
+								speaker,
+							});
+						}
+						scheduleTurnCommit(session, rms);
 						return;
 					}
 
-					const sentChunks = appendAudioToBatch(session, {
-						audio,
-						capturedAt,
-					});
-					if (sentChunks > 0 && !session.audioDiagnostics.firstAcceptedLogged) {
-						session.audioDiagnostics.firstAcceptedLogged = true;
-						logDesktopTurnDebug("transport.audio_accepted", {
-							rms,
-							source,
+					if (event.type === "error" || event.type === "stopped") {
+						void handleTransportEvent({
 							speaker,
+							type: "interrupted",
+							message:
+								event.message ?? "Desktop audio capture was interrupted.",
 						});
+						if (sessions.get(speaker) === session) {
+							void stop(speaker);
+						}
 					}
-					scheduleTurnCommit(session, rms);
-					return;
-				}
-
-				if (event.type === "error" || event.type === "stopped") {
-					void handleTransportEvent({
-						speaker,
-						type: "interrupted",
-						message: event.message ?? "Desktop audio capture was interrupted.",
-					});
-					void stop(speaker);
-				}
-			});
+				},
+				{ replayBufferedChunks: true },
+			);
 
 			sessions.set(speaker, session);
 
@@ -557,8 +589,8 @@ export const createDesktopRealtimeTransport = ({
 				logError({
 					error: {
 						didResolve,
-						isClosing: session.isClosing,
 						message: error instanceof Error ? error.message : String(error),
+						sessionState: session.state,
 						socketState: socket.readyState,
 						source,
 						speaker,
@@ -582,14 +614,14 @@ export const createDesktopRealtimeTransport = ({
 					audioDiagnostics: session.audioDiagnostics,
 					code,
 					didResolve,
-					isClosing: session.isClosing,
 					reason,
+					sessionState: session.state,
 					socketState: socket.readyState,
 					source,
 					speaker,
 				};
 
-				if (session.isClosing) {
+				if (session.state !== transportSessionStates.open) {
 					logInfo({
 						details: closeDetails,
 						event: "socket_close",
@@ -615,7 +647,8 @@ export const createDesktopRealtimeTransport = ({
 					return;
 				}
 
-				if (!session.isClosing && !session.startFailed) {
+				if (session.state === transportSessionStates.open) {
+					session.state = transportSessionStates.closing;
 					void handleTransportEvent({
 						speaker,
 						type: "interrupted",

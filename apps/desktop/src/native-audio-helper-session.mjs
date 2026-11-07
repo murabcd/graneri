@@ -1,3 +1,16 @@
+// A capture start that a newer request (or stop) replaced. Settling the
+// superseded promise with this error keeps every awaiting caller from hanging;
+// callers treat it as a cancellation rather than a capture failure.
+export class NativeAudioCaptureSupersededError extends Error {
+	constructor(label) {
+		super(`The ${label} capture start was superseded by a newer request.`);
+		this.name = "NativeAudioCaptureSupersededError";
+	}
+}
+
+export const isNativeAudioCaptureSupersededError = (error) =>
+	error instanceof NativeAudioCaptureSupersededError;
+
 export const stopNativeAudioHelperSession = async ({
 	clearSessionTimeouts,
 	notReadyMessage,

@@ -20,22 +20,26 @@ import {
 import { requireOwnedAutomation } from "./automationAccess";
 import { requireAutomationCapacity } from "./automationLimits";
 import { requireValidAutomationProject } from "./automationProjectState";
-import { deleteAutomationObservedResult } from "./automationResultStore";
 import {
+	deleteAutomationDefinition,
 	removeAllAutomationsForOwner,
 	removeOrphanedAutomationRuns,
 } from "./automationRetirement";
-import { startAutomationRun } from "./automationRunOrchestration";
+import {
+	startAutomationRun,
+	stopAutomationRun,
+} from "./automationRunOrchestration";
 import {
 	applyAutomationDeliveryDecision,
 	createAutomationChatId,
 	getAutomationDeliveryContext,
-	stopAutomationRun,
 } from "./automationRunStateMachine";
 import {
-	cancelAutomationSchedule,
-	getNextAutomationRunAt,
-	scheduleAutomationRun,
+	type AutomationScheduleTarget,
+	getAutomationScheduleStatus,
+	reregisterDueAutomationRun,
+	setAutomationSchedule,
+	unregisteredAutomationSchedule,
 } from "./automationSchedule";
 import {
 	automationAppSourceProviderValidator,
@@ -385,45 +389,44 @@ const normalizeSchedule = (schedule: AutomationSchedule) => {
 	}
 };
 
-const toAutomation = (automation: Doc<"automations">) => ({
-	id: automation._id,
-	projectId: automation.projectId,
-	title: automation.title,
-	prompt: automation.prompt,
-	model: automation.model,
-	reasoningEffort: automation.reasoningEffort,
-	serviceTier: automation.serviceTier,
-	authorName: automation.authorName,
-	webSearchEnabled: automation.webSearchEnabled,
-	appsEnabled: automation.appsEnabled,
-	appSources: automation.appSources,
-	schedule: automation.schedule,
-	target:
-		automation.targetKind === "notes"
-			? {
-					kind: "notes" as const,
-					label: automation.targetLabel,
-					noteIds: automation.targetNoteIds ?? [],
-				}
-			: {
-					kind: "workspace" as const,
-					label: automation.targetLabel,
-				},
-	destination: automation.destination,
-	deliveryPolicy: automation.deliveryPolicy,
-	stopCondition: automation.stopCondition ?? null,
-	chatId: automation.chatId,
-	createdAt: automation.createdAt,
-	updatedAt: automation.updatedAt,
-	isPaused: automation.isPaused,
-	status: automation.isCompleted
-		? ("completed" as const)
-		: automation.isPaused
-			? ("paused" as const)
-			: ("active" as const),
-	lastRunAt: automation.lastRunAt ?? null,
-	nextRunAt: automation.nextRunAt ?? null,
-});
+const toAutomation = (automation: Doc<"automations">) => {
+	const { state } = getAutomationScheduleStatus(automation);
+	return {
+		id: automation._id,
+		projectId: automation.projectId,
+		title: automation.title,
+		prompt: automation.prompt,
+		model: automation.model,
+		reasoningEffort: automation.reasoningEffort,
+		serviceTier: automation.serviceTier,
+		authorName: automation.authorName,
+		webSearchEnabled: automation.webSearchEnabled,
+		appsEnabled: automation.appsEnabled,
+		appSources: automation.appSources,
+		schedule: automation.schedule,
+		target:
+			automation.targetKind === "notes"
+				? {
+						kind: "notes" as const,
+						label: automation.targetLabel,
+						noteIds: automation.targetNoteIds ?? [],
+					}
+				: {
+						kind: "workspace" as const,
+						label: automation.targetLabel,
+					},
+		destination: automation.destination,
+		deliveryPolicy: automation.deliveryPolicy,
+		stopCondition: automation.stopCondition ?? null,
+		chatId: automation.chatId,
+		createdAt: automation.createdAt,
+		updatedAt: automation.updatedAt,
+		isPaused: state !== "active",
+		status: state,
+		lastRunAt: automation.lastRunAt ?? null,
+		nextRunAt: automation.nextRunAt ?? null,
+	};
+};
 
 const toAutomationSummary = (automation: Doc<"automations">) => {
 	const { prompt, ...summary } = toAutomation(automation);
@@ -476,6 +479,40 @@ type CreateAutomationFromChatForOwnerArgs = Infer<
 > & {
 	ownerTokenIdentifier: string;
 	authorName: string;
+};
+
+const requireFutureRun = (
+	schedule: Pick<Doc<"automations">, "isCompleted">,
+	message: string,
+) => {
+	if (schedule.isCompleted) {
+		throw new ConvexError({ code: "AUTOMATION_SCHEDULE_COMPLETE", message });
+	}
+};
+
+const chatUnavailableError = () =>
+	new ConvexError({
+		code: "AUTOMATION_CHAT_ARCHIVED",
+		message: "Restore this automation's chat before running it.",
+	});
+
+/** An attached definition can only run while its chat is active. */
+const requireActiveAttachedChat = async (
+	ctx: MutationCtx,
+	automation: Doc<"automations">,
+) => {
+	if (automation.destination !== "current_chat") {
+		return;
+	}
+	const chat = await getOwnedActiveChatById(
+		ctx,
+		automation.ownerTokenIdentifier,
+		automation.workspaceId,
+		automation.chatId,
+	);
+	if (!chat) {
+		throw chatUnavailableError();
+	}
 };
 
 const createAutomationForOwner = async (
@@ -534,16 +571,6 @@ const createAutomationForOwner = async (
 		}
 	}
 	const schedule = normalizeSchedule(args.schedule);
-	const nextRunAt = getNextAutomationRunAt({
-		from: now,
-		schedule,
-	});
-	if (nextRunAt === null) {
-		throw new ConvexError({
-			code: "AUTOMATION_SCHEDULE_COMPLETE",
-			message: "Automation schedule must include a future run.",
-		});
-	}
 	const automationId = await ctx.db.insert("automations", {
 		ownerTokenIdentifier: args.ownerTokenIdentifier,
 		workspaceId: args.workspaceId,
@@ -565,21 +592,21 @@ const createAutomationForOwner = async (
 		deliveryPolicy: args.deliveryPolicy,
 		stopCondition: normalizeStopCondition(args.stopCondition),
 		chatId,
-		isPaused: false,
-		isCompleted: false,
-		nextRunAt,
+		...unregisteredAutomationSchedule,
 		lastRunAt: undefined,
 		activeRunId: undefined,
-		scheduledFunctionId: undefined,
 		createdAt: now,
 		updatedAt: now,
 	});
-	const scheduledFunctionId = await scheduleAutomationRun(
-		ctx,
-		automationId,
-		nextRunAt,
+	requireFutureRun(
+		await setAutomationSchedule(
+			ctx,
+			{ _id: automationId, schedule, scheduledFunctionId: undefined },
+			{ state: "active", from: now },
+			now,
+		),
+		"Automation schedule must include a future run.",
 	);
-	await ctx.db.patch(automationId, { scheduledFunctionId });
 
 	const automation = await ctx.db.get(automationId);
 	if (!automation) {
@@ -656,49 +683,53 @@ const updateAutomationForOwner = async (
 		destination: automation.destination,
 		projectId: args.projectId,
 	});
-	await cancelAutomationSchedule(ctx, automation.scheduledFunctionId);
 	const now = Date.now();
 	const prompt = normalizePrompt(args.prompt);
 	const appSources = normalizeAppSources(args.appSources);
 	const schedule = normalizeSchedule(args.schedule);
-	const nextRunAt = automation.isPaused
-		? undefined
-		: getNextAutomationRunAt({
-				from: now,
-				schedule,
-			});
-	if (!automation.isPaused && nextRunAt === null) {
-		throw new ConvexError({
-			code: "AUTOMATION_SCHEDULE_COMPLETE",
-			message: "Automation schedule must include a future run.",
-		});
+	// A paused definition stays paused; an active or completed one is
+	// (re)scheduled against the edited schedule.
+	const currentSchedule = getAutomationScheduleStatus(automation);
+	if (currentSchedule.state === "completed") {
+		await requireAutomationCapacity(
+			ctx,
+			args.ownerTokenIdentifier,
+			automation.workspaceId,
+		);
 	}
-	const normalizedNextRunAt = nextRunAt ?? undefined;
-	const scheduledFunctionId = normalizedNextRunAt
-		? await scheduleAutomationRun(ctx, automation._id, normalizedNextRunAt)
-		: undefined;
-
-	await ctx.db.patch(automation._id, {
-		projectId,
-		title: normalizeTitle(args.title),
-		prompt,
-		model: args.model,
-		reasoningEffort: args.reasoningEffort,
-		serviceTier: args.serviceTier,
-		webSearchEnabled: args.webSearchEnabled,
-		appsEnabled: args.appsEnabled,
-		appSources,
-		schedule,
-		deliveryPolicy: args.deliveryPolicy,
-		stopCondition: normalizeStopCondition(args.stopCondition),
-		targetKind: target.kind,
-		targetNoteIds: target.targetNoteIds,
-		targetLabel: target.targetLabel,
-		nextRunAt: normalizedNextRunAt,
-		isCompleted: false,
-		scheduledFunctionId,
-		updatedAt: now,
-	});
+	const scheduleTarget: AutomationScheduleTarget =
+		currentSchedule.state === "paused"
+			? { state: "paused", pausedBy: currentSchedule.pausedBy ?? "user" }
+			: { state: "active", from: now };
+	const nextSchedule = await setAutomationSchedule(
+		ctx,
+		{ ...automation, schedule },
+		scheduleTarget,
+		now,
+		{
+			projectId,
+			title: normalizeTitle(args.title),
+			prompt,
+			model: args.model,
+			reasoningEffort: args.reasoningEffort,
+			serviceTier: args.serviceTier,
+			webSearchEnabled: args.webSearchEnabled,
+			appsEnabled: args.appsEnabled,
+			appSources,
+			schedule,
+			deliveryPolicy: args.deliveryPolicy,
+			stopCondition: normalizeStopCondition(args.stopCondition),
+			targetKind: target.kind,
+			targetNoteIds: target.targetNoteIds,
+			targetLabel: target.targetLabel,
+		},
+	);
+	if (scheduleTarget.state === "active") {
+		requireFutureRun(
+			nextSchedule,
+			"Automation schedule must include a future run.",
+		);
+	}
 
 	const updatedAutomation = await ctx.db.get(automation._id);
 	if (!updatedAutomation) {
@@ -738,42 +769,29 @@ const toggleAutomationForOwner = async (
 	);
 	const now = Date.now();
 
-	if (!automation.isPaused) {
-		await cancelAutomationSchedule(ctx, automation.scheduledFunctionId);
-		await ctx.db.patch(automation._id, {
-			isPaused: true,
-			nextRunAt: undefined,
-			scheduledFunctionId: undefined,
-			updatedAt: now,
-		});
+	if (getAutomationScheduleStatus(automation).state === "active") {
+		await setAutomationSchedule(
+			ctx,
+			automation,
+			{ state: "paused", pausedBy: "user" },
+			now,
+		);
 	} else {
 		await requireAutomationCapacity(
 			ctx,
 			ownerTokenIdentifier,
 			automation.workspaceId,
 		);
-		const nextRunAt = getNextAutomationRunAt({
-			from: now,
-			schedule: automation.schedule,
-		});
-		if (nextRunAt === null) {
-			throw new ConvexError({
-				code: "AUTOMATION_SCHEDULE_COMPLETE",
-				message: "This automation has no future runs.",
-			});
-		}
-		const scheduledFunctionId = await scheduleAutomationRun(
-			ctx,
-			automation._id,
-			nextRunAt,
+		await requireActiveAttachedChat(ctx, automation);
+		requireFutureRun(
+			await setAutomationSchedule(
+				ctx,
+				automation,
+				{ state: "active", from: now },
+				now,
+			),
+			"This automation has no future runs.",
 		);
-		await ctx.db.patch(automation._id, {
-			isPaused: false,
-			isCompleted: false,
-			nextRunAt,
-			scheduledFunctionId,
-			updatedAt: now,
-		});
 	}
 
 	const updatedAutomation = await ctx.db.get(automation._id);
@@ -809,6 +827,9 @@ const runAutomationNowForOwner = async (
 			message: "Failed to start the automation run.",
 		});
 	}
+	if (result.status === "chat_unavailable") {
+		throw chatUnavailableError();
+	}
 
 	return result;
 };
@@ -823,21 +844,7 @@ const removeAutomationForOwner = async (
 		ownerTokenIdentifier,
 		automationId,
 	);
-	await cancelAutomationSchedule(ctx, automation.scheduledFunctionId);
-	if (automation.activeRunId) {
-		await ctx.db.patch(automation._id, {
-			isPaused: true,
-			nextRunAt: undefined,
-			scheduledFunctionId: undefined,
-			updatedAt: Date.now(),
-		});
-		await stopAutomationRun(ctx, {
-			automationId: automation._id,
-			runId: automation.activeRunId,
-		});
-	}
-	await deleteAutomationObservedResult(ctx, automation._id);
-	await ctx.db.delete(automation._id);
+	await deleteAutomationDefinition(ctx, automation);
 	await ctx.scheduler.runAfter(0, internal.automations.removeOrphanedRuns, {
 		automationId: automation._id,
 	});
@@ -1176,8 +1183,13 @@ export const reconcileDueAutomations = internalMutation({
 		const now = Date.now();
 		const dueAutomations = await ctx.db
 			.query("automations")
+			// The lower bound excludes rows without a next run (legacy completed
+			// definitions), which would otherwise fill every batch.
 			.withIndex("by_isPaused_and_nextRunAt", (q) =>
-				q.eq("isPaused", false).lt("nextRunAt", now + 1),
+				q
+					.eq("isPaused", false)
+					.gt("nextRunAt", 0)
+					.lt("nextRunAt", now + 1),
 			)
 			.take(MAX_DUE_AUTOMATIONS);
 		let scheduledCount = 0;
@@ -1195,19 +1207,9 @@ export const reconcileDueAutomations = internalMutation({
 				continue;
 			}
 
-			const scheduledFunctionId = await ctx.scheduler.runAfter(
-				0,
-				internal.automations.startScheduledRun,
-				{
-					automationId: automation._id,
-					scheduledFor: automation.nextRunAt ?? now,
-				},
-			);
-			await ctx.db.patch(automation._id, {
-				scheduledFunctionId,
-				updatedAt: now,
-			});
-			scheduledCount += 1;
+			if (await reregisterDueAutomationRun(ctx, automation, now)) {
+				scheduledCount += 1;
+			}
 		}
 
 		return { scheduledCount };

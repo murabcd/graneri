@@ -8,6 +8,9 @@ Transcription modules own note capture, global dictation, realtime transports, n
 - [[apps/web/src/lib/transcription-auto-stop.ts]]
 - [desktop transcription runtime](../apps/desktop/src/desktop-transcription-runtime.mjs)
 - [desktop transcription session](../apps/desktop/src/desktop-transcription-session.mjs)
+- [desktop transcription lifecycle](../apps/desktop/src/desktop-transcription-lifecycle.mjs)
+- [desktop system-audio attachment](../apps/desktop/src/desktop-transcription-system-audio.mjs)
+- [native audio capture](../apps/desktop/src/native-audio-capture.mjs)
 - [Chrome meeting speaker attribution](../apps/desktop/src/chrome-meeting-speaker-attribution.mjs)
 - [meeting detection](../apps/desktop/src/meeting-detection.mjs)
 
@@ -22,6 +25,22 @@ deduplicated utterance persistence, capture-scope replacement, and system-audio
 mode persistence claims. React effects in `use-note-transcript-session.ts`
 adapt this lifecycle to route scope, Convex repositories, and desktop capture;
 they must not recreate temporal ownership with parallel refs.
+
+Capture start and stop are derived from controller state, never from patch
+events: a capture is active while the scoped session phase is `listening` or
+`reconnecting` (`getTranscriptionCaptureActivity` in
+[[apps/web/src/lib/transcription-session-types.ts]], which also owns the
+`note:` scope-key format). The browser controller
+and the desktop proxy, which only replaces state, therefore share one
+lifecycle. A `stopping` phase is settling: the Convex session and capture
+scope stay owned until `idle` or `failed`, so utterances committed while
+stopping persist before the session completes. Transport reconnects and rollovers must stay in `reconnecting` and
+never publish a transient `idle`; session teardown publishes its settled
+phase (`idle`, `reconnecting`, or `failed`) in the same patch, so one recording maps to one Convex
+transcript session and one auto-stop capture window. Losing system audio never
+changes the capture phase. System-audio attachment is single-flight per
+lifecycle operation and reports `connected` only after its transport is owned.
+Note generation releases capture identity only when no newer capture is live.
 
 ## Stored transcript loading
 
@@ -41,6 +60,25 @@ replace the local draft. Completed history remains demand-loaded, while live
 capture continues to render its local latest tail. Copy stays disabled until
 all visible history pages are loaded; note generation requests the complete
 canonical text server-side and never treats a renderer page as the full source.
+
+## Transcript session lifecycle
+
+Server-side guards keep a transcript session moving only forward, with one active capture per note and a sweep for abandoned captures.
+
+[[convex/transcriptSessionLifecycle.ts]] owns the session lifecycle model
+(transition guards, the finalizer, and the stale-session batch) behind the
+public functions in [[convex/transcriptSessions.ts]]. Utterances append
+only while a session is `capturing` or `stopping`; a terminal session rejects
+them with `TRANSCRIPT_SESSION_NOT_ACTIVE`, and late system-audio mode claims are
+ignored. Completion, generation from a stopping session, a newer start for the
+same note, and the stale-session sweep all end a session through one finalizer
+that freezes the canonical transcript document from its utterances. Starting a
+session finishes any earlier active session of that note. Refinement applies
+only to finished sessions, moves `idle → running → completed | failed` (and
+back to `running` for a retry), and records an error only when failed. The
+half-hourly `finalizeStaleSessions` cron completes captures with no update for
+six hours and stops that have not finished within an hour, keeping their
+utterances.
 
 ## Desktop-only live transcription
 
@@ -97,6 +135,11 @@ recovery is bounded to three reconnect attempts with 750 ms, 1.5 s, and 3 s
 backoff. Each attempt must request a fresh short-lived secret. Electron must
 never call OpenAI with a long-lived API
 key or embed that key in a build.
+Dictation is one explicit lifecycle: `idle`, `recording`, `transcribing`, and
+`failed`. A new recording starts only from `idle` or `failed`, so an earlier
+transcription never pastes or repaints the overlay over a live recording. The
+error overlay's Retry replays exactly the action that failed, and closing the
+error discards it.
 While a dictation capture is active, Electron owns a temporary global Escape
 shortcut that cancels capture and discards buffered audio without transcribing
 or pasting it. The idle dictation bar is suppressed when dictation hotkeys are
@@ -123,11 +166,63 @@ One runtime owns speaker transport state, transcript projection, ordered turns, 
 `desktop-transcription-runtime.mjs` owns per-speaker transport state, live
 transcript projection, ordered turn emission, interrupted-tail salvage, and the
 initial renderer session shape. `desktop-transcription-session.mjs` owns the
-recording session's start, stop, system-audio attachment, rollover, and bounded
-reconnect ordering. Electron `main.mjs` supplies native capture, permissions,
-transport, diagnostics, and IPC state publishing to that session; it must not
-maintain a second lifecycle state machine or interpret realtime transport
-events itself.
+recording session's start, stop, rollover, and bounded reconnect ordering,
+delegating operation ids, start/teardown serialization, and the reconnect timer
+to `desktop-transcription-lifecycle.mjs`, and single-flight `them` attachment
+with its bounded automatic retry to `desktop-transcription-system-audio.mjs`.
+Electron `main.mjs` supplies native capture, permissions, transport,
+diagnostics, and IPC state publishing to that session; it must not maintain a
+second lifecycle state machine or interpret realtime transport events itself.
+
+## Desktop recording lifecycle operations
+
+Every desktop start, stop, and interruption recovery claims one lifecycle operation, and only the current operation may act.
+
+The lifecycle module claims a new operation id synchronously for each start,
+stop, and microphone-interruption recovery. Reconnect timers are armed in one
+place, which clears any earlier timer and restarts only while the arming
+operation is still current, so a stop can never be overtaken by a stale
+reconnect. Each connected speaker records the operation that connected it, and
+a transport interruption is ignored unless that speaker belongs to the current
+operation. Starts are serialized: a manual start during an in-flight reconnect
+joins it, and a superseded start finishes unwinding before the next start
+touches capture. Teardown never publishes a phase; a microphone interruption or
+rollover publishes `reconnecting` before teardown and stays there until the
+restart reaches `listening`, so the renderer never sees `idle` mid-recording. A
+system-audio interruption only detaches that lane and never changes the phase.
+Only a real stop or terminal failure leaves the recording; a terminal failure
+also clears the correlation id and releases the power-save blocker, and a
+default stop of a failed session keeps `failed` until the error is reset.
+
+The realtime transport session moves `open` to `flushing` to `closing`, or
+`open` to `failed` when the start never completed. A stop leaves `open`
+synchronously and detaches capture before flushing final audio, so capture
+`stopped` events and socket closes during the flush are part of the stop rather
+than interruptions.
+
+## Native capture ownership
+
+Each live native capture has one owner; only that owner stops it, and other consumers share the running stream.
+
+`native-audio-capture.mjs` records which consumer (`transcription`,
+`dictation`, `renderer`, or `permissionProbe`) started each live standalone
+microphone or system-audio helper; one helper factory serves both sources. The
+paired combined helper is only ever started by transcription, so it is always
+transcription-owned. A non-owner start shares the live stream and
+receives its sample rate; a non-owner stop is a no-op, and only app shutdown may
+stop a capture without naming an owner. Transcription always takes the capture
+over because it needs the paired combined helper, so a dictation recording that
+owned the microphone ends with what it captured when it observes `stopped`.
+Dictation during a meeting recording therefore taps the meeting's microphone
+lane instead of killing it. Releasing system audio from the combined helper only
+detaches that stream; the helper keeps feeding the microphone lane, and a later
+system-audio start re-attaches it without restarting the helper. A capture start
+that a newer request supersedes settles with `NativeAudioCaptureSupersededError`
+instead of hanging, and callers treat it as a cancellation.
+Chunks captured before a realtime transport subscribes are buffered only while
+no transport is subscribed to that source, cleared when the source stops, aged
+out after 5 seconds, and replayed only to transport subscribers, never to
+dictation or other taps.
 
 ## Chrome meeting named speakers
 

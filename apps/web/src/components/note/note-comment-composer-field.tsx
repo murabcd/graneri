@@ -13,7 +13,7 @@ import {
 	PopoverTrigger,
 } from "@workspace/ui/components/popover";
 import { cn } from "cn";
-import { ArrowUp, LoaderCircle, Smile } from "lucide-react";
+import { ArrowUp, Smile } from "lucide-react";
 import * as React from "react";
 import { EmojiPickerEntry } from "@/components/emoji-picker/emoji-picker-entry";
 
@@ -26,7 +26,6 @@ export function NoteCommentComposerField({
 	onSubmit,
 	shouldFocusOnMount = false,
 	variant,
-	isSubmitting,
 	ariaLabel,
 	sendAriaLabel,
 	placeholder,
@@ -36,7 +35,6 @@ export function NoteCommentComposerField({
 	onSubmit: () => void;
 	shouldFocusOnMount?: boolean;
 	variant: "single-line" | "auto-grow";
-	isSubmitting: boolean;
 	ariaLabel: string;
 	sendAriaLabel: string;
 	placeholder: string;
@@ -52,7 +50,7 @@ export function NoteCommentComposerField({
 	const [isMultiline, setIsMultiline] = React.useState(false);
 	const [emojiPickerOpen, setEmojiPickerOpen] = React.useState(false);
 	const isAutoGrowing = variant === "auto-grow";
-	const canSubmit = !isSubmitting && value.trim().length > 0;
+	const canSubmit = value.trim().length > 0;
 
 	React.useEffect(() => {
 		const compactText = compactTextRef.current;
@@ -192,7 +190,6 @@ export function NoteCommentComposerField({
 								variant="ghost"
 								size="icon-xs"
 								aria-label="Add emoji"
-								disabled={isSubmitting}
 							>
 								<Smile aria-hidden="true" className="size-4" />
 							</InputGroupButton>
@@ -222,11 +219,7 @@ export function NoteCommentComposerField({
 						onClick={submit}
 						aria-disabled={!canSubmit}
 					>
-						{isSubmitting ? (
-							<LoaderCircle className="size-4 animate-spin" />
-						) : (
-							<ArrowUp className="size-4" />
-						)}
+						<ArrowUp className="size-4" />
 					</InputGroupButton>
 				</InputGroupAddon>
 			</InputGroup>

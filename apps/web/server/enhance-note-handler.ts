@@ -12,11 +12,14 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import { parseTranscriptionLanguageInput } from "../src/lib/transcription-languages.js";
 import { admitHostedOpenAiRequest } from "./hosted-openai-admission.js";
-import { readJsonBody, sendJson } from "./http-utils.js";
+import {
+	failHostedRouteRequest,
+	readHostedRouteJsonBody,
+} from "./hosted-route-response.js";
+import { sendJson } from "./http-utils.js";
 import {
 	createServerWideEvent,
 	createServerWideEventEmitter,
-	recordServerError,
 } from "./server-logger.js";
 
 type EnhanceNoteRequestBody = {
@@ -68,20 +71,14 @@ export const handleEnhanceNoteRequest = async (
 		return;
 	}
 
-	let requestBody: EnhanceNoteRequestBody;
-	try {
-		requestBody = await readJsonBody<EnhanceNoteRequestBody>(request);
-	} catch (error) {
-		recordServerError({
-			error,
-			event: wideEvent,
-			operation: "request_parse",
-		});
-		wideEvent.outcome = "error";
-		wideEvent.status_code = 400;
-		wideEvent.error_code = "request_parse_failed";
-		emitWideEvent("error");
-		throw error;
+	const requestBody = await readHostedRouteJsonBody<EnhanceNoteRequestBody>({
+		emit: () => emitWideEvent("error"),
+		event: wideEvent,
+		request,
+		response,
+	});
+	if (!requestBody.ok) {
+		return;
 	}
 
 	const {
@@ -90,7 +87,7 @@ export const handleEnhanceNoteRequest = async (
 		transcript = "",
 		noteText = "",
 		transcriptionLanguage: rawTranscriptionLanguage,
-	} = requestBody;
+	} = requestBody.body;
 	let transcriptionLanguage: string | null;
 	try {
 		transcriptionLanguage = parseTranscriptionLanguageInput(
@@ -154,16 +151,15 @@ export const handleEnhanceNoteRequest = async (
 		});
 		output = structuredNoteSchema.parse(result.output);
 	} catch (error) {
-		recordServerError({
+		failHostedRouteRequest({
+			emit: () => emitWideEvent("error"),
 			error,
+			errorCode: "note_generation_failed",
 			event: wideEvent,
 			operation: "note_generation",
+			response,
 		});
-		wideEvent.outcome = "error";
-		wideEvent.status_code = 500;
-		wideEvent.error_code = "note_generation_failed";
-		emitWideEvent("error");
-		throw error;
+		return;
 	}
 
 	wideEvent.outcome = "success";

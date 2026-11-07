@@ -64,13 +64,6 @@ export function CalendarPage({
 		updateCalendar,
 		updateEvent,
 	} = useCalendarAgendaSession(accountId);
-	const [calendarFilter, setCalendarFilter] = React.useState<{
-		excludedCalendarIds: Set<string>;
-		workspaceId: string | null;
-	}>(() => ({
-		excludedCalendarIds: new Set(),
-		workspaceId: activeWorkspaceId,
-	}));
 	const [newCalendarOpen, setNewCalendarOpen] = React.useState(false);
 	const [calendarToEdit, setCalendarToEdit] =
 		React.useState<CalendarSource | null>(null);
@@ -78,26 +71,38 @@ export function CalendarPage({
 		React.useState<CalendarSource | null>(null);
 	const [eventPanel, setEventPanel] =
 		React.useState<CalendarEventPanelState | null>(null);
+	// Mutations finish after the user may have opened another event; only close
+	// the panel when it still shows the event the mutation targeted.
+	const closeEventPanelFor = React.useCallback(
+		(event: UpcomingCalendarEvent) => {
+			setEventPanel((current) =>
+				current && current.mode !== "new" && current.event.id === event.id
+					? null
+					: current,
+			);
+		},
+		[],
+	);
 	const handleUpdateEvent = React.useCallback(
 		async (event: UpcomingCalendarEvent, update: CalendarEventCreation) => {
 			await updateEvent(event, update);
-			setEventPanel(null);
+			closeEventPanelFor(event);
 		},
-		[updateEvent],
+		[closeEventPanelFor, updateEvent],
 	);
 	const handleDeleteEvent = React.useCallback(
 		async (event: UpcomingCalendarEvent) => {
 			await deleteEvent(event);
-			setEventPanel(null);
+			closeEventPanelFor(event);
 		},
-		[deleteEvent],
+		[closeEventPanelFor, deleteEvent],
 	);
 	const handleRemoveEvent = React.useCallback(
 		async (event: UpcomingCalendarEvent) => {
 			await removeEvent(event);
-			setEventPanel(null);
+			closeEventPanelFor(event);
 		},
-		[removeEvent],
+		[closeEventPanelFor, removeEvent],
 	);
 
 	React.useEffect(() => {
@@ -111,48 +116,14 @@ export function CalendarPage({
 			window.removeEventListener(OPEN_NEW_CALENDAR_EVENT, toggleNewEventSheet);
 	}, []);
 
-	const excludedCalendarIds =
-		calendarFilter.workspaceId === activeWorkspaceId
-			? calendarFilter.excludedCalendarIds
-			: null;
-	const selectedCalendarIds = React.useMemo(() => {
-		const selectedIds = new Set<string>();
-		for (const calendar of state.calendars) {
-			if (!excludedCalendarIds?.has(calendar.id)) {
-				selectedIds.add(calendar.id);
-			}
-		}
-		return selectedIds;
-	}, [excludedCalendarIds, state.calendars]);
-	const filteredEvents = React.useMemo(
-		() => filterCalendarEvents(state.events, selectedCalendarIds),
-		[selectedCalendarIds, state.events],
-	);
-	const deferredFilteredEvents = React.useDeferredValue(filteredEvents);
-	const isAgendaRenderPending = deferredFilteredEvents !== filteredEvents;
-	const calendarProviders = React.useMemo(() => {
-		const connectedProviders = new Set(
-			state.calendars.map((calendar) => calendar.provider),
-		);
-		const providerNames: Record<CalendarProvider, string> = {
-			google: "Google Calendar",
-			yandex: "Yandex Calendar",
-		};
-
-		return (["google", "yandex"] as const)
-			.filter((provider) => connectedProviders.has(provider))
-			.map(
-				(provider) =>
-					({
-						id: provider,
-						name: providerNames[provider],
-					}) satisfies CalendarProviderOption,
-			);
-	}, [state.calendars]);
-	const defaultCalendarId =
-		selectedCalendarIds.size === 1
-			? (selectedCalendarIds.values().next().value ?? null)
-			: null;
+	const {
+		deferredFilteredEvents,
+		isAgendaRenderPending,
+		calendarProviders,
+		defaultCalendarId,
+		selectedCalendarIds,
+		toggleCalendar,
+	} = useCalendarSelection({ activeWorkspaceId, state });
 	const handleEventClick = React.useCallback((event: UpcomingCalendarEvent) => {
 		setEventPanel({ event, mode: "details" });
 	}, []);
@@ -177,29 +148,6 @@ export function CalendarPage({
 			}
 		},
 		[setDefaultCalendar],
-	);
-	const toggleCalendar = React.useCallback(
-		(calendarId: string) => {
-			setCalendarFilter((current) => {
-				const currentExcludedCalendarIds =
-					current.workspaceId === activeWorkspaceId
-						? current.excludedCalendarIds
-						: new Set<string>();
-				const excludedCalendarIds = currentExcludedCalendarIds.has(calendarId)
-					? new Set(
-							[...currentExcludedCalendarIds].filter(
-								(excludedId) => excludedId !== calendarId,
-							),
-						)
-					: new Set([...currentExcludedCalendarIds, calendarId]);
-
-				return {
-					excludedCalendarIds,
-					workspaceId: activeWorkspaceId,
-				};
-			});
-		},
-		[activeWorkspaceId],
 	);
 	const eventSheet = (
 		<CalendarEventSheet
@@ -325,6 +273,95 @@ export function CalendarPage({
 			{calendarManagementDialogs}
 		</CalendarPageLayout>
 	);
+}
+
+function useCalendarSelection({
+	activeWorkspaceId,
+	state,
+}: Pick<
+	ReturnType<typeof useCalendarAgendaSession>,
+	"activeWorkspaceId" | "state"
+>) {
+	const [calendarFilter, setCalendarFilter] = React.useState<{
+		excludedCalendarIds: Set<string>;
+		workspaceId: string | null;
+	}>(() => ({
+		excludedCalendarIds: new Set(),
+		workspaceId: activeWorkspaceId,
+	}));
+	const excludedCalendarIds =
+		calendarFilter.workspaceId === activeWorkspaceId
+			? calendarFilter.excludedCalendarIds
+			: null;
+	const selectedCalendarIds = React.useMemo(() => {
+		const selectedIds = new Set<string>();
+		for (const calendar of state.calendars) {
+			if (!excludedCalendarIds?.has(calendar.id)) {
+				selectedIds.add(calendar.id);
+			}
+		}
+		return selectedIds;
+	}, [excludedCalendarIds, state.calendars]);
+	const filteredEvents = React.useMemo(
+		() => filterCalendarEvents(state.events, selectedCalendarIds),
+		[selectedCalendarIds, state.events],
+	);
+	const deferredFilteredEvents = React.useDeferredValue(filteredEvents);
+	const isAgendaRenderPending = deferredFilteredEvents !== filteredEvents;
+	const calendarProviders = React.useMemo(() => {
+		const connectedProviders = new Set(
+			state.calendars.map((calendar) => calendar.provider),
+		);
+		const providerNames: Record<CalendarProvider, string> = {
+			google: "Google Calendar",
+			yandex: "Yandex Calendar",
+		};
+
+		return (["google", "yandex"] as const)
+			.filter((provider) => connectedProviders.has(provider))
+			.map(
+				(provider) =>
+					({
+						id: provider,
+						name: providerNames[provider],
+					}) satisfies CalendarProviderOption,
+			);
+	}, [state.calendars]);
+	const defaultCalendarId =
+		selectedCalendarIds.size === 1
+			? (selectedCalendarIds.values().next().value ?? null)
+			: null;
+	const toggleCalendar = React.useCallback(
+		(calendarId: string) => {
+			setCalendarFilter((current) => {
+				const currentExcludedCalendarIds =
+					current.workspaceId === activeWorkspaceId
+						? current.excludedCalendarIds
+						: new Set<string>();
+				const excludedCalendarIds = currentExcludedCalendarIds.has(calendarId)
+					? new Set(
+							[...currentExcludedCalendarIds].filter(
+								(excludedId) => excludedId !== calendarId,
+							),
+						)
+					: new Set([...currentExcludedCalendarIds, calendarId]);
+
+				return {
+					excludedCalendarIds,
+					workspaceId: activeWorkspaceId,
+				};
+			});
+		},
+		[activeWorkspaceId],
+	);
+	return {
+		deferredFilteredEvents,
+		isAgendaRenderPending,
+		calendarProviders,
+		defaultCalendarId,
+		selectedCalendarIds,
+		toggleCalendar,
+	};
 }
 
 function CalendarPageLayout({

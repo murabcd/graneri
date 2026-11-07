@@ -1,6 +1,7 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
+import type { OAuthTokenRefreshOutcome } from "./oauthTokenRefresh";
 import schema from "./schema";
 import { modules } from "./test.setup";
 
@@ -193,5 +194,115 @@ test("MCP OAuth upsert preserves an existing optional client secret", async () =
 		token: "new-access-token",
 		oauthRefreshToken: "new-refresh-token",
 		tokenExpiresAt: 3_000,
+	});
+});
+
+const insertZoomOAuthConnection = async (
+	t: Awaited<ReturnType<typeof createWorkspace>>["t"],
+	workspaceId: Awaited<ReturnType<typeof createWorkspace>>["workspaceId"],
+) =>
+	await t.run((ctx) =>
+		ctx.db.insert("appConnections", {
+			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+			workspaceId,
+			provider: "zoom",
+			status: "connected",
+			displayName: "Zoom",
+			baseUrl: "https://mcp.zoom.us/mcp/zoom/streamable",
+			token: "access-0",
+			accountId: "client-id",
+			oauthClientSecret: "client-secret",
+			oauthRefreshToken: "refresh-0",
+			tokenExpiresAt: 1_000,
+			createdAt: 1_000,
+			updatedAt: 1_000,
+		}),
+	);
+
+test("a late OAuth refresh of a rotated refresh token cannot overwrite newer tokens", async () => {
+	const { t, workspaceId } = await createWorkspace();
+	const connectionId = await insertZoomOAuthConnection(t, workspaceId);
+	const commit = (
+		exchangedRefreshToken: string,
+		outcome: OAuthTokenRefreshOutcome,
+	) =>
+		t.mutation(internal.appConnections.commitOAuthTokenRefresh, {
+			connectionId,
+			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+			workspaceId,
+			provider: "zoom",
+			exchangedRefreshToken,
+			outcome,
+		});
+
+	await expect(
+		commit("refresh-0", {
+			kind: "refreshed",
+			oauthAccessToken: "access-a",
+			oauthRefreshToken: "refresh-a",
+			tokenExpiresAt: 50_000,
+		}),
+	).resolves.toBe("committed");
+	// A racing refresh of the same, now rotated, token loses in either form.
+	await expect(
+		commit("refresh-0", {
+			kind: "refreshed",
+			oauthAccessToken: "access-b",
+			oauthRefreshToken: "refresh-b",
+			tokenExpiresAt: 60_000,
+		}),
+	).resolves.toBe("superseded");
+	await expect(commit("refresh-0", { kind: "rejected" })).resolves.toBe(
+		"superseded",
+	);
+
+	const connection = await t.run((ctx) => ctx.db.get(connectionId));
+	expect(connection).toMatchObject({
+		status: "connected",
+		token: "access-a",
+		oauthRefreshToken: "refresh-a",
+		tokenExpiresAt: 50_000,
+	});
+});
+
+test("a rejected OAuth refresh marks the connection as needing reauthorization", async () => {
+	const { t, workspaceId } = await createWorkspace();
+	const connectionId = await insertZoomOAuthConnection(t, workspaceId);
+	const args = {
+		connectionId,
+		ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+		workspaceId,
+		provider: "zoom" as const,
+		exchangedRefreshToken: "refresh-0",
+	};
+
+	await t.mutation(internal.appConnections.commitOAuthTokenRefresh, {
+		...args,
+		outcome: { kind: "rejected" },
+	});
+	expect((await t.run((ctx) => ctx.db.get(connectionId)))?.status).toBe(
+		"disconnected",
+	);
+	expect(
+		await t.query(internal.appConnections.getForChatInternal, {
+			ownerTokenIdentifier: ownerIdentity.tokenIdentifier,
+			workspaceId,
+		}),
+	).toEqual([]);
+
+	// The winning exchange of the same token committed after the racing
+	// rejection restores the connection.
+	await t.mutation(internal.appConnections.commitOAuthTokenRefresh, {
+		...args,
+		outcome: {
+			kind: "refreshed",
+			oauthAccessToken: "access-a",
+			oauthRefreshToken: "refresh-a",
+			tokenExpiresAt: 50_000,
+		},
+	});
+	expect(await t.run((ctx) => ctx.db.get(connectionId))).toMatchObject({
+		status: "connected",
+		token: "access-a",
 	});
 });

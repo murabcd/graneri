@@ -6,6 +6,16 @@ import {
 
 const WHITESPACE_RUN_PATTERN = /\s+/u;
 
+const activeTranscriptionPhases = new Set([
+	"starting",
+	"listening",
+	"reconnecting",
+]);
+
+// A phase in which the desktop holds live capture (or is about to resume it).
+export const isActiveTranscriptionPhase = (phase) =>
+	activeTranscriptionPhases.has(phase);
+
 export function createTranscriptRecoveryStatus(overrides = {}) {
 	return {
 		attempt: 0,

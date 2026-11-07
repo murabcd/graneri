@@ -103,9 +103,12 @@ export const createHostedChatStreamBroadcast = () => {
 	const subscribers = new Set();
 	const capacityWaiters = new Set();
 	const replayLog = createReplayLog();
+	// Starting is separate from closing: a session disposed before its stream
+	// starts closes an idle broadcast, and starting it later yields a closed
+	// stream. `open` until the source completes, is closed, or fails.
 	let broadcastStarted = false;
-	let broadcastClosed = false;
-	let broadcastFailed = false;
+	let closure = "open";
+	const isClosed = () => closure !== "open";
 	let activeReader = null;
 
 	const notifyCapacityChanged = () => {
@@ -140,7 +143,7 @@ export const createHostedChatStreamBroadcast = () => {
 		).every(Boolean);
 
 	const waitForBroadcastCapacity = async () => {
-		while (!broadcastClosed && !hasBroadcastCapacity()) {
+		while (!isClosed() && !hasBroadcastCapacity()) {
 			await new Promise((resolve) => {
 				capacityWaiters.add(resolve);
 			});
@@ -148,10 +151,10 @@ export const createHostedChatStreamBroadcast = () => {
 	};
 
 	const complete = () => {
-		if (broadcastClosed) {
+		if (isClosed()) {
 			return;
 		}
-		broadcastClosed = true;
+		closure = "completed";
 		for (const subscriber of subscribers) {
 			if (subscriber.replayIndex >= subscriber.replayChunks.length) {
 				closeSubscriber(subscriber);
@@ -168,12 +171,11 @@ export const createHostedChatStreamBroadcast = () => {
 	};
 
 	const fail = (error) => {
-		if (broadcastClosed) {
+		if (isClosed()) {
 			return;
 		}
 		const reader = activeReader;
-		broadcastClosed = true;
-		broadcastFailed = true;
+		closure = "failed";
 		for (const subscriber of subscribers) {
 			subscriber.controller.error(error);
 			subscriber.closed = true;
@@ -185,7 +187,7 @@ export const createHostedChatStreamBroadcast = () => {
 	};
 
 	const subscribe = (position) => {
-		if (broadcastFailed) {
+		if (closure === "failed") {
 			return { ok: false, reason: "stream_failed" };
 		}
 		if (subscribers.size >= HOSTED_STREAM_MAX_SUBSCRIBERS) {
@@ -215,7 +217,7 @@ export const createHostedChatStreamBroadcast = () => {
 						subscriber.replayIndex += 1;
 					}
 					if (
-						broadcastClosed &&
+						isClosed() &&
 						subscriber.replayIndex >= subscriber.replayChunks.length
 					) {
 						closeSubscriber(subscriber);
@@ -256,7 +258,7 @@ export const createHostedChatStreamBroadcast = () => {
 			try {
 				for (;;) {
 					await waitForBroadcastCapacity();
-					if (broadcastClosed) {
+					if (isClosed()) {
 						return;
 					}
 					const { done, value } = await reader.read();
@@ -265,7 +267,7 @@ export const createHostedChatStreamBroadcast = () => {
 						return;
 					}
 					await waitForBroadcastCapacity();
-					if (broadcastClosed) {
+					if (isClosed()) {
 						return;
 					}
 					publish(value);
@@ -281,7 +283,7 @@ export const createHostedChatStreamBroadcast = () => {
 	return {
 		close,
 		fail,
-		isClosed: () => broadcastClosed,
+		isClosed,
 		start,
 		streamId,
 		subscribe,

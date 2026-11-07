@@ -12,6 +12,11 @@ const stripMarkdownDecoration = (text) =>
 		.replace(MARKDOWN_ORDERED_LIST_PREFIX_PATTERN, "")
 		.trim();
 
+const WHITESPACE_PATTERN = /\s+/g;
+
+const normalizeSectionTitle = (title) =>
+	title.trim().replace(WHITESPACE_PATTERN, " ").toLocaleLowerCase();
+
 const getTemplateSectionTitles = (template) =>
 	template.sections
 		.map((section) => section.title?.trim() ?? "")
@@ -107,9 +112,19 @@ export const validateTemplateStream = ({ template, parsed }) => {
 		return `Missing template sections in template rewrite: ${parsed.missingHeadings.join(", ")}.`;
 	}
 
-	if (
-		parsed.headingOrder.length !== getTemplateSectionTitles(template).length
-	) {
+	// Headings map to template sections by position because they may be
+	// translated. A heading that names a different template section verbatim
+	// is detectably out of order.
+	const normalizedTitles = getTemplateSectionTitles(template).map(
+		normalizeSectionTitle,
+	);
+	const isOutOfOrder = parsed.headingOrder.some((heading, index) => {
+		const matchedIndex = normalizedTitles.indexOf(
+			normalizeSectionTitle(heading),
+		);
+		return matchedIndex !== -1 && matchedIndex !== index;
+	});
+	if (isOutOfOrder) {
 		return "Template rewrite returned sections out of order.";
 	}
 

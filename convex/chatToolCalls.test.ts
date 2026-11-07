@@ -191,6 +191,27 @@ test("active stream tool calls persist lifecycle for the current stream", async 
 		JSON.stringify({ result: "found" }),
 	);
 
+	// Terminal calls are final: a retried start or a conflicting ending neither
+	// changes the call nor emits another lifecycle event.
+	const toolCallTarget = {
+		workspaceId,
+		chatId: "chat-tools",
+		runId: run._id,
+		assistantMessageId: run.assistantMessageId,
+		toolCallId: "tool-call-1",
+	};
+	const restartedToolCall = await asOwner.mutation(
+		api.chatToolCalls.startActiveStreamToolCall,
+		{ ...toolCallTarget, toolName: "search" },
+	);
+	const refailedToolCall = await asOwner.mutation(
+		api.chatToolCalls.finishActiveStreamToolCall,
+		{ ...toolCallTarget, status: "failed", errorText: "Late failure" },
+	);
+	expect(restartedToolCall.status).toBe("completed");
+	expect(refailedToolCall.status).toBe("completed");
+	expect(refailedToolCall.errorText).toBeUndefined();
+
 	const storedToolCalls = await t.run(async (ctx) =>
 		ctx.db
 			.query("chatToolCalls")

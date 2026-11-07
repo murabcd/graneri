@@ -57,25 +57,39 @@ export const useUnconfirmedChatSubmissionOwner = ({
 		? getUnconfirmedChatSubmissionScope({ chatId, workspaceId })
 		: null;
 	const submissions = useUnconfirmedChatSubmissions(scope);
-	// Stored submissions whose send is still in flight in this tab. They are
-	// pending, not unconfirmed: no error or Retry until their send settles.
-	const [inFlightIds, setInFlightIds] = React.useState<ReadonlySet<string>>(
-		() => new Set(),
-	);
+	// Stored submissions whose send is still in flight in this tab, counted by
+	// holder: a send and the Retry batch around it each hold the id. They are
+	// pending, not unconfirmed: no error or Retry until every holder settles.
+	const [inFlightHolds, setInFlightHolds] = React.useState<
+		ReadonlyMap<string, number>
+	>(() => new Map());
+	const holdInFlight = React.useCallback((ids: readonly string[]) => {
+		setInFlightHolds((current) => {
+			const next = new Map(current);
+			for (const id of ids) next.set(id, (next.get(id) ?? 0) + 1);
+			return next;
+		});
+		return () =>
+			setInFlightHolds((current) => {
+				const next = new Map(current);
+				for (const id of ids) {
+					const count = (next.get(id) ?? 0) - 1;
+					if (count > 0) next.set(id, count);
+					else next.delete(id);
+				}
+				return next;
+			});
+	}, []);
 	const sendInFlight = React.useCallback(
 		async (messageId: string, send: () => Promise<ChatSendOutcome>) => {
-			setInFlightIds((ids) => new Set(ids).add(messageId));
+			const release = holdInFlight([messageId]);
 			try {
 				return await send();
 			} finally {
-				setInFlightIds((ids) => {
-					const next = new Set(ids);
-					next.delete(messageId);
-					return next;
-				});
+				release();
 			}
 		},
-		[],
+		[holdInFlight],
 	);
 	const savedIds = React.useMemo(
 		() => new Set(persistedMessages.map((message) => message.id)),
@@ -166,10 +180,10 @@ export const useUnconfirmedChatSubmissionOwner = ({
 		() =>
 			submissions.filter(
 				(submission) =>
-					!inFlightIds.has(submission.input.messageId) &&
+					!inFlightHolds.has(submission.input.messageId) &&
 					!savedIds.has(submission.input.messageId),
 			),
-		[inFlightIds, savedIds, submissions],
+		[inFlightHolds, savedIds, submissions],
 	);
 
 	// Retry sends every unconfirmed submission again, oldest first, each as a
@@ -184,8 +198,9 @@ export const useUnconfirmedChatSubmissionOwner = ({
 			const batch = unconfirmedSubmissions;
 			if (!scope || batch.length === 0 || resubmittingRef.current) return;
 			resubmittingRef.current = true;
-			const ids = batch.map((submission) => submission.input.messageId);
-			setInFlightIds((current) => new Set([...current, ...ids]));
+			const release = holdInFlight(
+				batch.map((submission) => submission.input.messageId),
+			);
 			const holdBack = new AbortController();
 			const outcomes = await Promise.allSettled(
 				batch.map(async (submission) => {
@@ -201,16 +216,18 @@ export const useUnconfirmedChatSubmissionOwner = ({
 					}
 				}),
 			);
-			setInFlightIds((current) => {
-				const next = new Set(current);
-				for (const id of ids) next.delete(id);
-				return next;
-			});
+			release();
 			resubmittingRef.current = false;
 			const failure = outcomes.find((outcome) => outcome.status === "rejected");
 			if (failure) throw failure.reason;
 		},
-		[resendMessage, scope, trackSubmission, unconfirmedSubmissions],
+		[
+			holdInFlight,
+			resendMessage,
+			scope,
+			trackSubmission,
+			unconfirmedSubmissions,
+		],
 	);
 
 	return {

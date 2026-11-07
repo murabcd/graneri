@@ -5,7 +5,8 @@ import {
 	normalizeTranscriptionLanguage,
 } from "@workspace/ai/transcription";
 import { admitHostedOpenAiRequest } from "./hosted-openai-admission.js";
-import { readJsonBody, sendJson } from "./http-utils.js";
+import { readHostedRouteJsonBody } from "./hosted-route-response.js";
+import { sendJson } from "./http-utils.js";
 import { requestOpenAiRealtimeClientSecret } from "./openai-realtime-session-client.js";
 import { createServerWideEvent, emitServerWideEvent } from "./server-logger.js";
 
@@ -60,12 +61,24 @@ export const handleRealtimeTranscriptionSessionRequest = async (
 		return;
 	}
 
+	const requestBody = await readHostedRouteJsonBody<RealtimeSessionRequestBody>(
+		{
+			emit: () =>
+				emitServerWideEvent({ event: wideEvent, level: "error", startedAt }),
+			event: wideEvent,
+			request,
+			response,
+		},
+	);
+	if (!requestBody.ok) {
+		return;
+	}
 	const {
 		lang,
 		source,
 		speaker: rawSpeaker,
 		transport: rawTransport,
-	} = await readJsonBody<RealtimeSessionRequestBody>(request);
+	} = requestBody.body;
 	const language = normalizeTranscriptionLanguage(trimString(lang));
 	const requestId = randomUUID();
 	const speaker = trimString(rawSpeaker);

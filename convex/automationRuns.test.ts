@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { readAssistantRunJob } from "./assistantRunJobState";
+import { supersedeActiveRunForChat } from "./assistantRunStateMachine";
 import {
 	readAutomationObservedResult,
 	readAutomationRunResultText,
@@ -610,6 +611,85 @@ test("deleting an automation stops its active assistant run", async () => {
 	expect(rows.automation).toBeNull();
 	expect(rows.run?.status).toBe("stopped");
 	expect(rows.assistantRun?.status).toBe("stopped");
+});
+
+const startManualRun = async (fixture: Fixture) => {
+	const automation = await createAutomation(fixture);
+	const started = await fixture.asOwner.mutation(api.automations.runNow, {
+		automationId: automation.id,
+	});
+	if (started.status !== "started") {
+		throw new Error("Expected the automation to start.");
+	}
+	const run = await fixture.t.run(async (ctx) => ctx.db.get(started.runId));
+	if (!run?.assistantRunId) {
+		throw new Error("Expected a linked assistant run.");
+	}
+	return { automation, run, assistantRunId: run.assistantRunId };
+};
+
+const readRunAndDefinition = async (
+	fixture: Fixture,
+	run: { _id: Id<"automationRuns">; automationId: Id<"automations"> },
+) =>
+	await fixture.t.run(async (ctx) => ({
+		run: await ctx.db.get(run._id),
+		automation: await ctx.db.get(run.automationId),
+	}));
+
+test("a waiting automation run settles when its assistant run is superseded", async () => {
+	const fixture = await createFixture();
+	const { run, assistantRunId } = await startManualRun(fixture);
+
+	// The workflow has already returned while the run waits on the user, so
+	// only the assistant lifecycle can report the superseded ending.
+	await fixture.t.run(async (ctx) => {
+		await ctx.db.patch(assistantRunId, { status: "waiting_for_user" });
+		const assistantRun = await ctx.db.get(assistantRunId);
+		if (!assistantRun) {
+			throw new Error("Expected the assistant run.");
+		}
+		await supersedeActiveRunForChat(ctx, assistantRun.chatId);
+	});
+
+	const settled = await readRunAndDefinition(fixture, run);
+	expect(settled.run?.status).toBe("stopped");
+	expect(settled.automation?.activeRunId).toBeUndefined();
+	expect(settled.automation?.nextRunAt).toBeDefined();
+});
+
+test("the stale-run sweep settles a run whose assistant run disappeared", async () => {
+	const fixture = await createFixture();
+	const { run, assistantRunId } = await startManualRun(fixture);
+	await fixture.t.run(async (ctx) => ctx.db.delete(assistantRunId));
+
+	await fixture.t.mutation(internal.automationRuns.reconcileStaleRuns, {});
+	expect((await readRunAndDefinition(fixture, run)).run?.status).toBe(
+		"running",
+	);
+
+	vi.setSystemTime(Date.now() + 31 * 60 * 1000);
+	await fixture.t.mutation(internal.automationRuns.reconcileStaleRuns, {});
+
+	const settled = await readRunAndDefinition(fixture, run);
+	expect(settled.run?.status).toBe("failed");
+	expect(settled.run?.error).toBe("Assistant run was not found.");
+	expect(settled.automation?.activeRunId).toBeUndefined();
+});
+
+test("the stale-run sweep leaves a run that waits on the user", async () => {
+	const fixture = await createFixture();
+	const { run, assistantRunId } = await startManualRun(fixture);
+	await fixture.t.run(async (ctx) =>
+		ctx.db.patch(assistantRunId, { status: "waiting_for_user" }),
+	);
+
+	vi.setSystemTime(Date.now() + 31 * 60 * 1000);
+	await fixture.t.mutation(internal.automationRuns.reconcileStaleRuns, {});
+
+	const pending = await readRunAndDefinition(fixture, run);
+	expect(pending.run?.status).toBe("running");
+	expect(pending.automation?.activeRunId).toBe(run._id);
 });
 
 test("automation durable fields reject oversized inputs", async () => {

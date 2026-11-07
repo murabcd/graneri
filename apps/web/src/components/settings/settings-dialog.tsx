@@ -51,14 +51,7 @@ import {
 import { Switch } from "@workspace/ui/components/switch";
 import { useMutation, useQuery } from "convex/react";
 import { Check, ChevronDown, Copy, ImageUp, LoaderCircle } from "lucide-react";
-import {
-	useCallback,
-	useEffect,
-	useMemo,
-	useReducer,
-	useRef,
-	useState,
-} from "react";
+import { useMemo, useReducer, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AppSourceIcon } from "@/components/app-source-icon";
 import { AppearanceSettings } from "@/components/settings/appearance-settings";
@@ -72,7 +65,10 @@ import {
 	type YandexTrackerConnectionFormState,
 	type YandexTrackerOrgType,
 } from "@/components/settings/connection-settings-state";
-import type { ToolConnection } from "@/components/settings/plugin-connections";
+import {
+	getConnectionInstallation,
+	type ToolConnection,
+} from "@/components/settings/plugin-connections";
 import { PluginConnectionsSection } from "@/components/settings/plugin-connections-section";
 import { PreferencesSettings } from "@/components/settings/preferences-settings";
 import { RemoteMcpDialog } from "@/components/settings/remote-mcp-dialog";
@@ -82,6 +78,7 @@ import { useConnectedAppSettingsSession } from "@/components/settings/use-connec
 import { VoiceSettings } from "@/components/settings/voice-settings";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
 import { useLinkedAccounts } from "@/hooks/use-linked-accounts";
+import { useSeededFormState } from "@/hooks/use-seeded-form-state";
 import { useSettingsImageUpload } from "@/hooks/use-settings-image-upload";
 import { useUserPreferences } from "@/hooks/use-user-preferences";
 import { navigateToAppLocation } from "@/lib/app-navigation";
@@ -106,15 +103,6 @@ import type {
 	SettingsPage,
 	SettingsUser,
 } from "./settings-types";
-
-function useResetStateWhenValueChanges<T>(
-	value: T,
-	resetState: (value: T) => void,
-) {
-	useEffect(() => {
-		resetState(value);
-	}, [resetState, value]);
-}
 
 const SETTINGS_LABEL_CLASSNAME = "text-xs text-muted-foreground";
 const SETTINGS_COLLAPSIBLE_TRIGGER_CLASSNAME =
@@ -689,21 +677,15 @@ const createToolConnections = (
 		iconProvider?: ChatAppSourceProvider;
 		session: ConnectionsSettingsController["remoteMcp"][keyof ConnectionsSettingsController["remoteMcp"]];
 		onDisable: () => Promise<void>;
-		presentation: "plain" | "saving" | "saving-connected-only";
+		presentation: "plain" | "saving";
 	}): ToolConnection => ({
 		...getCapabilitySettings(provider),
 		icon: <AppSourceIcon provider={iconProvider} className="size-5 shrink-0" />,
-		installation:
-			session.connection &&
-			(presentation !== "saving-connected-only" ||
-				session.connection.status === "connected")
-				? {
-						status: "installed",
-						sourceId: session.connection.sourceId,
-						provider,
-						onUninstall: () => void onDisable(),
-					}
-				: { status: "available" },
+		installation: getConnectionInstallation({
+			connection: session.connection,
+			provider,
+			onUninstall: () => void onDisable(),
+		}),
 		...(presentation !== "plain" && {
 			buttonDisabled: session.isSaving || !controller.hasAuthenticatedUser,
 			buttonIcon: session.isSaving ? (
@@ -759,14 +741,11 @@ const createToolConnections = (
 			icon: (
 				<AppSourceIcon provider="yandex-calendar" className="size-5 shrink-0" />
 			),
-			installation: controller.yandexCalendarConnection
-				? {
-						status: "installed",
-						sourceId: controller.yandexCalendarConnection.sourceId,
-						provider: "yandex-calendar",
-						onUninstall: () => void controller.handleDisableYandexCalendar(),
-					}
-				: { status: "available" },
+			installation: getConnectionInstallation({
+				connection: controller.yandexCalendarConnection,
+				provider: "yandex-calendar",
+				onUninstall: () => void controller.handleDisableYandexCalendar(),
+			}),
 			buttonDisabled:
 				!controller.hasAuthenticatedUser ||
 				controller.isSavingYandexCalendarConnection,
@@ -777,14 +756,11 @@ const createToolConnections = (
 			icon: (
 				<AppSourceIcon provider="yandex-tracker" className="size-5 shrink-0" />
 			),
-			installation: controller.yandexTrackerConnection
-				? {
-						status: "installed",
-						sourceId: controller.yandexTrackerConnection.sourceId,
-						provider: "yandex-tracker",
-						onUninstall: () => void controller.handleDisableYandexTracker(),
-					}
-				: { status: "available" },
+			installation: getConnectionInstallation({
+				connection: controller.yandexTrackerConnection,
+				provider: "yandex-tracker",
+				onUninstall: () => void controller.handleDisableYandexTracker(),
+			}),
 			onConfigure: () => controller.handleYandexTrackerDialogOpenChange(true),
 		},
 		createRemoteConnection({
@@ -797,14 +773,11 @@ const createToolConnections = (
 		{
 			...getCapabilitySettings("jira"),
 			icon: <AppSourceIcon provider="jira" className="size-5 shrink-0" />,
-			installation: controller.jiraConnection
-				? {
-						status: "installed",
-						sourceId: controller.jiraConnection.sourceId,
-						provider: "jira",
-						onUninstall: () => void controller.handleDisableJiraSync(),
-					}
-				: { status: "available" },
+			installation: getConnectionInstallation({
+				connection: controller.jiraConnection,
+				provider: "jira",
+				onUninstall: () => void controller.handleDisableJiraSync(),
+			}),
 			onConfigure: () => controller.handleJiraDialogOpenChange(true),
 		},
 		createRemoteConnection({
@@ -841,7 +814,7 @@ const createToolConnections = (
 			provider: "zoom",
 			session: controller.remoteMcp.zoom,
 			onDisable: controller.handleDisableZoom,
-			presentation: "saving-connected-only",
+			presentation: "saving",
 		}),
 	];
 };
@@ -1349,6 +1322,7 @@ function WorkspaceSettings({
 	onSave: () => void;
 }) {
 	const updateWorkspace = useMutation(api.workspaces.update);
+	const workspaceIdentity = workspace ? String(workspace._id) : null;
 	const {
 		clearPendingUpload,
 		isUploading: isUploadingIcon,
@@ -1356,32 +1330,25 @@ function WorkspaceSettings({
 		pendingUpload,
 		previewUrl: iconPreviewUrl,
 		upload,
-	} = useSettingsImageUpload("workspace_icon");
-	const [formState, setFormState] = useReducer(
-		(
-			current: WorkspaceFormState,
-			next:
-				| WorkspaceFormState
-				| ((current: WorkspaceFormState) => WorkspaceFormState),
-		) => (typeof next === "function" ? next(current) : next),
-		workspace,
-		getWorkspaceFormState,
+	} = useSettingsImageUpload("workspace_icon", workspaceIdentity);
+	const workspaceFormBaseline = useMemo(
+		() => getWorkspaceFormState(workspace),
+		[workspace],
 	);
+	const {
+		form: formState,
+		resetForm,
+		setForm: setFormState,
+	} = useSeededFormState({
+		identity: workspaceIdentity,
+		baseline: workspaceFormBaseline,
+	});
 	const [isSaving, setIsSaving] = useReducer(
 		(_current: boolean, next: boolean) => next,
 		false,
 	);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const { name } = formState;
-	const resetWorkspaceFormState = useCallback(
-		(nextWorkspace: typeof workspace) => {
-			void clearPendingUpload();
-			setFormState(getWorkspaceFormState(nextWorkspace));
-		},
-		[clearPendingUpload],
-	);
-
-	useResetStateWhenValueChanges(workspace, resetWorkspaceFormState);
 
 	if (!workspace) {
 		return (
@@ -1414,7 +1381,7 @@ function WorkspaceSettings({
 
 		if (hasChanges) {
 			void clearPendingUpload();
-			setFormState(getWorkspaceFormState(workspace));
+			resetForm();
 		}
 
 		onCancel();
@@ -1906,33 +1873,21 @@ function useManageAccountFormElement({
 		pendingUpload,
 		previewUrl: avatarPreviewUrl,
 		upload,
-	} = useSettingsImageUpload("profile_avatar");
-	const [formState, setFormState] = useState<ProfileFormState>(() =>
-		getProfileFormState({
-			user,
-			userPreferences: null,
-		}),
-	);
-	const [isSavingPreferences, setIsSavingPreferences] = useState(false);
-	const fileInputRef = useRef<HTMLInputElement>(null);
-	const profileFormSource = useMemo(
-		() => [user, userPreferences] as const,
+	} = useSettingsImageUpload("profile_avatar", user.email);
+	const profileFormBaseline = useMemo(
+		() => getProfileFormState({ user, userPreferences }),
 		[user, userPreferences],
 	);
-	const resetProfileFormState = useCallback(
-		([nextUser, nextUserPreferences]: typeof profileFormSource) => {
-			void clearPendingUpload();
-			setFormState(
-				getProfileFormState({
-					user: nextUser,
-					userPreferences: nextUserPreferences,
-				}),
-			);
-		},
-		[clearPendingUpload],
-	);
-
-	useResetStateWhenValueChanges(profileFormSource, resetProfileFormState);
+	const {
+		form: formState,
+		resetForm,
+		setForm: setFormState,
+	} = useSeededFormState({
+		identity: user.email,
+		baseline: profileFormBaseline,
+	});
+	const [isSavingPreferences, setIsSavingPreferences] = useState(false);
+	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	const formChanges = getProfileFormChanges({
 		formState,
@@ -1958,12 +1913,7 @@ function useManageAccountFormElement({
 
 		if (hasChanges) {
 			void clearPendingUpload();
-			setFormState(
-				getProfileFormState({
-					user,
-					userPreferences,
-				}),
-			);
+			resetForm();
 		}
 
 		onCancel();

@@ -137,6 +137,57 @@ const saveToolCall = async (
 	return { id, contentId };
 };
 
+/**
+ * The single tool-call lifecycle transition shared by run snapshots and the
+ * active-stream client. A call is created pending (emitting `tool.started`
+ * once), may refresh its input while pending, and ends exactly once in a
+ * terminal status (emitting `tool.completed` once). Terminal calls are final:
+ * later starts or endings, including retried ones, leave them unchanged.
+ */
+const recordToolCall = async (
+	ctx: MutationCtx,
+	run: Doc<"assistantRuns">,
+	data: ToolCallInput,
+	existing: Doc<"chatToolCalls"> | null,
+) => {
+	if (existing && existing.status !== "pending") {
+		return existing._id;
+	}
+	const previous = existing
+		? await readChatToolContent(ctx, existing.contentId)
+		: null;
+	if (
+		existing?.status === data.status &&
+		(data.inputJson === undefined || data.inputJson === previous?.inputJson)
+	) {
+		return existing._id;
+	}
+	const saved = await saveToolCall(
+		ctx,
+		run,
+		{ ...data, inputJson: data.inputJson ?? previous?.inputJson },
+		existing,
+	);
+	if (!existing) {
+		await appendAssistantRunEvent(ctx, run, {
+			type: "tool.started",
+			toolCallId: data.toolCallId,
+			toolName: data.toolName,
+			contentId: saved.contentId,
+		});
+	}
+	if (data.status !== "pending") {
+		await appendAssistantRunEvent(ctx, run, {
+			type: "tool.completed",
+			toolCallId: data.toolCallId,
+			status: data.status,
+			contentId: saved.contentId,
+			errorText: data.errorText,
+		});
+	}
+	return saved.id;
+};
+
 export const syncAssistantRunToolCalls = async (
 	ctx: MutationCtx,
 	run: Doc<"assistantRuns">,
@@ -148,53 +199,19 @@ export const syncAssistantRunToolCalls = async (
 		const part = result.data;
 		const toolName = getSnapshotToolName(part);
 		if (!toolName) continue;
-		const status = getSnapshotToolStatus(part.state);
-		const toolCallId = part.toolCallId;
-		const inputJson = stringifyPayload(part.input);
-		const outputJson = stringifyPayload(part.output);
-		const errorText = getNonEmptyString(part.errorText) ?? undefined;
-		const existing = await getToolCallByRunIdAndToolCallId(
-			ctx,
-			run._id,
-			toolCallId,
-		);
-		if (existing && existing.status !== "pending") continue;
-		const previous = existing
-			? await readChatToolContent(ctx, existing.contentId)
-			: null;
-		if (
-			existing?.status === status &&
-			(inputJson === undefined || inputJson === previous?.inputJson)
-		)
-			continue;
-		const saved = await saveToolCall(
+		await recordToolCall(
 			ctx,
 			run,
 			{
-				toolCallId,
+				toolCallId: part.toolCallId,
 				toolName,
-				status,
-				inputJson: inputJson ?? previous?.inputJson,
-				outputJson,
-				errorText,
+				status: getSnapshotToolStatus(part.state),
+				inputJson: stringifyPayload(part.input),
+				outputJson: stringifyPayload(part.output),
+				errorText: getNonEmptyString(part.errorText) ?? undefined,
 			},
-			existing,
+			await getToolCallByRunIdAndToolCallId(ctx, run._id, part.toolCallId),
 		);
-		if (!existing)
-			await appendAssistantRunEvent(ctx, run, {
-				type: "tool.started",
-				toolCallId,
-				toolName,
-				contentId: saved.contentId,
-			});
-		if (status !== "pending")
-			await appendAssistantRunEvent(ctx, run, {
-				type: "tool.completed",
-				toolCallId,
-				status,
-				contentId: saved.contentId,
-				errorText,
-			});
 	}
 };
 
@@ -266,12 +283,7 @@ export const startActiveStreamToolCall = mutation({
 	returns: chatToolCallValidator,
 	handler: async (ctx, args) => {
 		const { run } = await requireOwnedActiveStream(ctx, args);
-		const existing = await getToolCallByRunIdAndToolCallId(
-			ctx,
-			run._id,
-			args.toolCallId,
-		);
-		const saved = await saveToolCall(
+		const toolCallId = await recordToolCall(
 			ctx,
 			run,
 			{
@@ -280,15 +292,9 @@ export const startActiveStreamToolCall = mutation({
 				status: "pending",
 				inputJson: args.inputJson,
 			},
-			existing,
+			await getToolCallByRunIdAndToolCallId(ctx, run._id, args.toolCallId),
 		);
-		await appendAssistantRunEvent(ctx, run, {
-			type: "tool.started",
-			toolCallId: args.toolCallId,
-			toolName: args.toolName,
-			contentId: saved.contentId,
-		});
-		return await requireToolCall(ctx, saved.id);
+		return await requireToolCall(ctx, toolCallId);
 	},
 });
 
@@ -323,27 +329,18 @@ export const finishActiveStreamToolCall = mutation({
 			});
 		}
 
-		const previous = await readChatToolContent(ctx, toolCall.contentId);
-		const saved = await saveToolCall(
+		await recordToolCall(
 			ctx,
 			run,
 			{
 				toolCallId: args.toolCallId,
 				toolName: toolCall.toolName,
 				status: args.status,
-				inputJson: previous.inputJson,
 				outputJson: args.outputJson,
 				errorText: args.errorText,
 			},
 			toolCall,
 		);
-		await appendAssistantRunEvent(ctx, run, {
-			type: "tool.completed",
-			toolCallId: args.toolCallId,
-			status: args.status,
-			contentId: saved.contentId,
-			errorText: args.errorText,
-		});
 
 		return await requireToolCall(ctx, toolCall._id);
 	},

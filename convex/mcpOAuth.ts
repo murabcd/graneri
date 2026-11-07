@@ -9,8 +9,15 @@ import { validateRemoteMcpConnection } from "@workspace/ai/remote-mcp-tools";
 import { internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
 import { oauthCallbackHtmlResponse } from "./oauthCallbackHtml";
+import {
+	type OAuthAuthorizationServer,
+	OAuthRefreshRejectedError,
+} from "./oauthTokenRefresh";
 
 type McpOAuthProvider = Exclude<McpOAuthConnectionProvider, "zoom">;
+
+/** Network seam for the SDK's discovery and token requests. */
+type McpSdkFetch = NonNullable<Parameters<typeof mcpSdkAuth>[1]["fetchFn"]>;
 
 type McpSdkOAuthClient = {
 	clientId: string;
@@ -100,16 +107,19 @@ export const startMcpSdkOAuth = async ({
 	redirectUri,
 	client,
 	createState,
+	fetchFn,
 }: {
 	baseUrl: string;
 	redirectUri: string;
 	client?: McpSdkOAuthClient;
 	createState: () => string;
+	fetchFn?: McpSdkFetch;
 }) => {
 	prepareMcpSdkAuth();
 	let authorizationUrl: string | undefined;
 	let codeVerifier: string | undefined;
 	let state: string | undefined;
+	let authorizationServer: OAuthAuthorizationServer | undefined;
 	let currentClient = client ?? { clientId: "" };
 
 	const result = await mcpSdkAuth(
@@ -148,10 +158,18 @@ export const startMcpSdkOAuth = async ({
 			saveState: (value) => {
 				state = value;
 			},
+			// The SDK binds code exchange and every later refresh to the
+			// authorization server discovered here (RFC 9207 mix-up defense).
+			saveAuthorizationServerInformation: ({
+				authorizationServerUrl,
+				tokenEndpoint,
+			}) => {
+				authorizationServer = { authorizationServerUrl, tokenEndpoint };
+			},
 			validateResourceURL: async (serverUrl, resource) =>
 				new URL(resource ?? serverUrl),
 		},
-		{ serverUrl: baseUrl },
+		{ serverUrl: baseUrl, fetchFn },
 	);
 
 	if (
@@ -159,6 +177,7 @@ export const startMcpSdkOAuth = async ({
 		!authorizationUrl ||
 		!codeVerifier ||
 		!state ||
+		!authorizationServer ||
 		!currentClient.clientId
 	) {
 		throw new Error("MCP OAuth did not produce an authorization URL.");
@@ -168,26 +187,31 @@ export const startMcpSdkOAuth = async ({
 		authorizationUrl,
 		codeVerifier,
 		state,
+		authorizationServer,
 		client: currentClient,
 	};
 };
 
-const exchangeMcpSdkOAuthCode = async ({
+export const exchangeMcpSdkOAuthCode = async ({
 	baseUrl,
 	redirectUri,
 	client,
+	authorizationServer,
 	code,
 	codeVerifier,
 	state,
 	displayName,
+	fetchFn,
 }: {
 	baseUrl: string;
 	redirectUri: string;
 	client: McpSdkOAuthClient;
+	authorizationServer: OAuthAuthorizationServer;
 	code: string;
 	codeVerifier: string;
 	state: string;
 	displayName: string;
+	fetchFn?: McpSdkFetch;
 }) => {
 	prepareMcpSdkAuth();
 	let oauthTokens: OAuthTokens | undefined;
@@ -208,6 +232,7 @@ const exchangeMcpSdkOAuthCode = async ({
 				return getMcpSdkClientMetadata(redirectUri);
 			},
 			clientInformation: () => toMcpSdkClientInformation(client),
+			authorizationServerInformation: () => authorizationServer,
 			storedState: () => state,
 			validateResourceURL: async (serverUrl, resource) =>
 				new URL(resource ?? serverUrl),
@@ -216,6 +241,7 @@ const exchangeMcpSdkOAuthCode = async ({
 			serverUrl: baseUrl,
 			authorizationCode: code,
 			callbackState: state,
+			fetchFn,
 		},
 	);
 
@@ -226,48 +252,97 @@ const exchangeMcpSdkOAuthCode = async ({
 	return toMcpSdkTokenResult(oauthTokens, displayName, "token exchange");
 };
 
+/**
+ * Refreshes an MCP SDK OAuth connection against the authorization server that
+ * issued its tokens. A definitive rejection (`invalid_grant`, or a revoked
+ * client) throws {@link OAuthRefreshRejectedError}; anything else, including a
+ * server error the SDK swallows into a redirect, is a transient failure.
+ *
+ * Connections stored before the server was persisted cannot be refreshed: the
+ * SDK refuses to send a refresh token to an unverified server. They keep
+ * working until their access token is known to have expired, after which they
+ * need reauthorization.
+ */
 export const refreshMcpSdkOAuthToken = async ({
 	baseUrl,
 	redirectUri,
 	client,
+	authorizationServer,
 	refreshToken,
+	tokenExpiresAt,
 	displayName,
+	fetchFn,
 }: {
 	baseUrl: string;
 	redirectUri: string;
 	client: McpSdkOAuthClient;
+	authorizationServer: OAuthAuthorizationServer | undefined;
 	refreshToken: string;
+	tokenExpiresAt: number | undefined;
 	displayName: string;
+	fetchFn?: McpSdkFetch;
 }) => {
+	if (!authorizationServer) {
+		const message = `${displayName} OAuth connection has no stored authorization server and cannot refresh.`;
+		if (tokenExpiresAt !== undefined && tokenExpiresAt <= Date.now()) {
+			throw new OAuthRefreshRejectedError(message);
+		}
+		throw new Error(message);
+	}
+
 	prepareMcpSdkAuth();
 	let oauthTokens: OAuthTokens | undefined;
+	// The SDK invalidates tokens on `invalid_grant` and all credentials on a
+	// revoked client before retrying; either means reauthorization is required.
+	let credentialsRejected = false;
 
-	const result = await mcpSdkAuth(
-		{
-			tokens: () => ({
-				access_token: "",
-				token_type: "Bearer",
-				refresh_token: refreshToken,
-			}),
-			saveTokens: (tokens) => {
-				oauthTokens = tokens;
+	let result: Awaited<ReturnType<typeof mcpSdkAuth>> | undefined;
+	try {
+		result = await mcpSdkAuth(
+			{
+				tokens: () =>
+					credentialsRejected
+						? undefined
+						: {
+								access_token: "",
+								token_type: "Bearer",
+								refresh_token: refreshToken,
+							},
+				saveTokens: (tokens) => {
+					oauthTokens = tokens;
+				},
+				invalidateCredentials: (scope) => {
+					if (scope === "tokens" || scope === "all") {
+						credentialsRejected = true;
+					}
+				},
+				redirectToAuthorization: () => undefined,
+				saveCodeVerifier: () => undefined,
+				codeVerifier: () => "",
+				get redirectUrl() {
+					return redirectUri;
+				},
+				get clientMetadata() {
+					return getMcpSdkClientMetadata(redirectUri);
+				},
+				clientInformation: () => toMcpSdkClientInformation(client),
+				authorizationServerInformation: () => authorizationServer,
+				validateResourceURL: async (serverUrl, resource) =>
+					new URL(resource ?? serverUrl),
 			},
-			redirectToAuthorization: () => undefined,
-			saveCodeVerifier: () => undefined,
-			codeVerifier: () => "",
-			get redirectUrl() {
-				return redirectUri;
-			},
-			get clientMetadata() {
-				return getMcpSdkClientMetadata(redirectUri);
-			},
-			clientInformation: () => toMcpSdkClientInformation(client),
-			validateResourceURL: async (serverUrl, resource) =>
-				new URL(resource ?? serverUrl),
-		},
-		{ serverUrl: baseUrl },
-	);
+			{ serverUrl: baseUrl, fetchFn },
+		);
+	} catch (error) {
+		if (!credentialsRejected) {
+			throw error;
+		}
+	}
 
+	if (credentialsRejected) {
+		throw new OAuthRefreshRejectedError(
+			`${displayName} OAuth refresh was rejected by the authorization server.`,
+		);
+	}
 	if (result !== "AUTHORIZED") {
 		throw new Error(`${displayName} OAuth refresh failed.`);
 	}
@@ -391,11 +466,44 @@ export const handleMcpOAuthCallbackRequest = async (
 		);
 	}
 
-	if (
-		!pendingState.codeVerifier ||
-		(!isMcpSdkOAuthConnectionProvider(provider) &&
-			!pendingState.oauthTokenEndpoint)
-	) {
+	const {
+		codeVerifier,
+		oauthAuthorizationServer: authorizationServer,
+		oauthTokenEndpoint: tokenEndpoint,
+	} = pendingState;
+	const client = {
+		clientId: pendingState.oauthClientId,
+		...(pendingState.oauthClientSecret && {
+			clientSecret: pendingState.oauthClientSecret,
+		}),
+	};
+	const exchangeCode = !codeVerifier
+		? undefined
+		: isMcpSdkOAuthConnectionProvider(provider)
+			? authorizationServer &&
+				(() =>
+					exchangeMcpSdkOAuthCode({
+						baseUrl: pendingState.baseUrl,
+						redirectUri,
+						client,
+						authorizationServer,
+						code,
+						codeVerifier,
+						state: pendingState.state,
+						displayName,
+					}))
+			: tokenEndpoint &&
+				(() =>
+					exchangeMcpOAuthCode({
+						...client,
+						code,
+						codeVerifier,
+						redirectUri,
+						tokenEndpoint,
+						displayName,
+					}));
+
+	if (!exchangeCode) {
 		return oauthCallbackHtmlResponse(
 			`${displayName} connection failed`,
 			`${displayName} OAuth state is incomplete.`,
@@ -404,45 +512,7 @@ export const handleMcpOAuthCallbackRequest = async (
 	}
 
 	try {
-		const codeVerifier = pendingState.codeVerifier;
-		if (!codeVerifier) {
-			throw new Error(`${displayName} OAuth state is incomplete.`);
-		}
-		const tokenEndpoint = pendingState.oauthTokenEndpoint;
-		const tokens = await (async () => {
-			if (isMcpSdkOAuthConnectionProvider(provider)) {
-				return await exchangeMcpSdkOAuthCode({
-					baseUrl: pendingState.baseUrl,
-					redirectUri,
-					client: {
-						clientId: pendingState.oauthClientId,
-						...(pendingState.oauthClientSecret && {
-							clientSecret: pendingState.oauthClientSecret,
-						}),
-					},
-					code,
-					codeVerifier,
-					state: pendingState.state,
-					displayName,
-				});
-			}
-
-			if (!tokenEndpoint) {
-				throw new Error(`${displayName} OAuth state is incomplete.`);
-			}
-
-			return await exchangeMcpOAuthCode({
-				clientId: pendingState.oauthClientId,
-				...(pendingState.oauthClientSecret && {
-					clientSecret: pendingState.oauthClientSecret,
-				}),
-				code,
-				codeVerifier,
-				redirectUri,
-				tokenEndpoint,
-				displayName,
-			});
-		})();
+		const tokens = await exchangeCode();
 		const env = pendingState.envJson
 			? (JSON.parse(pendingState.envJson) as Record<string, string>)
 			: undefined;
@@ -470,6 +540,9 @@ export const handleMcpOAuthCallbackRequest = async (
 			...(tokens.refreshToken && { oauthRefreshToken: tokens.refreshToken }),
 			...(tokens.expiresIn && {
 				tokenExpiresAt: Date.now() + tokens.expiresIn * 1000,
+			}),
+			...(authorizationServer && {
+				oauthAuthorizationServer: authorizationServer,
 			}),
 		});
 	} catch (connectionError) {

@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import httpx
 
-from src.contracts import UploadTarget
-from src.network import upload_artifact
+from src.contracts import UploadedArtifact, UploadTarget
+from src.network import ArtifactJobClosedError, complete_job, upload_artifact
 
 
 class ArtifactNetworkTest(unittest.TestCase):
@@ -33,6 +33,28 @@ class ArtifactNetworkTest(unittest.TestCase):
                     upload_artifact(target, artifact)
 
             request_mock.assert_called_once()
+
+    def test_closed_job_callback_is_terminal(self) -> None:
+        request = httpx.Request("POST", "https://example.com/callback")
+        response = httpx.Response(409, request=request)
+        output = UploadedArtifact(
+            filename="report.pdf",
+            media_type="application/pdf",
+            sha256="0" * 64,
+            size_bytes=8,
+            storage_id="storage-id",
+        )
+        with patch("src.network.httpx.request", return_value=response) as mock:
+            with self.assertRaises(ArtifactJobClosedError):
+                complete_job(
+                    "https://example.com/callback",
+                    "t" * 32,
+                    "job-id",
+                    [output],
+                    "s" * 32,
+                )
+
+        mock.assert_called_once()
 
 
 if __name__ == "__main__":

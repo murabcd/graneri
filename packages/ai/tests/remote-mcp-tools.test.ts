@@ -143,6 +143,24 @@ describe("remote MCP tool discovery", () => {
 		expect(mcpMocks.listTools).toHaveBeenCalledTimes(1);
 	});
 
+	it("rediscovers the inventory when the connection credentials change", async () => {
+		const connection = {
+			sourceId: "app:test-remote-reconnect",
+			provider: "notion",
+			displayName: "Notion",
+			baseUrl: "https://mcp.example.com",
+			oauthAccessToken: "token-before-reconnect",
+		};
+
+		await buildRemoteMcpTools(connection);
+		await buildRemoteMcpTools({
+			...connection,
+			oauthAccessToken: "token-after-reconnect",
+		});
+
+		expect(mcpMocks.listTools).toHaveBeenCalledTimes(2);
+	});
+
 	it("requires approval when a discovered tool is not declared read-only", async () => {
 		const tools = await buildRemoteMcpTools({
 			sourceId: "app:test-remote-authority-write",
@@ -328,7 +346,10 @@ it("rejects a pending proxy call when its execution is cancelled", async () => {
 	};
 	const result = execute({}, options);
 	controller.abort(new Error("Stopped"));
-	await expect(result).rejects.toThrow("Stopped");
+	// The call was already sent, so its outcome is unknown rather than aborted.
+	await expect(result).rejects.toThrow(
+		'Notion MCP tool "search" was interrupted after it was sent; whether it completed is unknown.',
+	);
 	expect(executeTool).toHaveBeenCalledWith(
 		{ inputJson: "{}", toolName: "search" },
 		options,

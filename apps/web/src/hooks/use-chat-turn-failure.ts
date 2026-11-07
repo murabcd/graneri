@@ -10,15 +10,25 @@ import type { UnconfirmedChatSubmission } from "@/lib/unconfirmed-chat-submissio
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useChatReplyDelivery } from "./use-chat-reply-delivery";
+import type { ChatTurnRequest } from "./use-workspace-chat-client";
 
-// The regenerate or resend the session last sent, so one whose acceptance
-// receipt never arrived is retried as itself. Submissions are owned durably
-// by the unconfirmed submission store instead.
-export type ChatTurnRequest =
-	| { kind: "regenerate"; assistantMessageId: string }
-	| { kind: "resend" };
+type ChatTurnRetry =
+	| Exclude<ChatTurnRequest, { kind: "submit" }>
+	| { kind: "resubmit" };
+type ChatTurnRetryByKind = { [Retry in ChatTurnRetry as Retry["kind"]]: Retry };
 
-type ChatTurnRetry = ChatTurnRequest | { kind: "resubmit" };
+// One handler per retry kind, each given its own retry, so a new request kind
+// is a new handler rather than another dispatch branch.
+export type ChatTurnRetryHandlers = {
+	[Kind in keyof ChatTurnRetryByKind]: (
+		retry: ChatTurnRetryByKind[Kind],
+	) => Promise<unknown>;
+};
+
+const runChatTurnRetry = <Kind extends keyof ChatTurnRetryByKind>(
+	handlers: ChatTurnRetryHandlers,
+	retry: ChatTurnRetryByKind[Kind] & { kind: Kind },
+) => handlers[retry.kind](retry);
 
 const getUnconfirmedSubmissionError = (count: number) =>
 	new Error(
@@ -27,10 +37,11 @@ const getUnconfirmedSubmissionError = (count: number) =>
 
 // Unconfirmed submissions are retried as themselves while one is the latest
 // message: every one, oldest first, under its own id and request, never a
-// newer draft. Another unconfirmed
-// send repeats that request. An accepted turn is the chat's latest (one run at
-// a time): regenerate its partial or failed answer, or re-send its prompt
-// when no answer was saved.
+// newer draft. Any other unconfirmed request (regenerate, resend, a human
+// decision, or a local tool continuation) repeats that request; a submission
+// that is no longer the latest message has nothing left to retry. An accepted
+// turn is the chat's latest (one run at a time): regenerate its partial or
+// failed answer, or re-send its prompt when no answer was saved.
 export const resolveChatTurnRetry = ({
 	error,
 	lastMessage,
@@ -43,7 +54,8 @@ export const resolveChatTurnRetry = ({
 	unconfirmedSubmission: UnconfirmedChatSubmission | undefined;
 }): ChatTurnRetry | null => {
 	if (unconfirmedSubmission) return { kind: "resubmit" };
-	if (error instanceof ChatSendUnconfirmedError) return lastRequest;
+	if (error instanceof ChatSendUnconfirmedError)
+		return lastRequest?.kind === "submit" ? null : lastRequest;
 	if (lastMessage?.role === "assistant") {
 		return { kind: "regenerate", assistantMessageId: lastMessage.id };
 	}
@@ -62,6 +74,7 @@ export const useChatTurnFailure = ({
 	hasActiveReply,
 	hidesRunError,
 	progress,
+	readLastRequest,
 	unconfirmedSubmissions,
 	workspaceId,
 }: {
@@ -74,6 +87,7 @@ export const useChatTurnFailure = ({
 	// A pending request or branch replaces the failed run's turn.
 	hidesRunError: boolean;
 	progress: ChatStreamReconnectProgress | null;
+	readLastRequest: () => ChatTurnRequest | null;
 	unconfirmedSubmissions: readonly UnconfirmedChatSubmission[];
 	workspaceId: Id<"workspaces"> | null;
 }) => {
@@ -97,34 +111,23 @@ export const useChatTurnFailure = ({
 		usesSyncStream: activeRun?.producer === "convex",
 	});
 
-	const lastRequestRef = React.useRef<ChatTurnRequest | null>(null);
-	const recordRequest = React.useCallback((request: ChatTurnRequest) => {
-		lastRequestRef.current = request;
-	}, []);
-
 	const lastMessage = displayMessages.at(-1);
 	const unconfirmedSubmission = unconfirmedSubmissions.find(
 		(submission) => submission.input.messageId === lastMessage?.id,
 	);
 	const retryFailedTurn = React.useCallback(
-		async (actions: {
-			regenerate: (input: { assistantMessageId: string }) => Promise<void>;
-			resend: () => Promise<void>;
-			resubmit: () => Promise<void>;
-		}) => {
+		async (handlers: ChatTurnRetryHandlers) => {
 			const retry = resolveChatTurnRetry({
 				error,
 				lastMessage,
-				lastRequest: lastRequestRef.current,
+				lastRequest: readLastRequest(),
 				unconfirmedSubmission,
 			});
 			if (!retry) return;
 			clearError();
-			if (retry.kind === "resubmit") await actions.resubmit();
-			else if (retry.kind === "regenerate") await actions.regenerate(retry);
-			else await actions.resend();
+			await runChatTurnRetry(handlers, retry);
 		},
-		[clearError, error, lastMessage, unconfirmedSubmission],
+		[clearError, error, lastMessage, readLastRequest, unconfirmedSubmission],
 	);
 
 	const unconfirmedCount = unconfirmedSubmission
@@ -141,7 +144,6 @@ export const useChatTurnFailure = ({
 	return {
 		error: delivery.error ?? runError ?? unconfirmedError,
 		reconnectState: delivery.reconnectState,
-		recordRequest,
 		retryFailedTurn,
 	};
 };

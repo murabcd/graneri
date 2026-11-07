@@ -18,11 +18,14 @@ import {
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { admitHostedOpenAiRequest } from "./hosted-openai-admission.js";
-import { readJsonBody, sendJson } from "./http-utils.js";
+import {
+	failHostedRouteRequest,
+	readHostedRouteJsonBody,
+} from "./hosted-route-response.js";
+import { sendJson } from "./http-utils.js";
 import {
 	createServerWideEvent,
 	createServerWideEventEmitter,
-	recordServerError,
 } from "./server-logger.js";
 
 const projectDescriptionRequestSchema = z
@@ -90,23 +93,19 @@ export const handleGenerateProjectDescriptionRequest = async (
 		return;
 	}
 
-	let rawRequestBody: unknown;
-	try {
-		rawRequestBody = await readJsonBody<unknown>(request);
-	} catch (error) {
-		recordServerError({
-			error,
-			event: wideEvent,
-			operation: "request_parse",
-		});
-		wideEvent.outcome = "error";
-		wideEvent.status_code = 400;
-		wideEvent.error_code = "request_parse_failed";
-		emitWideEvent("error");
-		throw error;
+	const rawRequestBody = await readHostedRouteJsonBody<unknown>({
+		emit: () => emitWideEvent("error"),
+		event: wideEvent,
+		request,
+		response,
+	});
+	if (!rawRequestBody.ok) {
+		return;
 	}
 
-	const requestBody = projectDescriptionRequestSchema.safeParse(rawRequestBody);
+	const requestBody = projectDescriptionRequestSchema.safeParse(
+		rawRequestBody.body,
+	);
 	if (!requestBody.success) {
 		wideEvent.outcome = "error";
 		wideEvent.status_code = 400;
@@ -148,16 +147,15 @@ export const handleGenerateProjectDescriptionRequest = async (
 			result.output,
 		).description;
 	} catch (error) {
-		recordServerError({
+		failHostedRouteRequest({
+			emit: () => emitWideEvent("error"),
 			error,
+			errorCode: "project_description_generation_failed",
 			event: wideEvent,
 			operation: "project_description_generation",
+			response,
 		});
-		wideEvent.outcome = "error";
-		wideEvent.status_code = 500;
-		wideEvent.error_code = "project_description_generation_failed";
-		emitWideEvent("error");
-		throw error;
+		return;
 	}
 
 	wideEvent.generated_description_length = description.length;

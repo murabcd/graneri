@@ -12,7 +12,10 @@ test("desktop preferences persist and validate dictation hotkey mode", async () 
 	try {
 		const store = createDesktopPreferencesStore({ filePath });
 		assert.equal((await store.load()).dictationHotkeyMode, "hold");
-		assert.equal((await store.set({ dictationHotkeyMode: "toggle" })).dictationHotkeyMode, "toggle");
+		assert.equal(
+			(await store.set({ dictationHotkeyMode: "toggle" })).dictationHotkeyMode,
+			"toggle",
+		);
 		assert.equal(
 			JSON.parse(await readFile(filePath, "utf8")).dictationHotkeyMode,
 			"toggle",

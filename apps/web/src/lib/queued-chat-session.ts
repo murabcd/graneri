@@ -63,10 +63,14 @@ export const createQueuedChatSession = (scopeKey: string) => {
 	let lastObservedRunId: string | null = null;
 	let replayVersion = 0;
 	let pendingSend: SendOperation | null = null;
-	let replayHandoff:
-		| { phase: "awaiting_successor"; predecessor: string | null }
-		| { phase: "missing_start" }
-		| null = null;
+	// An accepted replay blocks further replay actions until its successor run is
+	// observed, or until its user message is persisted: the successor run is
+	// created in the same transaction, so a persisted message with no visible
+	// successor means that run already started and ended between updates.
+	let replayHandoff: {
+		predecessor: string | null;
+		queuedMessageId: string;
+	} | null = null;
 	const operations = new Map<string, SendOperation>();
 	const listeners = new Set<() => void>();
 	let snapshot: QueueSnapshot = {
@@ -78,6 +82,11 @@ export const createQueuedChatSession = (scopeKey: string) => {
 	const publish = (change: Partial<QueueSnapshot>) => {
 		snapshot = { ...snapshot, ...change };
 		for (const listener of listeners) listener();
+	};
+	const releaseReplayHandoff = () => {
+		if (!replayHandoff) return;
+		replayHandoff = null;
+		publish({ isReplayPending: false });
 	};
 	const releaseSend = (operation: SendOperation) => {
 		if (pendingSend !== operation) return;
@@ -121,18 +130,12 @@ export const createQueuedChatSession = (scopeKey: string) => {
 		observeRun: (runId: string | null) => {
 			if (runId === null) return;
 			lastObservedRunId = runId;
-			if (
-				replayHandoff?.phase === "awaiting_successor" &&
-				replayHandoff.predecessor !== runId
-			) {
-				replayHandoff = null;
-				publish({ isReplayPending: false });
-			}
+			if (replayHandoff && replayHandoff.predecessor !== runId)
+				releaseReplayHandoff();
 		},
 		invalidateReplay: () => {
 			replayVersion += 1;
-			replayHandoff = null;
-			if (snapshot.isReplayPending) publish({ isReplayPending: false });
+			releaseReplayHandoff();
 		},
 		reconcileAccepted: (messages: QueuedFollowUpMessage[]) => {
 			for (const message of messages) {
@@ -148,7 +151,9 @@ export const createQueuedChatSession = (scopeKey: string) => {
 		reconcilePersistedMessages: (messages: UIMessage[]) => {
 			const ids = new Set(messages.map((message) => message.id));
 			for (const [id, message] of snapshot.pendingMessages) {
-				if (ids.has(message.id)) removePendingMessage(id);
+				if (!ids.has(message.id)) continue;
+				removePendingMessage(id);
+				if (replayHandoff?.queuedMessageId === id) releaseReplayHandoff();
 			}
 		},
 		accept: ({ queuedMessageId, type }: QueuedChatAcceptance) => {
@@ -157,18 +162,24 @@ export const createQueuedChatSession = (scopeKey: string) => {
 			if (type === "replay") {
 				if (operation && operation.replayVersion !== replayVersion) return;
 				if (!operation) {
-					replayHandoff = { phase: "missing_start" };
+					// Without its send there is no successor to await, so the
+					// handoff is not blocked; server FIFO admission still fences
+					// the next replay.
+					replayHandoff = null;
 					logError({
 						event: "client.error",
 						error: new Error("Queued replay start is missing."),
 						message: "Queued replay handoff invariant failed",
 					});
 				} else {
+					// A pending message already gone was persisted with its
+					// successor run, so there is nothing left to await.
 					replayHandoff =
-						operation.predecessor === lastObservedRunId
+						operation.predecessor === lastObservedRunId &&
+						snapshot.pendingMessages.has(queuedMessageId)
 							? {
-									phase: "awaiting_successor",
 									predecessor: operation.predecessor,
+									queuedMessageId,
 								}
 							: null;
 				}

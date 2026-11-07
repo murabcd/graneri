@@ -489,11 +489,52 @@ test("desktop realtime transport commits pending audio on stop", async () => {
 			MockWebSocket.instances[0].sent.map((value) => JSON.parse(value).type),
 			["input_audio_buffer.append", "input_audio_buffer.commit"],
 		);
+		// Capture is detached first so nothing can interleave with the flush.
 		assert.deepEqual(stopOrder, [
+			"unsubscribe",
 			"input_audio_buffer.append",
 			"input_audio_buffer.commit",
-			"unsubscribe",
 		]);
+	});
+});
+
+test("desktop realtime transport treats capture and socket ends during a stop flush as part of the stop", async () => {
+	await withDarwinPlatform(async () => {
+		let captureListener = null;
+		const transportEvents = [];
+		const transport = createTransport({
+			handleTransportEvent: async (event) => {
+				transportEvents.push(event);
+			},
+			subscribeToCaptureEvents: (_source, listener) => {
+				captureListener = listener;
+				return () => {};
+			},
+			WebSocketImpl: class extends MockWebSocket {
+				send(value) {
+					this.sent.push(String(value));
+				}
+			},
+		});
+
+		await transport.start({
+			lang: "en",
+			source: "microphone",
+			speaker: "you",
+		});
+		captureListener({
+			type: "chunk",
+			pcm16: createPcm16Base64([12_000, 12_000, 12_000, 12_000]),
+		});
+		const stopPromise = transport.stop("you");
+		captureListener({ type: "stopped" });
+		MockWebSocket.instances.at(-1).emit("close", 1006, Buffer.from(""));
+		await stopPromise;
+
+		assert.deepEqual(
+			transportEvents.filter((event) => event.type === "interrupted"),
+			[],
+		);
 	});
 });
 

@@ -82,6 +82,14 @@ cleanup must stay behind the boot orchestrator interface. Ready startup loads
 desktop preferences, tray settings, and navigation state and starts the local
 server concurrently; the main window is created only after all of them settle.
 
+## Update checks
+
+An interactive update check always ends in one result dialog.
+
+A manual update check reports a rejected `checkForUpdates` call and an updater
+`error` event through the same failure path, so the result dialog appears once
+and the manual-check flag never leaks into later automatic checks.
+
 ## Diagnostics
 
 Electron owns bounded performance traces, unified logs, rotated structured events, paths, and shutdown of diagnostic resources.

@@ -80,7 +80,10 @@ import {
 } from "./logger.mjs";
 import { createMacOSAccessibilityPermission } from "./macos-accessibility-permission.mjs";
 import { createMeetingDetection } from "./meeting-detection.mjs";
-import { createNativeAudioCapture } from "./native-audio-capture.mjs";
+import {
+	createNativeAudioCapture,
+	nativeAudioCaptureOwners,
+} from "./native-audio-capture.mjs";
 import { getRuntimeConfig, hydrateRuntimeConfig } from "./runtime-config.mjs";
 
 const { autoUpdater } = electronUpdater;
@@ -276,11 +279,14 @@ const chromeMeetingSpeakerAttribution = createChromeMeetingSpeakerAttribution({
 });
 let systemAudioPermissionState = "prompt";
 let latestTranscriptionSessionState = createInitialTranscriptionSessionState();
+// Listener -> subscription options. Only replay subscribers (realtime
+// transports) receive chunks captured before they subscribed.
 const captureEventListeners = {
-	microphone: new Set(),
-	systemAudio: new Set(),
+	microphone: new Map(),
+	systemAudio: new Map(),
 };
 const preSubscriberCaptureChunkLimit = 50;
+const preSubscriberCaptureChunkMaxAgeMs = 5_000;
 const preSubscriberCaptureChunks = {
 	microphone: [],
 	systemAudio: [],
@@ -345,67 +351,81 @@ const broadcastToDesktopWindows = ({ channel, payload }) => {
 };
 
 const rememberPreSubscriberCaptureChunk = (source, event) => {
+	if (event?.type === "stopped") {
+		preSubscriberCaptureChunks[source] = [];
+		return;
+	}
+
 	if (event?.type !== "chunk") {
 		return;
 	}
 
 	const chunks = preSubscriberCaptureChunks[source];
-	if (!chunks) {
-		return;
-	}
-
-	chunks.push(event);
+	chunks.push({ event, rememberedAt: Date.now() });
 	if (chunks.length > preSubscriberCaptureChunkLimit) {
 		chunks.shift();
 	}
 };
 
-const emitSystemAudioCaptureEvent = (event) => {
-	if (captureEventListeners.systemAudio.size === 0) {
-		rememberPreSubscriberCaptureChunk("systemAudio", event);
+const hasReplayCaptureSubscriber = (source) => {
+	for (const options of captureEventListeners[source].values()) {
+		if (options.replayBufferedChunks) {
+			return true;
+		}
 	}
 
-	for (const listener of captureEventListeners.systemAudio) {
+	return false;
+};
+
+const createCaptureEventEmitter = (source, channel) => (event) => {
+	if (!hasReplayCaptureSubscriber(source)) {
+		rememberPreSubscriberCaptureChunk(source, event);
+	}
+
+	for (const listener of captureEventListeners[source].keys()) {
 		listener(event);
 	}
 
 	broadcastToDesktopWindows({
-		channel: systemAudioCaptureEventChannel,
+		channel,
 		payload: event,
 	});
 };
 
-const emitMicrophoneCaptureEvent = (event) => {
-	if (captureEventListeners.microphone.size === 0) {
-		rememberPreSubscriberCaptureChunk("microphone", event);
-	}
+const emitSystemAudioCaptureEvent = createCaptureEventEmitter(
+	"systemAudio",
+	systemAudioCaptureEventChannel,
+);
+const emitMicrophoneCaptureEvent = createCaptureEventEmitter(
+	"microphone",
+	microphoneCaptureEventChannel,
+);
 
-	for (const listener of captureEventListeners.microphone) {
-		listener(event);
-	}
+const subscribeToCaptureEvents = (
+	source,
+	listener,
+	{ replayBufferedChunks = false } = {},
+) => {
+	const listeners = captureEventListeners[source];
 
-	broadcastToDesktopWindows({
-		channel: microphoneCaptureEventChannel,
-		payload: event,
-	});
-};
-
-const subscribeToCaptureEvents = (source, listener) => {
-	const listenerSet = captureEventListeners[source];
-
-	if (!listenerSet) {
+	if (!listeners) {
 		throw new Error(`Unsupported capture source: ${source}`);
 	}
 
-	listenerSet.add(listener);
-	const bufferedChunks = preSubscriberCaptureChunks[source] ?? [];
-	preSubscriberCaptureChunks[source] = [];
-	for (const event of bufferedChunks) {
-		listener(event);
+	listeners.set(listener, { replayBufferedChunks });
+	if (replayBufferedChunks) {
+		const bufferedChunks = preSubscriberCaptureChunks[source];
+		preSubscriberCaptureChunks[source] = [];
+		const oldestReplayableAt = Date.now() - preSubscriberCaptureChunkMaxAgeMs;
+		for (const { event, rememberedAt } of bufferedChunks) {
+			if (rememberedAt >= oldestReplayableAt) {
+				listener(event);
+			}
+		}
 	}
 
 	return () => {
-		listenerSet.delete(listener);
+		listeners.delete(listener);
 	};
 };
 
@@ -437,11 +457,30 @@ const desktopRealtimeTransport = createDesktopRealtimeTransport({
 });
 const resolveSystemAudioHelperPath =
 	nativeAudioCapture.resolveSystemAudioHelperPath;
-const startCombinedAudioCapture = nativeAudioCapture.startCombinedAudioCapture;
-const startMicrophoneCapture = nativeAudioCapture.startMicrophoneCapture;
-const startSystemAudioCapture = nativeAudioCapture.startSystemAudioCapture;
-const stopMicrophoneCapture = nativeAudioCapture.stopMicrophoneCapture;
-const stopSystemAudioCapture = nativeAudioCapture.stopSystemAudioCapture;
+const {
+	startMicrophoneCapture,
+	startSystemAudioCapture,
+	stopMicrophoneCapture,
+	stopSystemAudioCapture,
+} = nativeAudioCapture;
+const createOwnedCaptureControls = (owner) => ({
+	startMicrophone: () => startMicrophoneCapture({ owner }),
+	startSystemAudio: () => startSystemAudioCapture({ owner }),
+	stopMicrophone: () => stopMicrophoneCapture({ owner }),
+	stopSystemAudio: () => stopSystemAudioCapture({ owner }),
+});
+const dictationCaptureControls = createOwnedCaptureControls(
+	nativeAudioCaptureOwners.dictation,
+);
+const permissionProbeCaptureControls = createOwnedCaptureControls(
+	nativeAudioCaptureOwners.permissionProbe,
+);
+const rendererCaptureControls = createOwnedCaptureControls(
+	nativeAudioCaptureOwners.renderer,
+);
+const transcriptionCaptureControls = createOwnedCaptureControls(
+	nativeAudioCaptureOwners.transcription,
+);
 const transcribeDictationAudio = createDesktopDictationTranscription({
 	getConvexToken: () => getDesktopAuthClient().getConvexToken(),
 	getLocalApiOrigin: async () => (await ensureLocalServer()).origin,
@@ -465,8 +504,8 @@ const globalDictation = createGlobalDictation({
 		};
 	},
 	runtimeDir,
-	startMicrophoneCapture,
-	stopMicrophoneCapture,
+	startMicrophoneCapture: dictationCaptureControls.startMicrophone,
+	stopMicrophoneCapture: dictationCaptureControls.stopMicrophone,
 	subscribeToCaptureEvents,
 	transcribeDictationAudio,
 });
@@ -855,11 +894,8 @@ desktopTranscriptionSession = createDesktopTranscriptionSession({
 			preSubscriberCaptureChunks.systemAudio = [];
 		},
 		getSampleRate: nativeAudioCapture.getCaptureSampleRate,
-		startCombined: startCombinedAudioCapture,
-		startMicrophone: startMicrophoneCapture,
-		startSystemAudio: startSystemAudioCapture,
-		stopMicrophone: stopMicrophoneCapture,
-		stopSystemAudio: stopSystemAudioCapture,
+		startCombined: nativeAudioCapture.startCombinedAudioCapture,
+		...transcriptionCaptureControls,
 	},
 	diagnostics: {
 		appendDebugEvent: appendTranscriptionDebugEvent,
@@ -1244,10 +1280,10 @@ const requestPermission = async (permissionId) => {
 		}
 
 		try {
-			await startSystemAudioCapture();
-			await stopSystemAudioCapture();
+			await permissionProbeCaptureControls.startSystemAudio();
+			await permissionProbeCaptureControls.stopSystemAudio();
 		} catch (error) {
-			await stopSystemAudioCapture().catch(() => {});
+			await permissionProbeCaptureControls.stopSystemAudio().catch(() => {});
 
 			if (isLikelySystemAudioPermissionError(error)) {
 				markSystemAudioPermissionBlocked();
@@ -1606,20 +1642,20 @@ registerDesktopInvokeHandler("setDictationHotkeyMode", async (_event, mode) => {
 });
 
 registerDesktopInvokeHandler("startSystemAudioCapture", async () => {
-	return await startSystemAudioCapture();
+	return await rendererCaptureControls.startSystemAudio();
 });
 
 registerDesktopInvokeHandler("stopSystemAudioCapture", async () => {
-	await stopSystemAudioCapture();
+	await rendererCaptureControls.stopSystemAudio();
 	return { ok: true };
 });
 
 registerDesktopInvokeHandler("startMicrophoneCapture", async () => {
-	return await startMicrophoneCapture();
+	return await rendererCaptureControls.startMicrophone();
 });
 
 registerDesktopInvokeHandler("stopMicrophoneCapture", async () => {
-	await stopMicrophoneCapture();
+	await rendererCaptureControls.stopMicrophone();
 	return { ok: true };
 });
 

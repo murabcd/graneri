@@ -1,12 +1,12 @@
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import {
 	deleteAutomationObservedResult,
 	deleteAutomationRunResult,
 } from "./automationResultStore";
-import { stopAutomationRun } from "./automationRunStateMachine";
-import { cancelAutomationSchedule } from "./automationSchedule";
+import { stopAutomationRun } from "./automationRunOrchestration";
+import { releaseAutomationSchedule } from "./automationSchedule";
 
 const DELETE_RUNS_BATCH_SIZE = 50;
 
@@ -18,6 +18,29 @@ const deleteAutomationRun = async (
 	await ctx.db.delete(runId);
 };
 const DELETE_AUTOMATIONS_BATCH_SIZE = 50;
+
+/**
+ * Deletes one definition: stops its active run first (which may register the
+ * next occurrence), then releases whatever schedule remains. Run rows are
+ * removed separately by the caller's run cleanup.
+ */
+export const deleteAutomationDefinition = async (
+	ctx: MutationCtx,
+	automation: Doc<"automations">,
+) => {
+	if (automation.activeRunId) {
+		await stopAutomationRun(ctx, {
+			automationId: automation._id,
+			runId: automation.activeRunId,
+		});
+	}
+	const current = await ctx.db.get(automation._id);
+	if (current) {
+		await releaseAutomationSchedule(ctx, current);
+	}
+	await deleteAutomationObservedResult(ctx, automation._id);
+	await ctx.db.delete(automation._id);
+};
 
 export const removeOrphanedAutomationRuns = async (
 	ctx: MutationCtx,
@@ -45,60 +68,40 @@ export const removeOrphanedAutomationRuns = async (
 	return { deletedCount: runs.length, hasMore };
 };
 
+/**
+ * Deletes definitions first so each stops its own active run, then removes
+ * the owner's remaining run rows in bounded batches.
+ */
 export const removeAllAutomationsForOwner = async (
 	ctx: MutationCtx,
 	ownerTokenIdentifier: string,
 ) => {
-	const runs = await ctx.db
-		.query("automationRuns")
-		.withIndex("by_ownerTokenIdentifier_and_workspaceId_and_createdAt", (q) =>
-			q.eq("ownerTokenIdentifier", ownerTokenIdentifier),
-		)
-		.take(DELETE_RUNS_BATCH_SIZE);
-
-	await Promise.all(
-		runs.map(async (run) => {
-			if (run.status === "running") {
-				const automation = await ctx.db.get(run.automationId);
-				if (automation) {
-					await ctx.db.patch(automation._id, {
-						isPaused: true,
-						nextRunAt: undefined,
-						scheduledFunctionId: undefined,
-						updatedAt: Date.now(),
-					});
-					await stopAutomationRun(ctx, {
-						automationId: automation._id,
-						runId: run._id,
-					});
-				}
-			}
-			await deleteAutomationRun(ctx, run._id);
-		}),
-	);
-
-	if (runs.length === DELETE_RUNS_BATCH_SIZE) {
-		await ctx.scheduler.runAfter(0, internal.automations.removeAllForOwner, {
-			ownerTokenIdentifier,
-		});
-		return;
-	}
-
 	const automations = await ctx.db
 		.query("automations")
 		.withIndex("by_ownerTokenIdentifier_and_workspaceId_and_createdAt", (q) =>
 			q.eq("ownerTokenIdentifier", ownerTokenIdentifier),
 		)
 		.take(DELETE_AUTOMATIONS_BATCH_SIZE);
-	await Promise.all(
-		automations.map(async (automation) => {
-			await cancelAutomationSchedule(ctx, automation.scheduledFunctionId);
-			await deleteAutomationObservedResult(ctx, automation._id);
-			await ctx.db.delete(automation._id);
-		}),
-	);
+	for (const automation of automations) {
+		await deleteAutomationDefinition(ctx, automation);
+	}
 
-	if (automations.length === DELETE_AUTOMATIONS_BATCH_SIZE) {
+	const runs =
+		automations.length === DELETE_AUTOMATIONS_BATCH_SIZE
+			? []
+			: await ctx.db
+					.query("automationRuns")
+					.withIndex(
+						"by_ownerTokenIdentifier_and_workspaceId_and_createdAt",
+						(q) => q.eq("ownerTokenIdentifier", ownerTokenIdentifier),
+					)
+					.take(DELETE_RUNS_BATCH_SIZE);
+	await Promise.all(runs.map((run) => deleteAutomationRun(ctx, run._id)));
+
+	if (
+		automations.length === DELETE_AUTOMATIONS_BATCH_SIZE ||
+		runs.length === DELETE_RUNS_BATCH_SIZE
+	) {
 		await ctx.scheduler.runAfter(0, internal.automations.removeAllForOwner, {
 			ownerTokenIdentifier,
 		});

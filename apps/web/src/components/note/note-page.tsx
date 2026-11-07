@@ -7,7 +7,7 @@ import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { useIsMobile } from "@workspace/ui/hooks/use-is-mobile";
 import { cn } from "cn";
-import { useConvex, useMutation } from "convex/react";
+import { useMutation } from "convex/react";
 import type { FunctionArgs } from "convex/server";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import * as React from "react";
@@ -26,13 +26,13 @@ import { logError } from "@/lib/logger";
 import {
 	getExportFileName,
 	getMarkdownContent,
-	getPlainTextContent,
 	getRichTextContent,
 	plainTextToDocumentNodes,
 } from "@/lib/note-document-content";
 import {
 	createNoteDocumentSession,
 	type NoteDocument,
+	registerNoteRemoteReplaceParticipant,
 } from "@/lib/note-document-session";
 import {
 	loadNoteDraft,
@@ -50,19 +50,7 @@ import {
 	parseStoredNoteContent,
 } from "@/lib/note-editor";
 import { exportTextFile } from "@/lib/note-export";
-import {
-	requestEnhancedStructuredNote,
-	requestTemplateStructuredNote,
-} from "@/lib/note-template-application";
-import {
-	isEnhancedNoteTemplate,
-	type NoteTemplate,
-} from "@/lib/note-templates";
 import type { NoteRecord } from "@/lib/note-types";
-import {
-	structuredNoteToDocument,
-	structuredNoteToSearchableText,
-} from "@/lib/structured-note";
 import { createTextMatchRanges } from "@/lib/text-search-ranges";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
@@ -87,6 +75,11 @@ import {
 	NoteImageUploadInput,
 	useNoteImageUpload,
 } from "./use-note-image-upload";
+import {
+	type NoteStructuredRewriteState,
+	type StructuredNoteCommit,
+	useNoteStructuredRewrite,
+} from "./use-note-structured-rewrite";
 import { useNoteTableOfContents } from "./use-note-table-of-contents";
 import { useNoteTitleSynchronization } from "./use-note-title-synchronization";
 
@@ -144,28 +137,17 @@ const useNotePageController = ({
 		reset: resetTableOfContents,
 		sync: syncTableOfContents,
 	} = useNoteTableOfContents({ scrollParentRef });
-	const [templateApplyState, setTemplateApplyState] = React.useState<{
-		isRunning: boolean;
-		templateName: string | null;
-		streamedMarkdown: string;
-	}>(() => ({
-		isRunning: false,
-		templateName: null,
-		streamedMarkdown: "",
-	}));
 	const nextNoteIdRef = React.useRef<Id<"notes"> | null>(null);
 	const titleTextareaRef = React.useRef<HTMLTextAreaElement>(null);
 	const latestEditorStateRef = React.useRef<{
 		title: string;
 		searchableText: string;
 		templateSlug: string | null;
-		isApplyingTemplate: boolean;
 		canShowTemplateSelect: boolean;
 	}>({
 		title: "",
 		searchableText: "",
 		templateSlug: null,
-		isApplyingTemplate: false,
 		canShowTemplateSelect: false,
 	});
 	const applyDraftState = React.useCallback(
@@ -184,8 +166,6 @@ const useNotePageController = ({
 		canShowTemplateSelect: boolean;
 	} | null>(null);
 	const publishEditorActionsRef = React.useRef<(() => void) | null>(null);
-	const shouldPreserveStructuredNoteTitle = Boolean(note?.calendarEvent);
-	const convex = useConvex();
 	const saveNote = useMutation(api.notes.save);
 	const imageUpload = useNoteImageUpload({ activeWorkspaceId, noteId });
 	const fileUpload = useNoteFileUpload({ activeWorkspaceId, noteId });
@@ -331,25 +311,55 @@ const useNotePageController = ({
 		nextNoteIdRef.current = noteId;
 	}, [noteId]);
 
-	React.useEffect(() => {
-		if (!editor) {
-			return;
-		}
-
-		// Tiptap editability is imperative editor state controlled by template application.
-		editor.setEditable(!templateApplyState.isRunning);
-	}, [editor, templateApplyState.isRunning]);
+	const commitStructuredNote = React.useCallback(
+		async ({
+			noteId: targetNoteId,
+			document,
+			templateSlug,
+			...draft
+		}: StructuredNoteCommit) => {
+			const nextDocument = {
+				...draft,
+				content: JSON.stringify(document),
+			};
+			await documentSession.saveNow(
+				nextDocument,
+				{ templateSlug },
+				{ noteId: targetNoteId },
+			);
+			setEditorDocument(document);
+			applyDraftState(nextDocument);
+		},
+		[applyDraftState, documentSession, setEditorDocument],
+	);
+	const readEditorState = React.useCallback(
+		() => latestEditorStateRef.current,
+		[],
+	);
+	const {
+		applyTemplate,
+		enhanceTranscript: handleEnhanceTranscript,
+		rewriteState,
+	} = useNoteStructuredRewrite({
+		activeWorkspaceId,
+		commit: commitStructuredNote,
+		editor,
+		latestNoteIdRef: nextNoteIdRef,
+		noteId,
+		preserveTitle: Boolean(note?.calendarEvent),
+		readEditorState,
+	});
+	const isRewriting = rewriteState.status === "running";
 
 	React.useEffect(() => {
 		latestEditorStateRef.current = {
 			title,
 			searchableText,
 			templateSlug: note?.templateSlug ?? null,
-			isApplyingTemplate: templateApplyState.isRunning,
 			canShowTemplateSelect: searchableText.trim().length > 0,
 		};
 		publishEditorActionsRef.current?.();
-	}, [note?.templateSlug, searchableText, templateApplyState.isRunning, title]);
+	}, [note?.templateSlug, searchableText, title]);
 
 	React.useEffect(() => {
 		if (!editor) {
@@ -375,7 +385,7 @@ const useNotePageController = ({
 	}, [activeWorkspaceId, documentSession, editor, note, noteId]);
 
 	React.useEffect(() => {
-		if (templateApplyState.isRunning) {
+		if (isRewriting) {
 			return;
 		}
 
@@ -384,19 +394,23 @@ const useNotePageController = ({
 			content,
 			searchableText,
 		});
-	}, [
-		content,
-		documentSession,
-		searchableText,
-		templateApplyState.isRunning,
-		title,
-	]);
+	}, [content, documentSession, isRewriting, searchableText, title]);
 
 	React.useEffect(() => {
 		return () => {
 			documentSession.dispose();
 		};
 	}, [documentSession]);
+
+	React.useEffect(
+		() =>
+			registerNoteRemoteReplaceParticipant(async (targetNoteId) =>
+				noteId === targetNoteId
+					? await documentSession.suspendForRemoteReplace(noteId)
+					: null,
+			),
+		[documentSession, noteId],
+	);
 
 	React.useEffect(() => {
 		void title;
@@ -532,141 +546,6 @@ const useNotePageController = ({
 		editor.chain().focus("start").run();
 	}, [editor]);
 
-	const commitStructuredNote = React.useCallback(
-		async ({
-			document,
-			searchableText: nextSearchableText,
-			templateSlug,
-			title: nextTitle,
-		}: {
-			document: JSONContent;
-			searchableText: string;
-			templateSlug: string;
-			title: string;
-		}) => {
-			const nextContent = JSON.stringify(document);
-			await documentSession.saveNow(
-				{
-					title: nextTitle,
-					content: nextContent,
-					searchableText: nextSearchableText,
-				},
-				{ templateSlug },
-			);
-			setEditorDocument(document);
-			applyDocumentTitle(nextTitle);
-			setContent(nextContent);
-			setSearchableText(nextSearchableText);
-		},
-		[applyDocumentTitle, documentSession, setEditorDocument],
-	);
-
-	const applyTemplate = React.useCallback(
-		async (template: NoteTemplate) => {
-			if (!editor || !noteId) {
-				return false;
-			}
-
-			const { title, searchableText, isApplyingTemplate } =
-				latestEditorStateRef.current;
-			const serializedText = getPlainTextContent({
-				editor,
-				title,
-				searchableText,
-			});
-			if (isApplyingTemplate) {
-				return false;
-			}
-
-			if (!serializedText.trim()) {
-				toast("Nothing to rewrite yet");
-				return false;
-			}
-
-			if (!activeWorkspaceId) {
-				return false;
-			}
-
-			setTemplateApplyState({
-				isRunning: true,
-				templateName: template.name,
-				streamedMarkdown: "",
-			});
-
-			try {
-				const latestTranscript = await convex.query(
-					api.transcriptSessions.getLatestTextForNote,
-					{ noteId },
-				);
-				const transcript = latestTranscript?.text.trim() || undefined;
-				const transcriptionLanguage =
-					latestTranscript?.transcriptionLanguage ?? null;
-				let nextDocument: JSONContent;
-				let nextSearchableText: string;
-				let nextTitle = title;
-
-				if (isEnhancedNoteTemplate(template)) {
-					const enhancedNote = await requestEnhancedStructuredNote({
-						title,
-						noteText: serializedText,
-						transcript,
-						transcriptionLanguage,
-					});
-					nextDocument = structuredNoteToDocument(enhancedNote);
-					nextSearchableText = structuredNoteToSearchableText(enhancedNote);
-					nextTitle = shouldPreserveStructuredNoteTitle
-						? title
-						: enhancedNote.title.trim() || title;
-				} else {
-					const finalNote = await requestTemplateStructuredNote({
-						title,
-						noteText: serializedText,
-						transcript,
-						transcriptionLanguage,
-						template,
-						onMarkdown: (streamedMarkdown) => {
-							setTemplateApplyState({
-								isRunning: true,
-								templateName: template.name,
-								streamedMarkdown,
-							});
-						},
-					});
-
-					nextDocument = structuredNoteToDocument(finalNote);
-					nextSearchableText = structuredNoteToSearchableText(finalNote);
-				}
-
-				await commitStructuredNote({
-					document: nextDocument,
-					searchableText: nextSearchableText,
-					templateSlug: template.slug,
-					title: nextTitle,
-				});
-				toast.success(`Rewrote note with ${template.name}`);
-
-				return true;
-			} catch (error) {
-				showActionError("Failed to rewrite note with template", error);
-				return false;
-			} finally {
-				setTemplateApplyState({
-					isRunning: false,
-					templateName: null,
-					streamedMarkdown: "",
-				});
-			}
-		},
-		[
-			activeWorkspaceId,
-			commitStructuredNote,
-			convex,
-			editor,
-			noteId,
-			shouldPreserveStructuredNoteTitle,
-		],
-	);
-
 	React.useEffect(() => {
 		if (!noteId || !editor) {
 			publishedEditorActionsRef.current = null;
@@ -734,55 +613,6 @@ const useNotePageController = ({
 		undo,
 	]);
 
-	const handleEnhanceTranscript = React.useCallback(
-		async (transcript: string, transcriptionLanguage: string | null) => {
-			if (!editor || !transcript.trim()) {
-				return;
-			}
-
-			try {
-				if (!activeWorkspaceId) {
-					return;
-				}
-
-				const enhancedNote = await requestEnhancedStructuredNote({
-					title,
-					rawNotes: searchableText,
-					transcript,
-					transcriptionLanguage,
-				});
-				const nextDocument = structuredNoteToDocument(enhancedNote);
-				const nextSearchableText = structuredNoteToSearchableText(enhancedNote);
-				const nextTitle = shouldPreserveStructuredNoteTitle
-					? title
-					: enhancedNote.title.trim() || title;
-				const nextNoteId = nextNoteIdRef.current ?? noteId;
-				if (!nextNoteId) {
-					return;
-				}
-				await commitStructuredNote({
-					document: nextDocument,
-					searchableText: nextSearchableText,
-					templateSlug: "enhanced",
-					title: nextTitle,
-				});
-				toast.success("Structured notes ready");
-			} catch (error) {
-				showActionError("Failed to enhance transcript", error);
-				throw error;
-			}
-		},
-		[
-			activeWorkspaceId,
-			commitStructuredNote,
-			noteId,
-			editor,
-			searchableText,
-			shouldPreserveStructuredNoteTitle,
-			title,
-		],
-	);
-
 	return {
 		appendChatResponseToNote,
 		activeImageUploadCount: imageUpload.activeUploadCount,
@@ -807,7 +637,7 @@ const useNotePageController = ({
 		searchableText,
 		setTitle,
 		templateSlug: note?.templateSlug ?? null,
-		templateApplyState,
+		rewriteState,
 		title,
 		titleTextareaRef,
 		tableOfContents,
@@ -823,9 +653,7 @@ type NotePageEditorPaneProps = {
 	setTitle: (title: string) => void;
 	focusEditor: () => void;
 	editor: ReturnType<typeof useNotePageController>["editor"];
-	templateApplyState: ReturnType<
-		typeof useNotePageController
-	>["templateApplyState"];
+	rewriteState: NoteStructuredRewriteState;
 	getNoteContext: ReturnType<typeof useNotePageController>["getNoteContext"];
 	appendChatResponseToNote: ReturnType<
 		typeof useNotePageController
@@ -934,9 +762,12 @@ function useNotePageCommentPanel({
 
 	const handleActiveThreadIdChange = React.useCallback(
 		(threadId: Id<"noteCommentThreads"> | null) => {
+			// A selected thread and a pending new-comment selection are exclusive modes.
 			setCommentPanelState((current) => ({
 				...current,
 				activeCommentThreadId: threadId,
+				pendingCommentSelection:
+					threadId === null ? current.pendingCommentSelection : null,
 			}));
 		},
 		[],
@@ -946,6 +777,8 @@ function useNotePageCommentPanel({
 		(selection: PendingNoteCommentSelection | null) => {
 			setCommentPanelState((current) => ({
 				...current,
+				activeCommentThreadId:
+					selection === null ? current.activeCommentThreadId : null,
 				pendingCommentSelection: selection,
 			}));
 		},
@@ -1114,7 +947,7 @@ const NotePageEditorPane = React.memo(function NotePageEditorPane({
 	setTitle,
 	focusEditor,
 	editor,
-	templateApplyState,
+	rewriteState,
 	getNoteContext,
 	appendChatResponseToNote,
 	handleEnhanceTranscript,
@@ -1198,7 +1031,7 @@ const NotePageEditorPane = React.memo(function NotePageEditorPane({
 													"[&_.ProseMirror]:min-h-[320px]",
 													shouldHideEmptyBodyPlaceholder &&
 														"note-editor--hide-placeholder",
-													templateApplyState.isRunning && "hidden",
+													rewriteState.status === "running" && "hidden",
 												)}
 											/>
 
@@ -1211,14 +1044,14 @@ const NotePageEditorPane = React.memo(function NotePageEditorPane({
 											<NoteTableMenu />
 										</Tiptap>
 									) : null}
-									{templateApplyState.isRunning ? (
-										templateApplyState.streamedMarkdown.trim().length > 0 ? (
+									{rewriteState.status === "running" ? (
+										rewriteState.streamedMarkdown.trim().length > 0 ? (
 											<MarkdownStreamEntry
 												className="min-h-[320px] text-foreground"
 												isAnimating
 												mode="streaming"
 											>
-												{templateApplyState.streamedMarkdown}
+												{rewriteState.streamedMarkdown}
 											</MarkdownStreamEntry>
 										) : (
 											<div className="min-h-80 text-sm text-muted-foreground">
@@ -1313,7 +1146,7 @@ function NotePageContent({
 				setTitle={controller.setTitle}
 				focusEditor={controller.focusEditor}
 				editor={controller.editor}
-				templateApplyState={controller.templateApplyState}
+				rewriteState={controller.rewriteState}
 				getNoteContext={controller.getNoteContext}
 				appendChatResponseToNote={controller.appendChatResponseToNote}
 				handleEnhanceTranscript={controller.handleEnhanceTranscript}

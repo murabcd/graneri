@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-	detectActiveBrowserMeetingWindowState,
-} from "../src/browser-meeting-source.mjs";
+import { detectActiveBrowserMeetingWindowState } from "../src/browser-meeting-source.mjs";
 import { getMeetingProviderNameFromUrl } from "../src/meeting-provider-url.mjs";
 import {
 	resolveActiveMeetingApps,
@@ -43,7 +41,10 @@ test("maps supported meeting URLs to provider labels", () => {
 test("ignores provider home pages and unrelated URLs", () => {
 	assert.equal(getMeetingProviderNameFromUrl("https://meet.google.com/"), null);
 	assert.equal(getMeetingProviderNameFromUrl("https://zoom.us/pricing"), null);
-	assert.equal(getMeetingProviderNameFromUrl("https://telemost.yandex.ru/"), null);
+	assert.equal(
+		getMeetingProviderNameFromUrl("https://telemost.yandex.ru/"),
+		null,
+	);
 	assert.equal(
 		getMeetingProviderNameFromUrl("https://telemost.360.yandex.ru/profile"),
 		null,
@@ -103,7 +104,10 @@ test("ignores browser app labels when provider URL is unknown", async () => {
 	assert.equal(
 		await resolveNativeMeetingDetectionSourceName("Google Chrome", {
 			isBrowserAppRunningImpl: async () => true,
-			runAppleScriptImpl: async () => ({ ok: true, value: "https://example.com" }),
+			runAppleScriptImpl: async () => ({
+				ok: true,
+				value: "https://example.com",
+			}),
 		}),
 		null,
 	);
@@ -214,7 +218,10 @@ test("reports inactive browser meeting state when no browser tab is a meeting", 
 	assert.deepEqual(
 		await detectActiveBrowserMeetingWindowState({
 			isBrowserAppRunningImpl: async () => true,
-			runAppleScriptImpl: async () => ({ ok: true, value: "https://example.com" }),
+			runAppleScriptImpl: async () => ({
+				ok: true,
+				value: "https://example.com",
+			}),
 		}),
 		{
 			active: false,

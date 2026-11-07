@@ -1,7 +1,6 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getActiveRunForChat } from "./assistantRunLifecycle";
-import { transitionAssistantRun } from "./assistantRunStateMachine";
 import { scheduleAutomationDelivery } from "./automationDeliveryScheduling";
 import { hasAutomationCapacity } from "./automationLimits";
 import {
@@ -11,10 +10,9 @@ import {
 	writeAutomationRunResultText,
 } from "./automationResultStore";
 import {
-	cancelAutomationSchedule,
-	getNextAutomationRunAt,
-	scheduleAutomationRun,
-	scheduleNextAutomationRun,
+	type AutomationScheduleTarget,
+	getAutomationScheduleStatus,
+	setAutomationSchedule,
 } from "./automationSchedule";
 import { hydrateChatMessage } from "./chatMessageContent";
 
@@ -30,9 +28,12 @@ type ReserveAutomationRunArgs = {
 };
 
 const MAX_AUTOMATION_RESULT_LENGTH = 64_000;
+/** Assistant runs settle or expire well within this window. */
+const STALE_AUTOMATION_RUN_MS = 30 * 60 * 1000;
+const USER_STOPPED_RUN_ERROR = "Stopped by user.";
 
 type AutomationRunTransition =
-	| { type: "stop" }
+	| { type: "stop"; error?: string }
 	| {
 			type: "complete";
 			userMessageId: string;
@@ -58,6 +59,14 @@ const getAutomationChat = async (
 		)
 		.unique();
 
+/** Whether a scheduled run is the occurrence an active definition registered. */
+const isDueOccurrence = (
+	automation: Doc<"automations">,
+	scheduledFor: number,
+) =>
+	getAutomationScheduleStatus(automation).state === "active" &&
+	automation.nextRunAt === scheduledFor;
+
 /** Standalone runs each start a fresh chat; attached runs continue their chat. */
 export const automationOwnsRunChat = (
 	automation: Pick<Doc<"automations">, "destination">,
@@ -80,13 +89,26 @@ export const reserveAutomationRun = async (
 
 	if (
 		args.reason === "scheduled" &&
-		(automation.isPaused || automation.nextRunAt !== args.scheduledFor)
+		!isDueOccurrence(automation, args.scheduledFor)
 	) {
 		return { status: "skipped" as const };
 	}
 
 	const ownsRunChat = automationOwnsRunChat(automation);
 	const chat = ownsRunChat ? null : await getAutomationChat(ctx, automation);
+	if (!ownsRunChat && (!chat || chat.isArchived)) {
+		// Appending would silently restore the chat while its automations stay
+		// paused, so an attached run requires the chat to be active.
+		if (args.reason === "scheduled") {
+			await setAutomationSchedule(
+				ctx,
+				automation,
+				{ state: "paused", pausedBy: "chat_archive" },
+				Date.now(),
+			);
+		}
+		return { status: "chat_unavailable" as const, chatId: automation.chatId };
+	}
 	if (chat && (await getActiveRunForChat(ctx, chat._id))) {
 		return { status: "chat_busy" as const, chatId: automation.chatId };
 	}
@@ -119,38 +141,17 @@ export const reserveAutomationRun = async (
 		updatedAt: now,
 	});
 
-	// A standalone automation points at its latest run chat.
+	// A standalone automation points at its latest run chat. A scheduled start
+	// consumed the registered function; a manual one leaves it registered.
 	await ctx.db.patch(automation._id, {
 		activeRunId: runId,
 		chatId,
 		lastRunAt: now,
-		scheduledFunctionId: undefined,
+		...(args.reason === "scheduled" && { scheduledFunctionId: undefined }),
 		updatedAt: now,
 	});
 
 	return { status: "reserved" as const, automation, chat, chatId, runId };
-};
-
-export const stopAutomationRun = async (
-	ctx: MutationCtx,
-	identity: RunIdentity,
-) => {
-	const run = await ctx.db.get(identity.runId);
-	if (run?.assistantRunId) {
-		const assistantRun = await ctx.db.get(run.assistantRunId);
-		if (
-			assistantRun?.status === "running" ||
-			assistantRun?.status === "waiting_for_user"
-		) {
-			const stoppingRun = await transitionAssistantRun(ctx, assistantRun, {
-				type: "request_stop",
-				stopReason: "user_requested",
-			});
-			await transitionAssistantRun(ctx, stoppingRun, { type: "finish_stop" });
-		}
-	}
-
-	return await transitionAutomationRun(ctx, identity, { type: "stop" });
 };
 
 export const syncAutomationRunFromAssistant = async (
@@ -249,7 +250,14 @@ export const syncAutomationRunFromAssistant = async (
 				error: assistantRun.errorText ?? "Assistant execution failed.",
 			});
 		case "stopped":
-			return await transitionAutomationRun(ctx, identity, { type: "stop" });
+			return await transitionAutomationRun(ctx, identity, {
+				type: "stop",
+				error:
+					assistantRun.stopReason === "superseded" ||
+					assistantRun.stopReason === "cleanup_failed"
+						? "The chat run ended before the automation finished."
+						: USER_STOPPED_RUN_ERROR,
+			});
 		case "running":
 		case "waiting_for_user":
 		case "stopping":
@@ -350,51 +358,20 @@ export const failAutomationDelivery = async (
 	);
 };
 
-const getScheduleAfterRun = async (
-	ctx: MutationCtx,
+/** The schedule a definition moves to when its active run ends, if any. */
+const getScheduleTargetAfterRun = (
 	automation: Doc<"automations">,
 	run: Doc<"automationRuns">,
 	now: number,
 	shouldStop: boolean,
-) => {
+): AutomationScheduleTarget | null => {
 	if (shouldStop) {
-		return {
-			isCompleted: true,
-			nextRunAt: undefined,
-			scheduledFunctionId: undefined,
-		};
+		return { state: "completed" };
 	}
-	const shouldScheduleNext =
-		run.reason === "scheduled" &&
-		!automation.isPaused &&
-		automation.nextRunAt === run.scheduledFor;
-
-	if (!shouldScheduleNext) {
-		return {
-			isCompleted: automation.isCompleted,
-			nextRunAt: automation.nextRunAt,
-			scheduledFunctionId: automation.scheduledFunctionId,
-		};
-	}
-
-	const nextRunAt = getNextAutomationRunAt({
-		from: Math.max(now, run.scheduledFor),
-		schedule: automation.schedule,
-	});
-	if (nextRunAt === null) {
-		return {
-			isCompleted: true,
-			nextRunAt: undefined,
-			scheduledFunctionId: undefined,
-		};
-	}
-	const scheduledFunctionId = await scheduleAutomationRun(
-		ctx,
-		automation._id,
-		nextRunAt,
-	);
-
-	return { isCompleted: false, nextRunAt, scheduledFunctionId };
+	return run.reason === "scheduled" &&
+		isDueOccurrence(automation, run.scheduledFor)
+		? { state: "active", from: Math.max(now, run.scheduledFor) }
+		: null;
 };
 
 const truncateError = (error: string) =>
@@ -429,16 +406,12 @@ export const transitionAutomationRun = async (
 	}
 
 	const isActive = automation?.activeRunId === run._id;
-	if (transition.type === "stop" && !isActive) {
-		return { status: "ignored" as const };
-	}
-
 	const now = Date.now();
 	switch (transition.type) {
 		case "stop":
 			await ctx.db.patch(run._id, {
 				status: "stopped",
-				error: "Stopped by user.",
+				error: transition.error ?? USER_STOPPED_RUN_ERROR,
 				completedAt: now,
 				updatedAt: now,
 			});
@@ -475,21 +448,22 @@ export const transitionAutomationRun = async (
 	}
 
 	if (automation && isActive) {
-		const { isCompleted, nextRunAt, scheduledFunctionId } =
-			await getScheduleAfterRun(
-				ctx,
-				automation,
-				run,
-				now,
-				transition.type === "complete" && transition.shouldStop === true,
-			);
-		await ctx.db.patch(automation._id, {
-			activeRunId: undefined,
-			isCompleted,
-			nextRunAt,
-			scheduledFunctionId,
-			updatedAt: now,
-		});
+		const scheduleTarget = getScheduleTargetAfterRun(
+			automation,
+			run,
+			now,
+			transition.type === "complete" && transition.shouldStop === true,
+		);
+		if (scheduleTarget) {
+			await setAutomationSchedule(ctx, automation, scheduleTarget, now, {
+				activeRunId: undefined,
+			});
+		} else {
+			await ctx.db.patch(automation._id, {
+				activeRunId: undefined,
+				updatedAt: now,
+			});
+		}
 		if (transition.type === "complete" && transition.resultText) {
 			await writeAutomationObservedResult(
 				ctx,
@@ -537,19 +511,28 @@ export const pauseLinkedAutomationForChat = async (
 	);
 
 	for (const automation of automations) {
-		if (automation.isPaused) {
+		if (getAutomationScheduleStatus(automation).state !== "active") {
 			continue;
 		}
-		await cancelAutomationSchedule(ctx, automation.scheduledFunctionId);
-		await ctx.db.patch(automation._id, {
-			isPaused: true,
-			nextRunAt: undefined,
-			scheduledFunctionId: undefined,
-			updatedAt: now,
-		});
+		await setAutomationSchedule(
+			ctx,
+			automation,
+			{ state: "paused", pausedBy: "chat_archive" },
+			now,
+		);
 	}
 };
 
+/** Pauses caused by the chat's archive end with it; user pauses never do. */
+const isPausedByChatArchive = (automation: Doc<"automations">) => {
+	const schedule = getAutomationScheduleStatus(automation);
+	return schedule.state === "paused" && schedule.pausedBy === "chat_archive";
+};
+
+/**
+ * Resumes only definitions the chat's archive paused. Legacy paused rows carry
+ * no reason, so they stay paused rather than risk resuming a user pause.
+ */
 export const resumeLinkedAutomationForChat = async (
 	ctx: MutationCtx,
 	ownerTokenIdentifier: string,
@@ -565,7 +548,7 @@ export const resumeLinkedAutomationForChat = async (
 	);
 
 	for (const automation of automations) {
-		if (!automation.isPaused) {
+		if (!isPausedByChatArchive(automation)) {
 			continue;
 		}
 		if (
@@ -573,27 +556,26 @@ export const resumeLinkedAutomationForChat = async (
 		) {
 			continue;
 		}
-		const { nextRunAt, scheduledFunctionId } = await scheduleNextAutomationRun(
+		await setAutomationSchedule(
 			ctx,
 			automation,
+			{ state: "active", from: now },
 			now,
 		);
-		if (nextRunAt === undefined) {
-			continue;
-		}
-		await ctx.db.patch(automation._id, {
-			isPaused: false,
-			isCompleted: false,
-			nextRunAt,
-			scheduledFunctionId,
-			updatedAt: now,
-		});
 	}
 };
 
 export const createAutomationChatId = () =>
 	`automation-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
+/**
+ * A retired chat hands its attached definitions to fresh standalone result
+ * chats. Active and completed definitions keep their state and user pauses
+ * are preserved. A pause caused by the chat's archive ends with the chat, so
+ * that definition resumes when workspace capacity allows and otherwise stays
+ * paused as a user-visible pause. An active run settles through its assistant
+ * run when chat retirement supersedes it.
+ */
 export const moveLinkedAutomationToFreshChat = async (
 	ctx: MutationCtx,
 	ownerTokenIdentifier: string,
@@ -609,26 +591,56 @@ export const moveLinkedAutomationToFreshChat = async (
 		chatId,
 	);
 
-	if (automations.length === 0) {
-		return;
-	}
-
 	for (const automation of automations) {
-		await cancelAutomationSchedule(ctx, automation.scheduledFunctionId);
-		const { nextRunAt, scheduledFunctionId } = await scheduleNextAutomationRun(
-			ctx,
-			automation,
-			now,
-		);
-		await ctx.db.patch(automation._id, {
+		const resumes =
+			isPausedByChatArchive(automation) &&
+			(await hasAutomationCapacity(ctx, ownerTokenIdentifier, workspaceId));
+		const { state } = getAutomationScheduleStatus(automation);
+		const target: AutomationScheduleTarget =
+			state === "completed"
+				? { state: "completed" }
+				: state === "paused" && !resumes
+					? { state: "paused", pausedBy: "user" }
+					: { state: "active", from: now };
+		await setAutomationSchedule(ctx, automation, target, now, {
 			chatId: createAutomationChatId(),
 			destination: "standalone",
 			projectId,
-			isPaused: nextRunAt === undefined,
-			isCompleted: nextRunAt === undefined,
-			nextRunAt,
-			scheduledFunctionId,
-			updatedAt: now,
 		});
 	}
 };
+
+/**
+ * Settles a run that has stayed `running` past the time any assistant run
+ * takes to finish or expire. Runs paused on a user decision stay pending.
+ */
+export const reconcileStaleAutomationRun = async (
+	ctx: MutationCtx,
+	run: Doc<"automationRuns">,
+	now: number,
+) => {
+	const identity = { automationId: run.automationId, runId: run._id };
+	if (!run.assistantRunId) {
+		return await transitionAutomationRun(ctx, identity, {
+			type: "fail",
+			error: "Automation run did not start.",
+		});
+	}
+	const assistantRun = await ctx.db.get(run.assistantRunId);
+	const isDeliveryPending =
+		assistantRun?.status === "completed" && run.deliveryWorkflowId;
+	if (!isDeliveryPending) {
+		return await syncAutomationRunFromAssistant(ctx, run.assistantRunId);
+	}
+	if (run.updatedAt > now - STALE_AUTOMATION_RUN_MS) {
+		return { status: "pending" as const };
+	}
+	return await failAutomationDelivery(
+		ctx,
+		run._id,
+		"Automation delivery did not finish.",
+	);
+};
+
+export const getStaleAutomationRunCutoff = (now: number) =>
+	now - STALE_AUTOMATION_RUN_MS;

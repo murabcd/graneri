@@ -1,14 +1,24 @@
 const clampPcm16Sample = (value) =>
 	Math.max(-32768, Math.min(32767, Math.round(value)));
 
-const decodeBase64Pcm16 = (base64Value) => {
-	const buffer = Buffer.from(base64Value, "base64");
+/**
+ * Decodes base64 PCM16 chunks while carrying a split trailing byte into the
+ * next chunk, so odd-length transport chunks never shift sample alignment.
+ */
+const createPcm16ChunkDecoder = () => {
+	let carriedBytes = new Uint8Array(0);
 
-	return new Int16Array(
-		buffer.buffer,
-		buffer.byteOffset,
-		Math.floor(buffer.byteLength / Int16Array.BYTES_PER_ELEMENT),
-	);
+	return (base64Value) => {
+		const decoded = Buffer.from(base64Value, "base64");
+		// A fresh buffer is always aligned; pooled Buffers may start at an odd
+		// byte offset that an Int16Array view cannot use.
+		const bytes = new Uint8Array(carriedBytes.length + decoded.byteLength);
+		bytes.set(carriedBytes);
+		bytes.set(decoded, carriedBytes.length);
+		const sampleCount = Math.floor(bytes.length / Int16Array.BYTES_PER_ELEMENT);
+		carriedBytes = bytes.slice(sampleCount * Int16Array.BYTES_PER_ELEMENT);
+		return new Int16Array(bytes.buffer, 0, sampleCount);
+	};
 };
 
 const encodeBase64Pcm16 = (pcm16Samples) =>
@@ -19,10 +29,11 @@ const encodeBase64Pcm16 = (pcm16Samples) =>
 	).toString("base64");
 
 const createIntegerFactorDownsampler = (factor) => {
+	const decodePcm16 = createPcm16ChunkDecoder();
 	let remainder = new Int16Array(0);
 
 	return (base64Value) => {
-		const pcm16 = decodeBase64Pcm16(base64Value);
+		const pcm16 = decodePcm16(base64Value);
 		const nextInput = new Int16Array(remainder.length + pcm16.length);
 		nextInput.set(remainder);
 		nextInput.set(pcm16, remainder.length);
@@ -51,12 +62,22 @@ const createIntegerFactorDownsampler = (factor) => {
 	};
 };
 
+/**
+ * Linear-interpolating resampler whose output sample `k` always reads input
+ * position `k * inputRate / outputRate` in the whole stream, so chunked input
+ * produces the same samples as one contiguous buffer.
+ */
 const createInterpolatingResampler = ({ inputRate, outputRate }) => {
-	let remainder = new Float32Array(0);
+	const decodePcm16 = createPcm16ChunkDecoder();
 	const sampleRatio = inputRate / outputRate;
+	let remainder = new Float32Array(0);
+	/** Stream index of `remainder[0]`. */
+	let remainderStart = 0;
+	/** Stream index of the next output sample. */
+	let nextOutputIndex = 0;
 
 	return (base64Value) => {
-		const pcm16 = decodeBase64Pcm16(base64Value);
+		const pcm16 = decodePcm16(base64Value);
 		const nextInput = new Float32Array(remainder.length + pcm16.length);
 		nextInput.set(remainder);
 
@@ -64,30 +85,31 @@ const createInterpolatingResampler = ({ inputRate, outputRate }) => {
 			nextInput[remainder.length + index] = pcm16[index] / 32768;
 		}
 
-		const outputLength = Math.floor((nextInput.length - 1) / sampleRatio);
-		if (outputLength <= 0) {
-			remainder = nextInput;
-			return "";
-		}
-
-		const output = new Int16Array(outputLength);
-
-		for (let index = 0; index < outputLength; index += 1) {
-			const position = index * sampleRatio;
+		const samples = [];
+		for (;;) {
+			const position = nextOutputIndex * sampleRatio - remainderStart;
 			const leftIndex = Math.floor(position);
-			const rightIndex = Math.min(leftIndex + 1, nextInput.length - 1);
+			if (leftIndex + 1 >= nextInput.length) {
+				break;
+			}
 			const blend = position - leftIndex;
 			const sample =
 				nextInput[leftIndex] +
-				(nextInput[rightIndex] - nextInput[leftIndex]) * blend;
-
-			output[index] = clampPcm16Sample(sample * 32768);
+				(nextInput[leftIndex + 1] - nextInput[leftIndex]) * blend;
+			samples.push(clampPcm16Sample(sample * 32768));
+			nextOutputIndex += 1;
 		}
 
-		const consumedSamples = Math.floor(outputLength * sampleRatio);
-		remainder = nextInput.slice(Math.max(0, consumedSamples));
+		const consumedSamples = Math.min(
+			nextInput.length,
+			Math.max(0, Math.floor(nextOutputIndex * sampleRatio - remainderStart)),
+		);
+		remainder = nextInput.slice(consumedSamples);
+		remainderStart += consumedSamples;
 
-		return encodeBase64Pcm16(output);
+		return samples.length > 0
+			? encodeBase64Pcm16(Int16Array.from(samples))
+			: "";
 	};
 };
 

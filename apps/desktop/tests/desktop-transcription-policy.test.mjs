@@ -4,7 +4,8 @@ import { createDesktopSystemAudioPolicy } from "../src/desktop-transcription-pol
 
 test("darwin system audio prompt state still auto-bootstraps when helper exists", () => {
 	const policy = createDesktopSystemAudioPolicy({
-		helperPath: "/Graneri.app/Contents/Resources/app/bin/graneri-system-audio-helper",
+		helperPath:
+			"/Graneri.app/Contents/Resources/app/bin/graneri-system-audio-helper",
 		permissionState: "prompt",
 		platform: "darwin",
 	});
@@ -21,7 +22,8 @@ test("darwin system audio prompt state still auto-bootstraps when helper exists"
 
 test("darwin system audio blocked state disables auto-bootstrap", () => {
 	const policy = createDesktopSystemAudioPolicy({
-		helperPath: "/Graneri.app/Contents/Resources/app/bin/graneri-system-audio-helper",
+		helperPath:
+			"/Graneri.app/Contents/Resources/app/bin/graneri-system-audio-helper",
 		permissionState: "blocked",
 		platform: "darwin",
 	});

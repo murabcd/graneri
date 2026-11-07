@@ -15,7 +15,8 @@ import {
 } from "../src/lib/note-template-stream.js";
 import { parseTranscriptionLanguageInput } from "../src/lib/transcription-languages.js";
 import { admitHostedOpenAiRequest } from "./hosted-openai-admission.js";
-import { type JsonObject, readJsonBody, sendJson } from "./http-utils.js";
+import { readHostedRouteJsonBody } from "./hosted-route-response.js";
+import { type JsonObject, sendJson } from "./http-utils.js";
 import {
 	createServerWideEvent,
 	createServerWideEventEmitter,
@@ -48,15 +49,13 @@ class ApplyTemplateRequestError extends Error {
 	}
 }
 
-const getApplyTemplatePayload = async (request: IncomingMessage) => {
-	const {
-		title = "",
-		noteText = "",
-		transcriptionLanguage: rawTranscriptionLanguage,
-		transcript = "",
-		template,
-	} = await readJsonBody<ApplyTemplateRequestBody>(request);
-
+const getApplyTemplatePayload = ({
+	title = "",
+	noteText = "",
+	transcriptionLanguage: rawTranscriptionLanguage,
+	transcript = "",
+	template,
+}: ApplyTemplateRequestBody) => {
 	if (!noteText.trim()) {
 		throw new ApplyTemplateRequestError("Note text is required.", 400);
 	}
@@ -135,31 +134,31 @@ export const handleApplyTemplateRequest = async (
 		return;
 	}
 
-	let payload: Awaited<ReturnType<typeof getApplyTemplatePayload>>;
-	try {
-		payload = await getApplyTemplatePayload(request);
-	} catch (error) {
-		if (error instanceof ApplyTemplateRequestError) {
-			wideEvent.outcome = "error";
-			wideEvent.status_code = error.statusCode;
-			wideEvent.error_code = "invalid_request";
-			emitWideEvent("error");
-			sendJson(response, error.statusCode, {
-				error: error.message,
-			});
-			return;
-		}
+	const requestBody = await readHostedRouteJsonBody<ApplyTemplateRequestBody>({
+		emit: () => emitWideEvent("error"),
+		event: wideEvent,
+		request,
+		response,
+	});
+	if (!requestBody.ok) {
+		return;
+	}
 
-		recordServerError({
-			error,
-			event: wideEvent,
-			operation: "request_parse",
-		});
+	let payload: ReturnType<typeof getApplyTemplatePayload>;
+	try {
+		payload = getApplyTemplatePayload(requestBody.body);
+	} catch (error) {
+		if (!(error instanceof ApplyTemplateRequestError)) {
+			throw error;
+		}
 		wideEvent.outcome = "error";
-		wideEvent.status_code = 400;
-		wideEvent.error_code = "request_parse_failed";
+		wideEvent.status_code = error.statusCode;
+		wideEvent.error_code = "invalid_request";
 		emitWideEvent("error");
-		throw error;
+		sendJson(response, error.statusCode, {
+			error: error.message,
+		});
+		return;
 	}
 
 	const {
@@ -186,9 +185,19 @@ export const handleApplyTemplateRequest = async (
 	const writeEvent = (payload: JsonObject) => {
 		response.write(`${JSON.stringify(payload)}\n`);
 	};
+	// Headers are already sent, so a client that disconnects can only be
+	// observed through the response closing early; stop generating then.
+	const clientDisconnect = new AbortController();
+	const abortOnClientDisconnect = () => {
+		if (!response.writableEnded) {
+			clientDisconnect.abort(new Error("Client closed the request."));
+		}
+	};
+	response.once("close", abortOnClientDisconnect);
 
 	try {
 		const result = await generateText({
+			abortSignal: clientDisconnect.signal,
 			model: openai(NOTE_GENERATION_MODEL_ID),
 			providerOptions: getOpenAiModelProviderOptions(NOTE_GENERATION_MODEL_ID, {
 				reasoningEffort: "none",
@@ -253,6 +262,12 @@ export const handleApplyTemplateRequest = async (
 			operation: "template_stream",
 		});
 		wideEvent.outcome = "error";
+		if (clientDisconnect.signal.aborted) {
+			wideEvent.status_code = 499;
+			wideEvent.error_code = "client_closed_request";
+			emitWideEvent("error");
+			return;
+		}
 		wideEvent.status_code = 500;
 		wideEvent.error_code = "template_stream_failed";
 		emitWideEvent("error");
@@ -265,5 +280,7 @@ export const handleApplyTemplateRequest = async (
 			error: message,
 		});
 		response.end();
+	} finally {
+		response.off("close", abortOnClientDisconnect);
 	}
 };

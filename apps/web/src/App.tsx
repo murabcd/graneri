@@ -44,6 +44,7 @@ import { WorkspaceComposer } from "@/components/workspaces/workspace-composer";
 import { useDesktopApplicationCommands } from "@/lib/application-command";
 import { type AuthSession, authClient } from "@/lib/auth-client";
 import { DESKTOP_AUTH_SAFE_TOP_CLASS } from "@/lib/desktop-chrome";
+import { useConvexAuthTokenFailure } from "@/lib/graneri-convex-auth-provider";
 import { useNavigationHistoryShortcuts } from "@/lib/navigation-history-state";
 import {
 	getSuggestedWorkspaceName,
@@ -91,6 +92,7 @@ const useAppBootstrapState = () => {
 	const [workspaceError, setWorkspaceError] = React.useState<string | null>(
 		null,
 	);
+	const [welcomeError, setWelcomeError] = React.useState<string | null>(null);
 	const workspaceNameSeededForRef = React.useRef<string | null>(null);
 	const [sharedNoteShareId, setSharedNoteShareId] = React.useState<
 		string | null
@@ -250,9 +252,10 @@ const useAppBootstrapState = () => {
 	const handleContinueFromWelcomeCelebration = React.useCallback(() => {
 		startWorkspaceCreation(async () => {
 			try {
+				setWelcomeError(null);
 				await markWelcomeCelebrationSeen({});
 			} catch (error) {
-				setWorkspaceError(
+				setWelcomeError(
 					error instanceof Error
 						? error.message
 						: "Failed to continue onboarding.",
@@ -304,6 +307,7 @@ const useAppBootstrapState = () => {
 		sharedNoteShareId,
 		shouldLoadDesktopPermissions,
 		shouldShowDesktopPermissionsScreen: desktopPermissions.shouldShow,
+		welcomeError,
 		workspaceError,
 		workspaceName,
 		workspaces,
@@ -323,7 +327,8 @@ function MainApp() {
 		(controller.session?.user && !controller.isConvexAuthenticated)
 	) {
 		return (
-			<AuthBootstrapScreen
+			<ConvexAuthPendingScreen
+				sessionId={controller.session?.session.id ?? null}
 				isDesktopApp={controller.isDesktopApp}
 				isDesktopMac={controller.isDesktopMac}
 			/>
@@ -365,6 +370,7 @@ function MainApp() {
 		if (!controller.onboardingStatus.hasSeenWelcomeCelebration) {
 			return (
 				<WelcomeCelebrationScreen
+					error={controller.welcomeError}
 					isDesktopMac={controller.isDesktopMac}
 					isSubmitting={controller.isCreatingWorkspace}
 					onContinue={controller.handleContinueFromWelcomeCelebration}
@@ -438,6 +444,7 @@ function MainApp() {
 			onContinueFromWelcomeCelebration={
 				controller.handleContinueFromWelcomeCelebration
 			}
+			welcomeError={controller.welcomeError}
 			workspaceError={controller.workspaceError}
 			workspaceName={controller.workspaceName}
 			onWorkspaceNameChange={controller.setWorkspaceName}
@@ -483,6 +490,7 @@ function AppGate({
 	onboardingStatus,
 	workspaceState,
 	onContinueFromWelcomeCelebration,
+	welcomeError,
 	workspaceError,
 	workspaceName,
 	onWorkspaceNameChange,
@@ -520,6 +528,7 @@ function AppGate({
 		isCreatingWorkspace: boolean;
 	};
 	onContinueFromWelcomeCelebration: () => void;
+	welcomeError: string | null;
 	workspaceError: string | null;
 	workspaceName: string;
 	onWorkspaceNameChange: (value: string) => void;
@@ -556,7 +565,8 @@ function AppGate({
 	} = desktopPermissionState;
 	if (isSessionPending || (session?.user && !isConvexAuthenticated)) {
 		return (
-			<AuthBootstrapScreen
+			<ConvexAuthPendingScreen
+				sessionId={session?.session.id ?? null}
 				isDesktopApp={isDesktopApp}
 				isDesktopMac={isDesktopMac}
 			/>
@@ -589,6 +599,7 @@ function AppGate({
 		if (!onboardingStatus.hasSeenWelcomeCelebration) {
 			return (
 				<WelcomeCelebrationScreen
+					error={welcomeError}
 					isDesktopMac={isDesktopMac}
 					isSubmitting={isCreatingWorkspace}
 					onContinue={onContinueFromWelcomeCelebration}
@@ -715,10 +726,12 @@ function OnboardingStepCard({
 }
 
 function WelcomeCelebrationScreen({
+	error,
 	isDesktopMac,
 	isSubmitting,
 	onContinue,
 }: {
+	error: string | null;
 	isDesktopMac: boolean;
 	isSubmitting: boolean;
 	onContinue: () => void;
@@ -828,12 +841,69 @@ function WelcomeCelebrationScreen({
 				title="You&apos;re in"
 				description="Your account is ready. Let&apos;s set up your first workspace."
 			>
+				{error ? (
+					<div
+						role="alert"
+						className="mb-4 flex items-start gap-3 rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-sm text-warning-foreground"
+					>
+						<TriangleAlert className="mt-0.5 size-4 shrink-0" />
+						<p>{error}</p>
+					</div>
+				) : null}
 				<Button className="w-full" onClick={onContinue} disabled={isSubmitting}>
 					{isSubmitting ? (
 						<LoaderCircle className="size-4 animate-spin" />
 					) : null}
 					Set up workspace
 				</Button>
+			</OnboardingStepCard>
+		</OnboardingStepLayout>
+	);
+}
+
+/**
+ * Shown while the signed-in session is exchanged for a Convex token. A failed
+ * exchange for this session surfaces an error with retry instead of an endless
+ * loading screen.
+ */
+function ConvexAuthPendingScreen({
+	sessionId,
+	isDesktopApp,
+	isDesktopMac,
+}: {
+	sessionId: string | null;
+	isDesktopApp: boolean;
+	isDesktopMac: boolean;
+}) {
+	const { failedSessionId, retry } = useConvexAuthTokenFailure();
+	if (!sessionId || failedSessionId !== sessionId) {
+		return (
+			<AuthBootstrapScreen
+				isDesktopApp={isDesktopApp}
+				isDesktopMac={isDesktopMac}
+			/>
+		);
+	}
+
+	return (
+		<OnboardingStepLayout isDesktopMac={isDesktopMac}>
+			<OnboardingStepCard
+				title="Couldn&apos;t connect"
+				description="Graneri couldn&apos;t verify your session. Check your connection and try again."
+			>
+				<div className="flex flex-col gap-3">
+					<Button type="button" className="w-full" onClick={retry}>
+						Try again
+					</Button>
+					<Button
+						type="button"
+						variant="ghost"
+						className="w-full"
+						onClick={() => void authClient.signOut()}
+					>
+						Sign out
+					</Button>
+				</div>
 			</OnboardingStepCard>
 		</OnboardingStepLayout>
 	);

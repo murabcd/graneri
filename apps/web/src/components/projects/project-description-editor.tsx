@@ -12,6 +12,7 @@ import { useMutation, useQuery } from "convex/react";
 import { LoaderCircle, Zap } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
+import { useSeededFormState } from "@/hooks/use-seeded-form-state";
 import { logError } from "@/lib/logger";
 import { optimisticUpdateProjectList } from "@/lib/optimistic-projects";
 import { requestGeneratedProjectDescription } from "@/lib/project-description-generation";
@@ -23,10 +24,16 @@ export function ProjectDescriptionEditor({
 }: {
 	project: Doc<"projects">;
 }) {
-	const [description, setDescription] = React.useReducer(
-		(_current: string, next: string) => next,
-		project.description,
-	);
+	// Follows live description updates (other tabs, collaborators) while the
+	// local text is pristine; unsaved edits are kept.
+	const {
+		form: description,
+		resetForm: resetDescription,
+		setForm: setDescription,
+	} = useSeededFormState({
+		identity: project._id,
+		baseline: project.description,
+	});
 	const [isGenerating, setIsGenerating] = React.useState(false);
 	const descriptionContext = useQuery(api.projectDescriptions.getContext, {
 		workspaceId: project.workspaceId,
@@ -56,7 +63,7 @@ export function ProjectDescriptionEditor({
 		(event: React.ChangeEvent<HTMLTextAreaElement>) => {
 			setDescription(event.target.value);
 		},
-		[],
+		[setDescription],
 	);
 
 	const handleDescriptionBlur = React.useCallback(() => {
@@ -74,9 +81,9 @@ export function ProjectDescriptionEditor({
 				error,
 				message: "Failed to update project description",
 			});
-			setDescription(project.description);
+			resetDescription();
 		});
-	}, [description, project, updateDescription]);
+	}, [description, project, resetDescription, updateDescription]);
 
 	const handleGenerateDescription = React.useCallback(async () => {
 		if (isGenerating || descriptionContext === undefined || !canGenerate) {
@@ -118,6 +125,7 @@ export function ProjectDescriptionEditor({
 		descriptionContext,
 		isGenerating,
 		project,
+		setDescription,
 		updateDescription,
 	]);
 

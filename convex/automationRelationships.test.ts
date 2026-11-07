@@ -212,6 +212,124 @@ test("deleting a chat moves its automation to a fresh chat", async () => {
 	expect(movedAutomation?.nextRunAt).not.toBeNull();
 });
 
+test("deleting a chat preserves a user pause on its moved automation", async () => {
+	const { asOwner, workspaceId } = await createWorkspace();
+	await saveChatMessage({
+		asOwner,
+		chatId: "paused-chat-to-delete",
+		text: "Create an automation",
+		workspaceId,
+	});
+	const automation = await asOwner.mutation(api.automations.create, {
+		projectId: null,
+		workspaceId,
+		title: "Paused review",
+		prompt: "Review the workspace.",
+		model: DEFAULT_CHAT_MODEL_ID,
+		reasoningEffort: "medium",
+		serviceTier: "auto",
+		webSearchEnabled: false,
+		appsEnabled: true,
+		appSources: [],
+		destination: "current_chat",
+		deliveryPolicy: "always",
+		schedule: dailySchedule,
+		target: { kind: "workspace" },
+		chatId: "paused-chat-to-delete",
+	});
+	await asOwner.mutation(api.automations.togglePaused, {
+		automationId: automation.id,
+	});
+
+	await asOwner.mutation(api.chats.moveToTrash, {
+		workspaceId,
+		chatId: automation.chatId,
+	});
+	// Restoring an archived chat must not resume a pause the user chose.
+	await asOwner.mutation(api.chats.restore, {
+		workspaceId,
+		chatId: automation.chatId,
+	});
+	expect(
+		(
+			await asOwner.query(api.automations.get, {
+				automationId: automation.id,
+			})
+		)?.isPaused,
+	).toBe(true);
+
+	await asOwner.mutation(api.chats.moveToTrash, {
+		workspaceId,
+		chatId: automation.chatId,
+	});
+	await asOwner.mutation(api.chats.remove, {
+		workspaceId,
+		chatId: automation.chatId,
+	});
+
+	const moved = await asOwner.query(api.automations.get, {
+		automationId: automation.id,
+	});
+	expect(moved?.chatId).toMatch(/^automation-/);
+	expect(moved?.destination).toBe("standalone");
+	expect(moved?.isPaused).toBe(true);
+	expect(moved?.status).toBe("paused");
+	expect(moved?.nextRunAt).toBeNull();
+});
+
+test("an attached automation cannot run or resume into an archived chat", async () => {
+	const { asOwner, t, workspaceId } = await createWorkspace();
+	await saveChatMessage({
+		asOwner,
+		chatId: "archived-automation-chat",
+		text: "Create an automation",
+		workspaceId,
+	});
+	const automation = await asOwner.mutation(api.automations.create, {
+		projectId: null,
+		workspaceId,
+		title: "Archived review",
+		prompt: "Review the workspace.",
+		model: DEFAULT_CHAT_MODEL_ID,
+		reasoningEffort: "medium",
+		serviceTier: "auto",
+		webSearchEnabled: false,
+		appsEnabled: true,
+		appSources: [],
+		destination: "current_chat",
+		deliveryPolicy: "always",
+		schedule: dailySchedule,
+		target: { kind: "workspace" },
+		chatId: "archived-automation-chat",
+	});
+	await asOwner.mutation(api.chats.moveToTrash, {
+		workspaceId,
+		chatId: automation.chatId,
+	});
+
+	await expect(
+		asOwner.mutation(api.automations.runNow, { automationId: automation.id }),
+	).rejects.toThrow("Restore this automation's chat before running it.");
+	await expect(
+		asOwner.mutation(api.automations.togglePaused, {
+			automationId: automation.id,
+		}),
+	).rejects.toThrow("Restore this automation's chat before running it.");
+
+	const chat = await t.run(async (ctx) =>
+		ctx.db
+			.query("chats")
+			.withIndex("by_ownerTokenIdentifier_and_workspaceId_and_chatId", (q) =>
+				q
+					.eq("ownerTokenIdentifier", ownerIdentity.tokenIdentifier)
+					.eq("workspaceId", workspaceId)
+					.eq("chatId", automation.chatId),
+			)
+			.unique(),
+	);
+	expect(chat?.isArchived).toBe(true);
+});
+
 test("deleting an automation leaves its chat", async () => {
 	const { asOwner, workspaceId } = await createWorkspace();
 

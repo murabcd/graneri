@@ -2,7 +2,10 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createAudioVolumeStats } from "./audio-volume-stats.mjs";
 import { logError, logInfo } from "./logger.mjs";
-import { stopNativeAudioHelperSession } from "./native-audio-helper-session.mjs";
+import {
+	NativeAudioCaptureSupersededError,
+	stopNativeAudioHelperSession,
+} from "./native-audio-helper-session.mjs";
 
 const captureHealthTimeoutMs = 3_000;
 const combinedAudioInterruptionReason = "combined_audio_interrupted";
@@ -121,15 +124,28 @@ export const createCombinedAudioCaptureController = ({
 			let didStartDebugRecorder = false;
 			let session;
 
+			const settleSuperseded = (details) => {
+				logInfo({
+					message: "[combined-audio] settling superseded helper start",
+					details: {
+						...details,
+						currentRequestId: startRequestId,
+						didResolve,
+						requestId,
+					},
+				});
+				if (didResolve) {
+					return;
+				}
+
+				didResolve = true;
+				rejectPromise(new NativeAudioCaptureSupersededError("combined audio"));
+			};
+
 			const rejectStart = (error) => {
 				if (requestId !== startRequestId) {
-					logInfo({
-						message: "[combined-audio] ignoring stale helper start failure",
-						details: {
-							requestId,
-							currentRequestId: startRequestId,
-							message: error instanceof Error ? error.message : String(error),
-						},
+					settleSuperseded({
+						message: error instanceof Error ? error.message : String(error),
 					});
 					return;
 				}
@@ -172,13 +188,7 @@ export const createCombinedAudioCaptureController = ({
 
 			const resolveStart = (payload) => {
 				if (requestId !== startRequestId) {
-					logInfo({
-						message: "[combined-audio] ignoring stale helper ready event",
-						details: {
-							requestId,
-							currentRequestId: startRequestId,
-						},
-					});
+					settleSuperseded({ event: "ready" });
 					return;
 				}
 
@@ -263,6 +273,9 @@ export const createCombinedAudioCaptureController = ({
 					microphone: 0,
 					systemAudio: 0,
 				},
+				// The helper always taps both sources; detaching system audio only
+				// stops routing its chunks so the microphone lane keeps running.
+				systemAudioAttached: true,
 				audioDebugStartPromise: null,
 			};
 			activeSession = session;
@@ -416,7 +429,7 @@ export const createCombinedAudioCaptureController = ({
 						});
 					}
 
-					if (systemAudioPcm16) {
+					if (systemAudioPcm16 && session.systemAudioAttached) {
 						session.sourceChunkCounts.systemAudio += 1;
 						if (session.sourceChunkCounts.systemAudio === 1) {
 							logDesktopTurnDebug("combined_audio.source_chunk_started", {
@@ -473,13 +486,7 @@ export const createCombinedAudioCaptureController = ({
 				session.lineReader = lineReader;
 				session.cleanupTimeout = setTimeout(() => {
 					if (requestId !== startRequestId) {
-						logInfo({
-							message: "[combined-audio] cleared stale helper startup timeout",
-							details: {
-								requestId,
-								currentRequestId: startRequestId,
-							},
-						});
+						settleSuperseded({ event: "startup_timeout" });
 						return;
 					}
 
@@ -590,8 +597,28 @@ export const createCombinedAudioCaptureController = ({
 		});
 	};
 
+	const setSystemAudioAttached = (isAttached) => {
+		if (!activeSession) {
+			return false;
+		}
+
+		activeSession.systemAudioAttached = isAttached;
+		return true;
+	};
+
 	return {
-		getSampleRate: (source) => activeSession?.sampleRates?.[source] ?? null,
+		attachSystemAudio: () => setSystemAudioAttached(true),
+		detachSystemAudio: () => setSystemAudioAttached(false),
+		getSampleRate: (source) => {
+			if (
+				!activeSession ||
+				(source === "systemAudio" && !activeSession.systemAudioAttached)
+			) {
+				return null;
+			}
+
+			return activeSession.sampleRates[source] ?? null;
+		},
 		isActive: () => activeSession !== null,
 		start,
 		stop,

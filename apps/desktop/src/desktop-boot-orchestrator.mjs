@@ -1,10 +1,5 @@
+import { isActiveTranscriptionPhase } from "./desktop-transcription-runtime.mjs";
 import { logError } from "./logger.mjs";
-
-const activeTranscriptionPhases = new Set([
-	"starting",
-	"listening",
-	"reconnecting",
-]);
 
 export const createDesktopBootOrchestrator = ({
 	app,
@@ -108,7 +103,7 @@ export const createDesktopBootOrchestrator = ({
 			});
 
 			powerMonitor.on("suspend", () => {
-				if (!activeTranscriptionPhases.has(getTranscriptionPhase())) {
+				if (!isActiveTranscriptionPhase(getTranscriptionPhase())) {
 					return;
 				}
 

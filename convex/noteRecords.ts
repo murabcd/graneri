@@ -1,5 +1,7 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
+import { setCalendarNoteRelationshipsArchived } from "./calendarNoteRelationships";
+import { applyNoteArchiveStateToChatsBatch } from "./chats";
 import {
 	commitCurrentNoteDocument,
 	type parseNoteDocument,
@@ -46,6 +48,13 @@ export const setNoteProject = async (
 	});
 };
 
+/**
+ * The only note archive transition. Every trash, restore, or implicit unarchive
+ * (save, version restore) goes through here so the note row, its document
+ * search projection, its calendar relationship projections, and its chats move
+ * together. Chat batches beyond the first continue asynchronously and are
+ * fenced on the note's current archive state.
+ */
 export const setNoteArchived = async (
 	ctx: MutationCtx,
 	note: Doc<"notes">,
@@ -63,6 +72,13 @@ export const setNoteArchived = async (
 		projectId: note.projectId,
 		isArchived,
 		updatedAt: now,
+	});
+	await setCalendarNoteRelationshipsArchived({ ctx, isArchived, note });
+	await applyNoteArchiveStateToChatsBatch(ctx, {
+		ownerTokenIdentifier: note.ownerTokenIdentifier,
+		workspaceId: note.workspaceId,
+		noteId: note._id,
+		isArchived,
 	});
 };
 

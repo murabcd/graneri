@@ -62,6 +62,7 @@ import { RenamePopoverContent } from "@/components/navigation/rename-popover";
 import { ProjectIcon } from "@/components/projects/project-icon";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
 import { useDropdownPopoverHandoff } from "@/hooks/use-dropdown-popover-handoff";
+import { useSingleFlightAction } from "@/hooks/use-single-flight-action";
 import { logError } from "@/lib/logger";
 import type { NoteListItem } from "@/lib/note-types";
 import {
@@ -245,9 +246,14 @@ function useNoteActionsMenu({
 	const [confirmOpen, setConfirmOpen] = React.useState(false);
 	const [menuOpen, setMenuOpen] = React.useState(false);
 	const [versionHistoryOpen, setVersionHistoryOpen] = React.useState(false);
-	const [isMovingToTrash, setIsMovingToTrash] = React.useState(false);
-	const [isUpdatingShare, setIsUpdatingShare] = React.useState(false);
-	const [isUpdatingProject, setIsUpdatingProject] = React.useState(false);
+	// Ref-backed single-flight guards: a second click in the same frame is
+	// rejected before React re-renders the pending state.
+	const { isPending: isMovingToTrash, run: runMoveToTrash } =
+		useSingleFlightAction();
+	const { isPending: isUpdatingShare, run: runShareUpdate } =
+		useSingleFlightAction();
+	const { isPending: isUpdatingProject, run: runProjectUpdate } =
+		useSingleFlightAction();
 	const { handleToggleStar, isUpdatingStar, note } = useNoteStarControl({
 		noteId,
 	});
@@ -354,65 +360,63 @@ function useNoteActionsMenu({
 
 	const handleSetVisibility = React.useCallback(
 		async (visibility: NoteVisibility) => {
-			if (!note || !activeWorkspaceId || isUpdatingShare) {
+			if (!note || !activeWorkspaceId) {
 				return;
 			}
 
-			setIsUpdatingShare(true);
+			await runShareUpdate(async () => {
+				try {
+					if (visibility === "private") {
+						if (note.visibility === "private") {
+							return;
+						}
 
-			try {
-				if (visibility === "private") {
-					if (note.visibility === "private") {
+						await updateVisibility({
+							workspaceId: activeWorkspaceId,
+							id: noteId,
+							visibility: "private",
+						});
+						toast.success("Note is now private");
 						return;
 					}
 
-					await updateVisibility({
-						workspaceId: activeWorkspaceId,
-						id: noteId,
-						visibility: "private",
+					let shareId = note.shareId;
+					if (note.visibility !== "public" || !shareId) {
+						const result = await updateVisibility({
+							workspaceId: activeWorkspaceId,
+							id: noteId,
+							visibility: "public",
+						});
+						shareId = result.shareId;
+					}
+
+					if (!shareId) {
+						throw new Error("Missing share identifier.");
+					}
+
+					const shareUrl = await buildNoteShareUrl(shareId);
+					await writeTextToClipboard(shareUrl);
+					toast.success(
+						note.visibility === "public"
+							? "Share link copied"
+							: "Note shared and link copied",
+					);
+				} catch (error) {
+					logError({
+						event: "client.error",
+						error: error,
+						message: "Failed to update note visibility",
 					});
-					toast.success("Note is now private");
-					return;
+					toast.error("Failed to update sharing");
 				}
-
-				let shareId = note.shareId;
-				if (note.visibility !== "public" || !shareId) {
-					const result = await updateVisibility({
-						workspaceId: activeWorkspaceId,
-						id: noteId,
-						visibility: "public",
-					});
-					shareId = result.shareId;
-				}
-
-				if (!shareId) {
-					throw new Error("Missing share identifier.");
-				}
-
-				const shareUrl = await buildNoteShareUrl(shareId);
-				await writeTextToClipboard(shareUrl);
-				toast.success(
-					note.visibility === "public"
-						? "Share link copied"
-						: "Note shared and link copied",
-				);
-			} catch (error) {
-				logError({
-					event: "client.error",
-					error: error,
-					message: "Failed to update note visibility",
-				});
-				toast.error("Failed to update sharing");
-			} finally {
-				setIsUpdatingShare(false);
-			}
+			});
 		},
-		[activeWorkspaceId, isUpdatingShare, note, noteId, updateVisibility],
+		[activeWorkspaceId, note, noteId, runShareUpdate, updateVisibility],
 	);
 
 	const handleSetProject = React.useCallback(
 		async (projectId: Id<"projects"> | null) => {
-			if (!note || !activeWorkspaceId || isUpdatingProject) {
+			if (!note || !activeWorkspaceId) {
 				return;
 			}
 
@@ -422,56 +426,50 @@ function useNoteActionsMenu({
 			}
 
 			setMenuOpen(false);
-			setIsUpdatingProject(true);
-
-			try {
-				await setProject({
-					workspaceId: activeWorkspaceId,
-					id: noteId,
-					projectId,
-				});
-				toast.success(
-					projectId ? "Note moved to project" : "Removed from project",
-				);
-			} catch (error) {
-				logError({
-					event: "client.error",
-					error: error,
-					message: "Failed to update project",
-				});
-				toast.error("Failed to update project");
-			} finally {
-				setIsUpdatingProject(false);
-			}
+			await runProjectUpdate(async () => {
+				try {
+					await setProject({
+						workspaceId: activeWorkspaceId,
+						id: noteId,
+						projectId,
+					});
+					toast.success(
+						projectId ? "Note moved to project" : "Removed from project",
+					);
+				} catch (error) {
+					logError({
+						event: "client.error",
+						error: error,
+						message: "Failed to update project",
+					});
+					toast.error("Failed to update project");
+				}
+			});
 		},
-		[activeWorkspaceId, isUpdatingProject, note, noteId, setProject],
+		[activeWorkspaceId, note, noteId, runProjectUpdate, setProject],
 	);
 
 	const handleMoveToTrash = React.useCallback(() => {
-		if (!activeWorkspaceId || isMovingToTrash) {
+		if (!activeWorkspaceId) {
 			return;
 		}
 
-		setIsMovingToTrash(true);
-
-		void moveToTrash({ workspaceId: activeWorkspaceId, id: noteId })
-			.then(() => {
+		void runMoveToTrash(async () => {
+			try {
+				await moveToTrash({ workspaceId: activeWorkspaceId, id: noteId });
 				onMoveToTrash?.(noteId);
 				setConfirmOpen(false);
 				toast.success("Note moved to trash");
-			})
-			.catch((error) => {
+			} catch (error) {
 				logError({
 					event: "client.error",
 					error: error,
 					message: "Failed to move note to trash",
 				});
 				toast.error("Failed to move note to trash");
-			})
-			.finally(() => {
-				setIsMovingToTrash(false);
-			});
-	}, [activeWorkspaceId, isMovingToTrash, moveToTrash, noteId, onMoveToTrash]);
+			}
+		});
+	}, [activeWorkspaceId, moveToTrash, noteId, onMoveToTrash, runMoveToTrash]);
 
 	const handleConfirmTrashOpen = React.useCallback(() => {
 		setMenuOpen(false);

@@ -32,10 +32,11 @@ import {
 	UsersRound,
 	X,
 } from "lucide-react";
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ManageDialogShell } from "@/components/ui/manage-dialog-shell";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
+import { useSeededDraftCollection } from "@/hooks/use-seeded-form-state";
 import {
 	createUniqueDraftName,
 	createUniqueDraftSlug,
@@ -67,16 +68,10 @@ type TemplateDraft = {
 		prompt: string;
 	}>;
 };
-type TemplateSectionDraft = TemplateDraft["sections"][number];
 
 export type TemplatesDialogProps = {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-};
-
-type TemplateEditorState = {
-	templates: TemplateDraft[];
-	activeTemplate: TemplateSlug | null;
 };
 
 const toTemplateDrafts = (
@@ -102,247 +97,37 @@ const toTemplateDrafts = (
 		})),
 	}));
 
-const areTemplateSectionsEqual = (
-	left: TemplateSectionDraft[],
-	right: TemplateSectionDraft[],
-) => {
-	if (left.length !== right.length) {
-		return false;
-	}
-
-	for (const [index, section] of left.entries()) {
-		const otherSection = right[index];
-		if (
-			!otherSection ||
-			section.id !== otherSection.id ||
-			section.title !== otherSection.title ||
-			section.prompt !== otherSection.prompt
-		) {
-			return false;
-		}
-	}
-
-	return true;
-};
-
-const areTemplateDraftsEqual = (
-	left: TemplateDraft[],
-	right: TemplateDraft[],
-): boolean =>
-	left.length === right.length &&
-	left.every((template, index) => {
-		const otherTemplate = right[index];
-
-		return (
-			otherTemplate &&
-			template.slug === otherTemplate.slug &&
-			template.name === otherTemplate.name &&
-			template.meetingContext === otherTemplate.meetingContext &&
-			areTemplateSectionsEqual(template.sections, otherTemplate.sections)
-		);
-	});
-
-const getNextActiveTemplate = ({
-	currentActiveTemplate,
-	templates,
-	resetSelection,
-}: {
-	currentActiveTemplate: TemplateSlug | null;
-	templates: TemplateDraft[];
-	resetSelection: boolean;
-}) => {
-	if (!resetSelection && currentActiveTemplate) {
-		const matchingTemplate = templates.find(
-			(template) => template.slug === currentActiveTemplate,
-		);
-
-		if (matchingTemplate) {
-			return matchingTemplate.slug;
-		}
-	}
-
-	return templates[0]?.slug ?? null;
-};
-
-const syncTemplateEditorState = ({
-	currentState,
-	templates,
-	resetSelection,
-}: {
-	currentState: TemplateEditorState;
-	templates: TemplateDraft[];
-	resetSelection: boolean;
-}): TemplateEditorState => ({
-	templates,
-	activeTemplate: getNextActiveTemplate({
-		currentActiveTemplate: currentState.activeTemplate,
-		templates,
-		resetSelection,
-	}),
-});
-
-type TemplateEditorAction =
-	| {
-			type: "sync";
-			templates: TemplateDraft[];
-			resetSelection: boolean;
-	  }
-	| {
-			type: "select";
-			slug: TemplateSlug | null;
-	  }
-	| {
-			type: "update";
-			updater: (templates: TemplateDraft[]) => TemplateDraft[];
-	  };
-
-const templateEditorReducer = (
-	state: TemplateEditorState,
-	action: TemplateEditorAction,
-): TemplateEditorState => {
-	if (action.type === "sync") {
-		return syncTemplateEditorState({
-			currentState: state,
-			templates: action.templates,
-			resetSelection: action.resetSelection,
-		});
-	}
-
-	if (action.type === "select") {
-		return {
-			...state,
-			activeTemplate: action.slug,
-		};
-	}
-
-	const templates = action.updater(state.templates);
-	return syncTemplateEditorState({
-		currentState: state,
-		templates,
-		resetSelection: false,
-	});
-};
-
-const useTemplateEditorState = ({
-	open,
-	templateData,
-}: {
-	open: boolean;
-	templateData:
-		| Array<{
-				slug: string;
-				name: string;
-				meetingContext: string;
-				sections: Array<{
-					id: string;
-					title: string;
-					prompt: string;
-				}>;
-		  }>
-		| undefined;
-}) => {
-	const [state, dispatch] = useReducer(templateEditorReducer, {
-		templates: [],
-		activeTemplate: null,
-	});
-
-	useEffect(() => {
-		if (!templateData) {
-			return;
-		}
-
-		dispatch({
-			type: "sync",
-			templates: toTemplateDrafts(templateData),
-			resetSelection: false,
-		});
-	}, [templateData]);
-
-	useEffect(() => {
-		if (!open) {
-			return;
-		}
-
-		dispatch({
-			type: "sync",
-			templates: templateData ? toTemplateDrafts(templateData) : [],
-			resetSelection: true,
-		});
-	}, [open, templateData]);
-
-	return {
-		activeTemplate: state.activeTemplate,
-		templates: state.templates,
-		selectTemplate: (slug: TemplateSlug | null) =>
-			dispatch({ type: "select", slug }),
-		updateTemplates: (
-			updater: (templates: TemplateDraft[]) => TemplateDraft[],
-		) => dispatch({ type: "update", updater }),
-	};
-};
+const EMPTY_TEMPLATE_DRAFTS: TemplateDraft[] = [];
 
 const useTemplateDraftEditor = ({
-	activeTemplate,
 	activeWorkspaceId,
+	identity,
 	onOpenChange,
 	saveTemplates,
-	selectTemplate,
 	templateData,
-	templates,
-	updateTemplates,
 }: {
-	activeTemplate: TemplateSlug | null;
 	activeWorkspaceId: Id<"workspaces"> | null;
+	identity: string | null;
 	onOpenChange: (open: boolean) => void;
 	saveTemplates: ReturnType<typeof useMutation<typeof api.templates.saveAll>>;
-	selectTemplate: (slug: TemplateSlug | null) => void;
-	templateData:
-		| Array<{
-				slug: string;
-				name: string;
-				meetingContext: string;
-				sections: Array<{
-					id: string;
-					title: string;
-					prompt: string;
-				}>;
-		  }>
-		| undefined;
-	templates: TemplateDraft[];
-	updateTemplates: (
-		updater: (templates: TemplateDraft[]) => TemplateDraft[],
-	) => void;
+	templateData: Parameters<typeof toTemplateDrafts>[0] | undefined;
 }) => {
 	const [isSaving, setIsSaving] = useState(false);
-	const savedTemplates = useMemo(
-		() => (templateData ? toTemplateDrafts(templateData) : []),
+	const baseline = useMemo(
+		() =>
+			templateData ? toTemplateDrafts(templateData) : EMPTY_TEMPLATE_DRAFTS,
 		[templateData],
 	);
-	const selectedTemplate = useMemo(
-		() =>
-			templates.find((template) => template.slug === activeTemplate) ??
-			templates[0] ??
-			null,
-		[activeTemplate, templates],
-	);
-	const hasChanges = useMemo(
-		() => !areTemplateDraftsEqual(templates, savedTemplates),
-		[templates, savedTemplates],
-	);
-
-	const updateSelectedTemplate = (
-		updater: (template: TemplateDraft) => TemplateDraft,
-	) => {
-		if (!selectedTemplate) {
-			return;
-		}
-
-		updateTemplates((currentTemplates) =>
-			currentTemplates.map((template) =>
-				template.slug === selectedTemplate.slug ? updater(template) : template,
-			),
-		);
-	};
+	const {
+		activeDraft: selectedTemplate,
+		activeSlug: activeTemplate,
+		drafts: templates,
+		isDirty: hasChanges,
+		resetDrafts,
+		select: selectTemplate,
+		updateActiveDraft: updateSelectedTemplate,
+		updateDrafts: updateTemplates,
+	} = useSeededDraftCollection({ identity, baseline });
 
 	const updateMeetingContext = (value: string) => {
 		updateSelectedTemplate((template) => ({
@@ -460,7 +245,7 @@ const useTemplateDraftEditor = ({
 
 	const handleCancel = () => {
 		if (hasChanges) {
-			updateTemplates(() => savedTemplates);
+			resetDrafts();
 		}
 
 		onOpenChange(false);
@@ -505,6 +290,7 @@ const useTemplateDraftEditor = ({
 	};
 
 	return {
+		activeTemplate,
 		addSection,
 		canCreateTemplate,
 		createTemplate,
@@ -514,7 +300,9 @@ const useTemplateDraftEditor = ({
 		hasChanges,
 		isSaving,
 		removeSection,
+		selectTemplate,
 		selectedTemplate,
+		templates,
 		updateName,
 		updateMeetingContext,
 		updateSectionPrompt,
@@ -647,21 +435,16 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
 		activeWorkspaceId ? { workspaceId: activeWorkspaceId } : "skip",
 	);
 	const saveTemplates = useMutation(api.templates.saveAll);
-	const { activeTemplate, templates, selectTemplate, updateTemplates } =
-		useTemplateEditorState({
-			open,
-			templateData,
-		});
 	const editor = useTemplateDraftEditor({
-		activeTemplate,
 		activeWorkspaceId,
+		// Drafts seed once per open dialog and workspace; live updates only flow
+		// in while the drafts are pristine.
+		identity: open && activeWorkspaceId ? String(activeWorkspaceId) : null,
 		onOpenChange,
 		saveTemplates,
-		selectTemplate,
 		templateData,
-		templates,
-		updateTemplates,
 	});
+	const { activeTemplate, templates, selectTemplate } = editor;
 	const sensors = useSensors(
 		useSensor(PointerSensor, {
 			activationConstraint: {

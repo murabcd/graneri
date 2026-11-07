@@ -64,6 +64,40 @@ declares `readOnlyHint: true`; missing or write-capable annotations require
 durable user approval before execution. Provider discovery cannot bypass this
 classification by supplying presentation metadata alone.
 
+## OAuth token refresh lifecycle
+
+Refresh-token exchanges commit with compare-and-set, stay isolated per connection, and record a definitive rejection as a disconnected connection.
+
+Zoom and remote MCP OAuth connections refresh inside Convex actions in
+[[convex/appConnectionActions.ts]] when the stored access token is within two
+minutes of expiry. Each exchange commits through
+`appConnections.commitOAuthTokenRefresh` in [[convex/appConnections.ts]], which
+writes only if the row still holds the refresh token that was exchanged; a
+result from a rotated or reconnected token is discarded as superseded and
+callers re-read the connection instead of failing. A token endpoint
+`invalid_grant` response marks the connection `disconnected`, which removes it
+from chat tool assembly and tells settings it needs reauthorization; a winning
+exchange of the same token that commits after a racing rejection restores it,
+and reconnecting always writes `connected`. Transient refresh failures are
+logged and leave the row unchanged, and one provider's failure never removes
+other connections from the chat tool catalog. When a token endpoint omits
+`expires_in`, a fifteen-minute fallback lifetime is stored so the connection is
+not refreshed on every call.
+
+MCP SDK OAuth providers bind code exchange and refresh to the authorization
+server discovered when the flow starts, as `@ai-sdk/mcp` requires.
+[[convex/mcpOAuth.ts]] captures that server in `mcpOAuthStates` and stores it
+on the connection as one `oauthAuthorizationServer` object
+(`oauthAuthorizationServerValidator` in [[convex/oauthTokenRefresh.ts]]), so
+the URL and token endpoint are present together or not at all; every reconnect
+replaces it. Refresh supplies the stored server, and an SDK
+credential invalidation (`invalid_grant` or a revoked client) is a definitive
+rejection while any other redirect outcome is transient. Connections stored
+before the server was persisted cannot refresh; they stay connected until their
+access token is known to have expired and then require reauthorization.
+[[convex/oauthTokenRefresh.ts]] owns the shared rejection classification and
+the refresh outcome contract.
+
 ## Capability metadata and adapters
 
 Capability metadata owns provider identity and behavior while the runtime registry requires one adapter per app source.
@@ -89,6 +123,14 @@ sessions; they must not reimplement form reset, OAuth navigation, connection
 failure cleanup, or workspace-scoped loading. Remote MCP providers enter through
 `use-remote-mcp-connection-session.ts`, while capability identity and defaults
 remain authoritative in `@workspace/ai/capability-metadata`.
+
+Settings rows derive installation state through `getConnectionInstallation`:
+only a `connected` row shows as installed, and any other stored status shows a
+Reconnect action. A connect that resolves after its dialog was closed and
+reopened does not close the new dialog session. Google Calendar and Drive are
+enabled for a workspace only once the linked account holds the required
+scopes; before the OAuth redirect the renderer records a short-lived enable
+intent and applies it when the scopes appear.
 
 ## MCP discovery and cancellation
 

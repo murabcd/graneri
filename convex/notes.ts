@@ -11,7 +11,6 @@ import {
 	createCalendarNoteRelationships,
 	getCalendarEventKey,
 	removeCalendarNoteRelationships,
-	setCalendarNoteRelationshipsArchived,
 } from "./calendarNoteRelationships";
 import {
 	calendarEventSnapshotValidator,
@@ -567,6 +566,9 @@ export const restoreVersion = mutation({
 			ctx,
 			note._id,
 		);
+		if (note.isArchived) {
+			await setNoteArchived(ctx, note, false, now);
+		}
 		const restoredNote = { ...note, isArchived: false, updatedAt: now };
 
 		await createNoteRevision({
@@ -845,6 +847,9 @@ export const save = mutation({
 				return args.id;
 			}
 
+			if (existing.isArchived) {
+				await setNoteArchived(ctx, existing, false, now);
+			}
 			await maybeCreateNoteRevision({
 				ctx,
 				note: existing,
@@ -1071,18 +1076,7 @@ export const moveToTrash = mutation({
 	handler: async (ctx, args) => {
 		const note = await requireOwnedNote(ctx, args.id, args.workspaceId);
 
-		const now = Date.now();
-		await setNoteArchived(ctx, note, true, now);
-		await setCalendarNoteRelationshipsArchived({
-			ctx,
-			isArchived: true,
-			note,
-		});
-		await ctx.runMutation(internal.chats.archiveForNote, {
-			ownerTokenIdentifier: note.ownerTokenIdentifier,
-			workspaceId: args.workspaceId,
-			noteId: args.id,
-		});
+		await setNoteArchived(ctx, note, true, Date.now());
 
 		return null;
 	},
@@ -1097,18 +1091,7 @@ export const restore = mutation({
 	handler: async (ctx, args) => {
 		const note = await requireOwnedNote(ctx, args.id, args.workspaceId);
 
-		const now = Date.now();
-		await setNoteArchived(ctx, note, false, now);
-		await setCalendarNoteRelationshipsArchived({
-			ctx,
-			isArchived: false,
-			note,
-		});
-		await ctx.runMutation(internal.chats.restoreForNote, {
-			ownerTokenIdentifier: note.ownerTokenIdentifier,
-			workspaceId: args.workspaceId,
-			noteId: args.id,
-		});
+		await setNoteArchived(ctx, note, false, Date.now());
 
 		return null;
 	},

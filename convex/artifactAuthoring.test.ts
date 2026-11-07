@@ -270,3 +270,95 @@ test("definite worker rejections terminate the durable job immediately", async (
 		errorText: "Artifact worker returned HTTP 401.",
 	});
 });
+
+const storeDocumentUpload = async (
+	t: ReturnType<typeof convexTest>,
+	content: string,
+) => {
+	const storageId = await t.run(async (ctx) =>
+		ctx.storage.store(new Blob([content], { type: documentMediaType })),
+	);
+	const metadata = await t.run(async (ctx) => ctx.db.system.get(storageId));
+	if (!metadata) {
+		throw new Error("Expected stored artifact metadata.");
+	}
+	return {
+		storageId,
+		sha256: storageSha256ToHex(metadata.sha256),
+		sizeBytes: metadata.size,
+	};
+};
+
+test("late completion after the job closed is terminal and discards its uploads", async () => {
+	const t = convexTest(schema, modules);
+	const { workspaceId } = await createArtifactChat(t);
+	const prepared = await prepareDocumentJob(t, workspaceId, "tool-call-late");
+	if (prepared.status !== "processing") {
+		throw new Error("Expected a processing artifact job.");
+	}
+	await t.mutation(internal.artifactAuthoring.rejectDispatch, {
+		jobId: prepared.jobId,
+		errorText: "Artifact authoring timed out.",
+	});
+	const upload = await storeDocumentUpload(t, "late-output");
+
+	const callbackResponse = await postArtifactCallback(
+		t,
+		JSON.stringify({
+			jobId: prepared.jobId,
+			callbackToken: prepared.callbackToken,
+			outputs: [
+				{ filename: "report.docx", mediaType: documentMediaType, ...upload },
+			],
+			status: "completed",
+		}),
+	);
+
+	expect(callbackResponse.status).toBe(409);
+	expect(
+		await t.run(async (ctx) => ctx.db.system.get(upload.storageId)),
+	).toBeNull();
+	expect(
+		await t.query(internal.artifactAuthoring.getResult, {
+			jobId: prepared.jobId,
+		}),
+	).toEqual({ status: "failed", errorText: "Artifact authoring timed out." });
+});
+
+test("invalid completion fails the job and discards its uploads", async () => {
+	const t = convexTest(schema, modules);
+	const { workspaceId } = await createArtifactChat(t);
+	const prepared = await prepareDocumentJob(
+		t,
+		workspaceId,
+		"tool-call-invalid",
+	);
+	if (prepared.status !== "processing") {
+		throw new Error("Expected a processing artifact job.");
+	}
+	const upload = await storeDocumentUpload(t, "unexpected-output");
+
+	const callbackResponse = await postArtifactCallback(
+		t,
+		JSON.stringify({
+			jobId: prepared.jobId,
+			callbackToken: prepared.callbackToken,
+			outputs: [
+				{ filename: "other.docx", mediaType: documentMediaType, ...upload },
+			],
+			status: "completed",
+		}),
+	);
+
+	expect(callbackResponse.status).toBe(409);
+	expect(
+		await t.run(async (ctx) => ctx.db.system.get(upload.storageId)),
+	).toBeNull();
+	expect(
+		(
+			await t.query(internal.artifactAuthoring.getResult, {
+				jobId: prepared.jobId,
+			})
+		).status,
+	).toBe("failed");
+});

@@ -8,6 +8,7 @@ import {
 	shouldTranscribeStoppedDictation,
 } from "./global-dictation-policy.mjs";
 import { logError, logInfo } from "./logger.mjs";
+import { isNativeAudioCaptureSupersededError } from "./native-audio-helper-session.mjs";
 
 const idleOverlayStatus = {
 	status: "idle",
@@ -624,9 +625,13 @@ export const createGlobalDictation = ({
 	transcribeDictationAudio,
 }) => {
 	let hotkeyMonitor = null;
-	let dictationSession = null;
-	let operationId = 0;
-	let retryLastDictation = null;
+	// The single dictation lifecycle:
+	// idle -> recording -> transcribing -> idle | failed, and failed -> idle
+	// (close) or back into transcribing/recording (retry). A new recording can
+	// only begin from idle or failed, so an earlier transcription never pastes
+	// or repaints the overlay while a later recording is live, and Retry always
+	// replays the action that produced the visible error.
+	let dictationState = { phase: "idle" };
 	let overlay = null;
 	const showIdleOverlay = () => {
 		if (
@@ -641,60 +646,90 @@ export const createGlobalDictation = ({
 
 		overlay?.hide();
 	};
-	const showDictationError = () => {
+	const enterIdleState = () => {
+		dictationState = { phase: "idle" };
+		showIdleOverlay();
+	};
+	const enterFailedState = (retry) => {
+		dictationState = { phase: "failed", retry };
 		void overlay?.show({
 			status: "error",
 		});
 	};
 	overlay = createDictationOverlay({
-		onClose: showIdleOverlay,
+		onClose: () => {
+			if (dictationState.phase === "failed") {
+				enterIdleState();
+			}
+		},
 		onRetry: () => {
-			if (retryLastDictation) {
-				void retryLastDictation();
+			if (dictationState.phase !== "failed") {
 				return;
 			}
 
-			void startRecording();
+			void dictationState.retry();
 		},
 	});
 
-	const transcribeAndPasteWav = async (wav) => {
-		await overlay.show({
-			status: "loading",
-		});
-		const startedAt = Date.now();
-		const result = await transcribeDictationAudio({
-			audio: wav,
-		});
-		logInfo({
-			details: {
-				durationInSeconds: result.durationInSeconds,
-				languages: result.languages,
-				textLength: result.text.length,
-				transcriptionDurationMs: Date.now() - startedAt,
-				wavBytes: wav.byteLength,
-			},
-			event: "dictation.transcription_completed",
-			message: "[dictation] transcription completed",
-		});
+	const transcribeAndPasteWav = async ({ attemptDetails, wav }) => {
+		dictationState = { phase: "transcribing" };
+		try {
+			await overlay.show({
+				status: "loading",
+			});
+			const startedAt = Date.now();
+			const result = await transcribeDictationAudio({
+				audio: wav,
+			});
+			logInfo({
+				details: {
+					durationInSeconds: result.durationInSeconds,
+					languages: result.languages,
+					textLength: result.text.length,
+					transcriptionDurationMs: Date.now() - startedAt,
+					wavBytes: wav.byteLength,
+				},
+				event: "dictation.transcription_completed",
+				message: "[dictation] transcription completed",
+			});
 
-		if (result.text) {
-			await pasteTextToFocusedInput(result.text);
+			if (result.text) {
+				await pasteTextToFocusedInput(result.text);
+			}
+
+			enterIdleState();
+		} catch (error) {
+			logError({
+				error: error,
+				details: attemptDetails,
+				message: "[dictation] failed to transcribe or paste",
+			});
+			enterFailedState(() => transcribeAndPasteWav({ attemptDetails, wav }));
 		}
+	};
 
-		showIdleOverlay();
+	const isRecordingSession = (session) =>
+		dictationState.phase === "recording" && dictationState.session === session;
+
+	const releaseRecordingSession = (session) => {
+		session.disposeCaptureEvents?.();
+		session.disposeCancelShortcut?.();
 	};
 
 	const stopCurrentRecording = async ({ reason = "complete" } = {}) => {
-		const session = dictationSession;
-		if (!session || session.isStopping) {
+		if (dictationState.phase !== "recording") {
 			return;
 		}
 
-		session.isStopping = true;
-		session.disposeCaptureEvents?.();
-		session.disposeCancelShortcut?.();
-		dictationSession = null;
+		const { session } = dictationState;
+		releaseRecordingSession(session);
+		const shouldTranscribe =
+			shouldTranscribeStoppedDictation(reason) && session.audio.hasSpeech();
+		// Leave `recording` before awaiting so a hotkey press during the stop
+		// cannot start a recording that this transcription would then overwrite.
+		dictationState = shouldTranscribe
+			? { phase: "transcribing" }
+			: { phase: "idle" };
 		await stopMicrophoneCapture().catch((error) => {
 			logError({
 				error: error,
@@ -702,11 +737,10 @@ export const createGlobalDictation = ({
 			});
 		});
 
-		if (
-			!shouldTranscribeStoppedDictation(reason) ||
-			!session.audio.hasSpeech()
-		) {
-			showIdleOverlay();
+		if (!shouldTranscribe) {
+			if (dictationState.phase === "idle") {
+				showIdleOverlay();
+			}
 			return;
 		}
 
@@ -725,50 +759,35 @@ export const createGlobalDictation = ({
 			event: "dictation.recording_completed",
 			message: "[dictation] recording completed",
 		});
-		retryLastDictation = async () => {
-			try {
-				await transcribeAndPasteWav(wav);
-			} catch (error) {
-				logError({
-					error: error,
-					details: attemptDetails,
-					message: "[dictation] failed to retry dictation",
-				});
-				showDictationError();
-			}
-		};
 
-		try {
-			await transcribeAndPasteWav(wav);
-		} catch (error) {
-			logError({
-				error: error,
-				details: attemptDetails,
-				message: "[dictation] failed to transcribe or paste",
-			});
-			showDictationError();
-		}
+		await transcribeAndPasteWav({ attemptDetails, wav });
 	};
 
 	const startRecording = async () => {
-		if (dictationSession) {
+		if (
+			dictationState.phase === "recording" ||
+			dictationState.phase === "transcribing"
+		) {
+			logInfo({
+				details: { phase: dictationState.phase },
+				event: "dictation.start_ignored",
+				message: "[dictation] ignoring start while dictation is busy",
+			});
 			return;
 		}
 
-		const currentOperationId = ++operationId;
 		const session = {
 			audio: createDictationAudioBuffer(),
 			disposeCancelShortcut: null,
 			disposeCaptureEvents: null,
-			isStopping: false,
+			isCaptureReady: false,
 		};
-		dictationSession = session;
+		dictationState = { phase: "recording", session };
 		session.disposeCancelShortcut = registerCancelShortcut(() => {
-			if (dictationSession !== session || session.isStopping) {
+			if (!isRecordingSession(session)) {
 				return;
 			}
 
-			operationId += 1;
 			void stopCurrentRecording({ reason: "cancel" });
 		});
 		void overlay.show({
@@ -778,7 +797,7 @@ export const createGlobalDictation = ({
 		session.disposeCaptureEvents = subscribeToCaptureEvents(
 			"microphone",
 			(event) => {
-				if (dictationSession !== session || session.isStopping) {
+				if (!isRecordingSession(session)) {
 					return;
 				}
 
@@ -787,11 +806,20 @@ export const createGlobalDictation = ({
 					return;
 				}
 
-				if (event.type === "error") {
-					logError({
-						error: event.message,
-						message: "[dictation] microphone capture error",
-					});
+				// The microphone can end underneath dictation when a shared stream
+				// restarts or a meeting transcription takes the capture over; keep
+				// what was dictated so far instead of recording silence.
+				// Before the capture is ready, a failure rejects the start instead.
+				if (
+					session.isCaptureReady &&
+					(event.type === "error" || event.type === "stopped")
+				) {
+					if (event.type === "error") {
+						logError({
+							error: event.message,
+							message: "[dictation] microphone capture error",
+						});
+					}
 					void stopCurrentRecording();
 				}
 			},
@@ -799,30 +827,37 @@ export const createGlobalDictation = ({
 
 		try {
 			const capture = await startMicrophoneCapture();
-			if (currentOperationId !== operationId || dictationSession !== session) {
-				await stopCurrentRecording();
+			if (!isRecordingSession(session)) {
+				// Stopped or cancelled while the microphone was starting; release
+				// the capture that resolved after that stop already ran.
+				await stopMicrophoneCapture().catch(() => {});
 				return;
 			}
 
 			session.audio.setSampleRate(capture?.sampleRate);
+			session.isCaptureReady = true;
 		} catch (error) {
-			session.disposeCaptureEvents?.();
-			session.disposeCancelShortcut?.();
-			if (dictationSession === session) {
-				dictationSession = null;
+			if (!isRecordingSession(session)) {
+				return;
 			}
+
+			releaseRecordingSession(session);
+			if (isNativeAudioCaptureSupersededError(error)) {
+				enterIdleState();
+				return;
+			}
+
 			logError({
 				error: error,
 				message: "[dictation] failed to start microphone capture",
 			});
-			showDictationError();
+			enterFailedState(startRecording);
 		}
 	};
 
 	const handleHotkeyEvent = (event) => {
 		if (event?.type === "toggle") {
-			if (dictationSession) {
-				operationId += 1;
+			if (dictationState.phase === "recording") {
 				void stopCurrentRecording({ reason: "complete" });
 			} else {
 				void startRecording();
@@ -835,7 +870,6 @@ export const createGlobalDictation = ({
 		}
 
 		if (event?.type === "stop") {
-			operationId += 1;
 			void stopCurrentRecording({ reason: "complete" });
 			return;
 		}
@@ -845,7 +879,12 @@ export const createGlobalDictation = ({
 				error: event.message,
 				message: "[dictation] hotkey helper error",
 			});
-			showDictationError();
+			if (
+				dictationState.phase === "idle" ||
+				dictationState.phase === "failed"
+			) {
+				enterFailedState(startRecording);
+			}
 		}
 	};
 

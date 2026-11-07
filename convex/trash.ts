@@ -127,10 +127,14 @@ const removeExpiredArchivedChatsBatch = async (
 			continue;
 		}
 
-		await ctx.scheduler.runAfter(0, internal.resourceRetirement.retireChat, {
-			chatId: chat._id,
-		});
-		scheduledCount += 1;
+		// Retire inline: the first batch removes the chat row, so it leaves the
+		// expiry range before the continuation re-reads it, and the archived
+		// generation is checked in the same transaction that selected it.
+		const progress: { retiredCount: number } = await ctx.runMutation(
+			internal.resourceRetirement.retireChat,
+			{ chatId: chat._id, archivedAt: chat.archivedAt },
+		);
+		scheduledCount += progress.retiredCount;
 	}
 
 	return {

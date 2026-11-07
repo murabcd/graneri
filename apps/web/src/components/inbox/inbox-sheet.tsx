@@ -47,7 +47,7 @@ import {
 	APP_SIDEBAR_EXPANDED_WIDTH,
 } from "@workspace/ui/lib/panel-dimensions";
 import { cn } from "cn";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
 	Archive,
@@ -61,6 +61,12 @@ import {
 } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
+import {
+	useArchiveReadInboxItems,
+	useClearArchivedInboxItems,
+	useMarkAllInboxItemsRead,
+	useMarkInboxItemRead,
+} from "@/components/inbox/inbox-mutations";
 import {
 	INBOX_PANEL_PINNED_STORAGE_KEY,
 	INBOX_PANEL_STORAGE_KEY_DESKTOP,
@@ -122,8 +128,6 @@ export type InboxSheetProps = {
 	initialAllItems?: InboxItem[];
 	currentUser: InboxCurrentUser;
 	desktopSafeTop?: boolean;
-	onMarkItemsRead?: (itemIds: string[]) => void;
-	onMarkAllRead?: () => void;
 };
 
 export function InboxSheet({
@@ -134,8 +138,6 @@ export function InboxSheet({
 	initialAllItems,
 	currentUser,
 	desktopSafeTop = false,
-	onMarkItemsRead,
-	onMarkAllRead,
 }: InboxSheetProps) {
 	const activeWorkspaceId = useActiveWorkspaceId();
 	const sidebarOffset =
@@ -169,8 +171,6 @@ export function InboxSheet({
 			initialAllItems={initialAllItems}
 			isMobile={isMobile}
 			isPinned={isPinned}
-			onMarkAllRead={onMarkAllRead}
-			onMarkItemsRead={onMarkItemsRead}
 			onTogglePinned={togglePinned}
 			onViewChange={setView}
 			open={open}
@@ -304,53 +304,39 @@ function InboxPaneTitle({
 }
 
 function useInboxPaneActions({
-	onArchiveRead,
-	onClearArchived,
-	onMarkAllRead,
 	setActionsOpen,
 }: {
-	onArchiveRead: () => void;
-	onClearArchived: () => void;
-	onMarkAllRead: () => void;
 	setActionsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
 	const activeWorkspaceId = useActiveWorkspaceId();
-	const markAllRead = useMutation(api.inboxItems.markAllRead);
-	const archiveRead = useMutation(api.inboxItems.archiveRead);
-	const clearArchived = useMutation(api.inboxItems.clearArchived);
+	const markAllRead = useMarkAllInboxItemsRead();
+	const archiveRead = useArchiveReadInboxItems();
+	const clearArchived = useClearArchivedInboxItems();
 	const handleMarkAllRead = React.useCallback(() => {
 		if (!activeWorkspaceId) return;
 		setActionsOpen(false);
-		void markAllRead({ workspaceId: activeWorkspaceId })
-			.then(onMarkAllRead)
-			.catch((error) =>
-				toast.error(
-					getErrorMessage(error, "Failed to mark all inbox items as read"),
-				),
-			);
-	}, [activeWorkspaceId, markAllRead, onMarkAllRead, setActionsOpen]);
+		void markAllRead({ workspaceId: activeWorkspaceId }).catch((error) =>
+			toast.error(
+				getErrorMessage(error, "Failed to mark all inbox items as read"),
+			),
+		);
+	}, [activeWorkspaceId, markAllRead, setActionsOpen]);
 	const handleArchiveRead = React.useCallback(() => {
 		if (!activeWorkspaceId) return;
 		setActionsOpen(false);
-		void archiveRead({ workspaceId: activeWorkspaceId })
-			.then(onArchiveRead)
-			.catch((error) =>
-				toast.error(
-					getErrorMessage(error, "Failed to archive read inbox items"),
-				),
-			);
-	}, [activeWorkspaceId, archiveRead, onArchiveRead, setActionsOpen]);
+		void archiveRead({ workspaceId: activeWorkspaceId }).catch((error) =>
+			toast.error(getErrorMessage(error, "Failed to archive read inbox items")),
+		);
+	}, [activeWorkspaceId, archiveRead, setActionsOpen]);
 	const handleClearArchived = React.useCallback(() => {
 		if (!activeWorkspaceId) return;
 		setActionsOpen(false);
-		void clearArchived({ workspaceId: activeWorkspaceId })
-			.then(onClearArchived)
-			.catch((error) =>
-				toast.error(
-					getErrorMessage(error, "Failed to clear archived inbox items"),
-				),
-			);
-	}, [activeWorkspaceId, clearArchived, onClearArchived, setActionsOpen]);
+		void clearArchived({ workspaceId: activeWorkspaceId }).catch((error) =>
+			toast.error(
+				getErrorMessage(error, "Failed to clear archived inbox items"),
+			),
+		);
+	}, [activeWorkspaceId, clearArchived, setActionsOpen]);
 
 	return {
 		activeWorkspaceId,
@@ -366,9 +352,6 @@ function InboxPaneHeader({
 	desktopSafeTop = false,
 	view,
 	onViewChange,
-	onMarkAllRead,
-	onArchiveRead,
-	onClearArchived,
 	isPinned,
 	onTogglePinned,
 }: {
@@ -377,9 +360,6 @@ function InboxPaneHeader({
 	desktopSafeTop?: boolean;
 	view: InboxView;
 	onViewChange: (view: InboxView) => void;
-	onMarkAllRead: () => void;
-	onArchiveRead: () => void;
-	onClearArchived: () => void;
 	isPinned: boolean;
 	onTogglePinned: () => void;
 }) {
@@ -391,9 +371,6 @@ function InboxPaneHeader({
 		handleClearArchived,
 		handleMarkAllRead,
 	} = useInboxPaneActions({
-		onArchiveRead,
-		onClearArchived,
-		onMarkAllRead,
 		setActionsOpen,
 	});
 
@@ -538,8 +515,6 @@ function InboxPane({
 	initialAllItems,
 	isMobile,
 	isPinned,
-	onMarkAllRead,
-	onMarkItemsRead,
 	onTogglePinned,
 	onViewChange,
 	open,
@@ -550,8 +525,6 @@ function InboxPane({
 	initialAllItems?: InboxItem[];
 	isMobile: boolean;
 	isPinned: boolean;
-	onMarkAllRead?: () => void;
-	onMarkItemsRead?: (itemIds: string[]) => void;
 	onTogglePinned: () => void;
 	onViewChange: (view: InboxView) => void;
 	open: boolean;
@@ -574,83 +547,18 @@ function InboxPane({
 		return view === "all" ? initialAllItems : [];
 	}, [initialAllItems, view]);
 	const items = queriedItems ?? initialItems;
-	const markRead = useMutation(api.inboxItems.markRead);
-	const [optimisticReadItemIds, setOptimisticReadItemIds] = React.useState(
-		() => new Set<string>(),
-	);
-	const [optimisticRemovedItemIds, setOptimisticRemovedItemIds] =
-		React.useState(() => new Set<string>());
-
-	const handleMarkAllReadComplete = React.useCallback(() => {
-		setOptimisticReadItemIds((current) => {
-			const next = new Set(current);
-			for (const item of items) {
-				next.add(String(item._id));
-			}
-			return next;
-		});
-		onMarkAllRead?.();
-	}, [items, onMarkAllRead]);
-
-	const handleArchiveReadComplete = React.useCallback(() => {
-		if (view === "archived") {
-			return;
-		}
-
-		setOptimisticRemovedItemIds((current) => {
-			const next = new Set(current);
-			for (const item of items) {
-				const itemId = String(item._id);
-				const isRead = item.isRead || optimisticReadItemIds.has(itemId);
-				if (isRead) {
-					next.add(itemId);
-				}
-			}
-			return next;
-		});
-	}, [items, optimisticReadItemIds, view]);
-
-	const handleClearArchivedComplete = React.useCallback(() => {
-		if (view !== "archived") {
-			return;
-		}
-
-		setOptimisticRemovedItemIds((current) => {
-			const next = new Set(current);
-			for (const item of items) {
-				next.add(String(item._id));
-			}
-			return next;
-		});
-	}, [items, view]);
+	const markRead = useMarkInboxItemRead();
 
 	const handleMarkItemRead = React.useCallback(
 		async (item: InboxItem) => {
-			const optimisticItemId = String(item._id);
-
-			if (item.isRead || optimisticReadItemIds.has(optimisticItemId)) {
+			if (item.isRead) {
 				return;
 			}
-
-			setOptimisticReadItemIds((current) => {
-				const next = new Set(current);
-				next.add(optimisticItemId);
-				return next;
-			});
-			onMarkItemsRead?.([optimisticItemId]);
-
-			try {
-				await markRead({ itemId: item._id });
-			} catch (error) {
-				setOptimisticReadItemIds((current) => {
-					const next = new Set(current);
-					next.delete(optimisticItemId);
-					return next;
-				});
-				throw error;
-			}
+			// The optimistic update on `markRead` updates every cached inbox list
+			// (including the sidebar badge) and rolls back if the mutation fails.
+			await markRead({ itemId: item._id });
 		},
-		[markRead, onMarkItemsRead, optimisticReadItemIds],
+		[markRead],
 	);
 
 	const handleOpenItem = React.useCallback(
@@ -677,9 +585,6 @@ function InboxPane({
 			desktopSafeTop={isMobile ? false : desktopSafeTop}
 			isMobile={isMobile}
 			isPinned={isPinned}
-			onArchiveRead={handleArchiveReadComplete}
-			onClearArchived={handleClearArchivedComplete}
-			onMarkAllRead={handleMarkAllReadComplete}
 			onTogglePinned={onTogglePinned}
 			onViewChange={onViewChange}
 			open={open}
@@ -693,8 +598,6 @@ function InboxPane({
 			items={items}
 			onMarkRead={handleMarkItemRead}
 			onOpen={handleOpenItem}
-			optimisticReadItemIds={optimisticReadItemIds}
-			optimisticRemovedItemIds={optimisticRemovedItemIds}
 			view={view}
 		/>
 	);
@@ -717,8 +620,6 @@ const InboxPanel = React.memo(function InboxPanel({
 	items,
 	onMarkRead,
 	onOpen,
-	optimisticReadItemIds,
-	optimisticRemovedItemIds,
 	view,
 }: {
 	currentUser: InboxCurrentUser;
@@ -726,8 +627,6 @@ const InboxPanel = React.memo(function InboxPanel({
 	items: InboxItem[];
 	onMarkRead: (item: InboxItem) => Promise<void>;
 	onOpen: (item: InboxItem) => Promise<void>;
-	optimisticReadItemIds: Set<string>;
-	optimisticRemovedItemIds: Set<string>;
 	view: InboxView;
 }) {
 	if (!hasActiveWorkspace) {
@@ -766,34 +665,11 @@ const InboxPanel = React.memo(function InboxPanel({
 		);
 	}
 
-	const visibleItems = items.filter(
-		(item) => !optimisticRemovedItemIds.has(String(item._id)),
-	);
-
-	if (visibleItems.length === 0) {
-		return (
-			<ScrollArea className="min-h-0 flex-1">
-				<Empty className="min-h-[24rem] border-none">
-					<EmptyHeader>
-						<EmptyMedia variant="icon">
-							<Inbox className="size-4" />
-						</EmptyMedia>
-						<EmptyTitle>No inbox items</EmptyTitle>
-						<EmptyDescription>
-							{getInboxEmptyDescription(view)}
-						</EmptyDescription>
-					</EmptyHeader>
-				</Empty>
-			</ScrollArea>
-		);
-	}
-
 	return (
 		<ScrollArea className="min-h-0 flex-1">
 			<div>
-				{visibleItems.map((item) => {
-					const isRead =
-						item.isRead || optimisticReadItemIds.has(String(item._id));
+				{items.map((item) => {
+					const isRead = item.isRead;
 					return (
 						<InboxItemRow
 							key={item._id}

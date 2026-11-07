@@ -351,11 +351,20 @@ export class NoteTranscriptCaptureSession {
 		this.lastCompletedSessionId = sessionId;
 	}
 
+	/**
+	 * Releases the generated capture's session identity. A capture that started
+	 * while generation was in flight owns the lifecycle now, so it is left
+	 * untouched and the caller must keep its local transcript state.
+	 */
 	clearAfterGeneration() {
+		if (this.speechListening || this.sessionStartPromise !== null) {
+			return false;
+		}
+
 		this.lifecycleGeneration += 1;
 		this.activeSessionId = null;
-		this.sessionStartPromise = null;
 		this.systemAudioModePersistedFor = null;
+		return true;
 	}
 
 	private async flushQueuedUtterances(

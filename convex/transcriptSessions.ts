@@ -1,4 +1,3 @@
-import { createTranscriptBlocksTextFromUtterances } from "@workspace/ai/transcription";
 import {
 	paginationOptsValidator,
 	paginationResultValidator,
@@ -14,10 +13,23 @@ import {
 	replaceTranscriptDocument,
 	requireTranscriptDocument,
 } from "./transcriptDocument";
+import {
+	createTranscriptText,
+	finalizePriorActiveSessions,
+	finalizeStaleTranscriptSessionBatch,
+	finalizeTranscriptSession,
+	getTranscriptSessionState,
+	isActiveTranscriptSessionStatus,
+	listSessionUtterances,
+	requestTranscriptSessionStop,
+	requireActiveTranscriptSession,
+	requireRefinableTranscriptSession,
+	requireRefinementTransition,
+	requireTranscriptSessionState,
+	type TranscriptRefinementStatus,
+	type TranscriptSessionStatus,
+} from "./transcriptSessionLifecycle";
 
-type TranscriptSessionStatus = Doc<"transcriptSessionStates">["status"];
-type TranscriptRefinementStatus =
-	Doc<"transcriptSessionStates">["refinementStatus"];
 type SystemAudioSourceMode = "desktop-native" | "display-media" | "unsupported";
 
 const transcriptSessionStatusValidator = v.union(
@@ -177,48 +189,6 @@ const requireOwnedSession = async (
 	return session;
 };
 
-const listSessionUtterances = async (
-	ctx: QueryCtx | MutationCtx,
-	sessionId: Id<"transcriptSessions">,
-) => {
-	const utterances: Doc<"transcriptUtterances">[] = [];
-
-	for await (const utterance of ctx.db
-		.query("transcriptUtterances")
-		.withIndex("by_sessionId_and_startedAt", (q) =>
-			q.eq("sessionId", sessionId),
-		)) {
-		utterances.push(utterance);
-	}
-
-	return utterances;
-};
-
-const getTranscriptSessionState = async (
-	ctx: QueryCtx | MutationCtx,
-	sessionId: Id<"transcriptSessions">,
-) =>
-	await ctx.db
-		.query("transcriptSessionStates")
-		.withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
-		.unique();
-
-const requireTranscriptSessionState = async (
-	ctx: QueryCtx | MutationCtx,
-	sessionId: Id<"transcriptSessions">,
-) => {
-	const state = await getTranscriptSessionState(ctx, sessionId);
-
-	if (!state) {
-		throw new ConvexError({
-			code: "TRANSCRIPT_SESSION_STATE_NOT_FOUND",
-			message: "Transcript session state not found.",
-		});
-	}
-
-	return state;
-};
-
 const hydrateTranscriptSession = (
 	session: Doc<"transcriptSessions">,
 	state: Doc<"transcriptSessionStates">,
@@ -235,16 +205,6 @@ const hydrateTranscriptSession = (
 	updatedAt: state.updatedAt,
 	lastRefinedAt: state.lastRefinedAt,
 });
-
-const patchTranscriptSessionState = async (
-	ctx: MutationCtx,
-	sessionId: Id<"transcriptSessions">,
-	patch: Partial<Doc<"transcriptSessionStates">>,
-) => {
-	const state = await requireTranscriptSessionState(ctx, sessionId);
-
-	await ctx.db.patch(state._id, patch);
-};
 
 const getLatestNoteSession = async (
 	ctx: QueryCtx | MutationCtx,
@@ -268,37 +228,6 @@ const getLatestNoteSession = async (
 		await requireTranscriptSessionState(ctx, session._id),
 	);
 };
-
-const createTranscriptText = (utterances: Doc<"transcriptUtterances">[]) =>
-	createTranscriptBlocksTextFromUtterances(
-		utterances.map((utterance) => ({
-			endedAt: utterance.endedAt,
-			id: utterance.utteranceId,
-			speaker: utterance.speaker,
-			...(utterance.speakerName && { speakerName: utterance.speakerName }),
-			startedAt: utterance.startedAt,
-			text: utterance.text,
-		})),
-	);
-
-const createMarkGeneratedStatePatch = ({
-	now,
-	status,
-}: {
-	now: number;
-	status: TranscriptSessionStatus;
-}): Partial<Doc<"transcriptSessionStates">> =>
-	status === "stopping"
-		? {
-				status: "completed",
-				endedAt: now,
-				generatedNoteAt: now,
-				updatedAt: now,
-			}
-		: {
-				generatedNoteAt: now,
-				updatedAt: now,
-			};
 
 const deleteUtterancesForSessionBatch = async (
 	ctx: MutationCtx,
@@ -449,9 +378,7 @@ export const getLatestTextForNote = query({
 			return null;
 		}
 
-		const isActive =
-			session.status === "capturing" || session.status === "stopping";
-		const text = isActive
+		const text = isActiveTranscriptSessionStatus(session.status)
 			? createTranscriptText(await listSessionUtterances(ctx, session._id))
 			: session.hasTranscript
 				? (await requireTranscriptDocument(ctx, session._id)).text
@@ -476,6 +403,12 @@ export const startSession = mutation({
 		const ownerTokenIdentifier = await requireTokenIdentifier(ctx);
 		await requireOwnedNote(ctx, ownerTokenIdentifier, args.noteId);
 		const now = Date.now();
+		await finalizePriorActiveSessions(
+			ctx,
+			ownerTokenIdentifier,
+			args.noteId,
+			now,
+		);
 		const sessionId = await ctx.db.insert("transcriptSessions", {
 			ownerTokenIdentifier,
 			noteId: args.noteId,
@@ -520,6 +453,9 @@ export const appendUtterance = mutation({
 		const text = args.utterance.text.trim();
 		const speakerName = normalizeSpeakerName(args.utterance);
 
+		const state = await requireTranscriptSessionState(ctx, session._id);
+		requireActiveTranscriptSession(state);
+
 		if (!text) {
 			return null;
 		}
@@ -532,7 +468,6 @@ export const appendUtterance = mutation({
 					.eq("utteranceId", args.utterance.utteranceId),
 			)
 			.unique();
-		const state = await requireTranscriptSessionState(ctx, session._id);
 		const now = Date.now();
 
 		if (existing) {
@@ -584,31 +519,14 @@ export const completeSession = mutation({
 			ownerTokenIdentifier,
 			args.sessionId,
 		);
-		const now = Date.now();
 		const state = await requireTranscriptSessionState(ctx, session._id);
-
-		if (state.status !== "capturing" && state.status !== "stopping") {
-			throw new ConvexError({
-				code: "TRANSCRIPT_SESSION_NOT_ACTIVE",
-				message: "Transcript session is not active.",
-			});
-		}
-
-		const finalTranscript = createTranscriptText(
-			await listSessionUtterances(ctx, args.sessionId),
-		);
-		await replaceTranscriptDocument({
+		await finalizeTranscriptSession(
 			ctx,
-			noteId: session.noteId,
-			ownerTokenIdentifier,
-			sessionId: session._id,
-			text: finalTranscript,
-		});
-		await ctx.db.patch(state._id, {
-			status: args.status ?? "completed",
-			endedAt: now,
-			updatedAt: now,
-		});
+			session,
+			state,
+			args.status ?? "completed",
+			Date.now(),
+		);
 
 		return null;
 	},
@@ -626,23 +544,11 @@ export const requestStopSession = mutation({
 			ownerTokenIdentifier,
 			args.sessionId,
 		);
-		const state = await requireTranscriptSessionState(ctx, session._id);
-
-		if (state.status === "stopping") {
-			return null;
-		}
-
-		if (state.status !== "capturing") {
-			throw new ConvexError({
-				code: "TRANSCRIPT_SESSION_NOT_CAPTURING",
-				message: "Transcript session is not capturing.",
-			});
-		}
-
-		await ctx.db.patch(state._id, {
-			status: "stopping",
-			updatedAt: Date.now(),
-		});
+		await requestTranscriptSessionStop(
+			ctx,
+			await requireTranscriptSessionState(ctx, session._id),
+			Date.now(),
+		);
 
 		return null;
 	},
@@ -662,16 +568,19 @@ export const setRefinementStatus = mutation({
 			ownerTokenIdentifier,
 			args.sessionId,
 		);
+		const state = await requireTranscriptSessionState(ctx, session._id);
+		const error = args.error?.trim() || undefined;
+		requireRefinementTransition(state, args.status, error);
 		const now = Date.now();
 
-		await patchTranscriptSessionState(ctx, session._id, {
+		await ctx.db.patch(state._id, {
 			refinementStatus: args.status,
-			refinementError: args.error?.trim() || undefined,
+			refinementError: error,
 			updatedAt: now,
 			lastRefinedAt:
 				args.status === "completed" || args.status === "failed"
 					? now
-					: undefined,
+					: state.lastRefinedAt,
 		});
 
 		return null;
@@ -691,11 +600,16 @@ export const setSystemAudioSourceMode = mutation({
 			ownerTokenIdentifier,
 			args.sessionId,
 		);
-		const now = Date.now();
+		const state = await requireTranscriptSessionState(ctx, session._id);
+		// Capture metadata is fixed once the session ends; a late claim from a
+		// capture that already stopped is a no-op rather than an error.
+		if (!isActiveTranscriptSessionStatus(state.status)) {
+			return null;
+		}
 
-		await patchTranscriptSessionState(ctx, session._id, {
+		await ctx.db.patch(state._id, {
 			systemAudioSourceMode: args.systemAudioSourceMode,
-			updatedAt: now,
+			updatedAt: Date.now(),
 		});
 
 		return null;
@@ -716,25 +630,15 @@ export const markGenerated = mutation({
 		);
 		const state = await requireTranscriptSessionState(ctx, session._id);
 		const now = Date.now();
+		// Generating from a stopping session finishes it; a capturing session
+		// only records that notes were generated from its transcript so far.
 		if (state.status === "stopping") {
-			await replaceTranscriptDocument({
-				ctx,
-				noteId: session.noteId,
-				ownerTokenIdentifier,
-				sessionId: session._id,
-				text: createTranscriptText(
-					await listSessionUtterances(ctx, session._id),
-				),
+			await finalizeTranscriptSession(ctx, session, state, "completed", now, {
+				generatedNoteAt: now,
 			});
+		} else {
+			await ctx.db.patch(state._id, { generatedNoteAt: now, updatedAt: now });
 		}
-
-		await ctx.db.patch(
-			state._id,
-			createMarkGeneratedStatePatch({
-				now,
-				status: state.status,
-			}),
-		);
 
 		return null;
 	},
@@ -755,6 +659,8 @@ export const replaceSpeakerUtterances = mutation({
 			ownerTokenIdentifier,
 			args.sessionId,
 		);
+		const state = await requireTranscriptSessionState(ctx, session._id);
+		requireRefinableTranscriptSession(state);
 		const currentUtterances = await listSessionUtterances(ctx, args.sessionId);
 		const utterancesToDelete = currentUtterances.filter((utterance) =>
 			args.targetUtteranceIds?.length
@@ -801,7 +707,7 @@ export const replaceSpeakerUtterances = mutation({
 			sessionId: session._id,
 			text: finalTranscript,
 		});
-		await patchTranscriptSessionState(ctx, session._id, {
+		await ctx.db.patch(state._id, {
 			refinementStatus: "completed",
 			refinementError: undefined,
 			lastRefinedAt: now,
@@ -883,5 +789,22 @@ export const removeAllForOwner = internalMutation({
 		}
 
 		return null;
+	},
+});
+
+/** Sweeps abandoned captures in bounded batches until none remain. */
+export const finalizeStaleSessions = internalMutation({
+	args: {},
+	returns: v.object({ finalized: v.number(), hasMore: v.boolean() }),
+	handler: async (ctx) => {
+		const result = await finalizeStaleTranscriptSessionBatch(ctx, Date.now());
+		if (result.hasMore) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.transcriptSessions.finalizeStaleSessions,
+				{},
+			);
+		}
+		return result;
 	},
 });

@@ -64,7 +64,10 @@ type DocumentState<TWorkspaceId, TNoteId, TCommitMetadata> = {
 	workspaceId: TWorkspaceId | null;
 	noteId: TNoteId;
 	hydrated: boolean;
+	/** True while an external writer (version restore) replaces the remote document. */
+	suspended: boolean;
 	lastSavedSnapshot: string | null;
+	lastSavedRequestId: number;
 	firstUnsavedAt: number | null;
 	latestRequestId: number;
 	pending: SaveRequest<TWorkspaceId, TNoteId, TCommitMetadata> | null;
@@ -110,6 +113,7 @@ export const createNoteDocumentSession = <
 		DocumentState<TWorkspaceId, TNoteId, TCommitMetadata>
 	>();
 	let currentNoteId: TNoteId | null = null;
+	let latestContext: NoteDocumentContext<TWorkspaceId, TNoteId> | null = null;
 	let contextVersion = 0;
 
 	const getState = (noteId: TNoteId) => documents.get(noteId) ?? null;
@@ -143,7 +147,9 @@ export const createNoteDocumentSession = <
 			workspaceId,
 			noteId,
 			hydrated: false,
+			suspended: false,
 			lastSavedSnapshot: null,
+			lastSavedRequestId: 0,
 			firstUnsavedAt: null,
 			latestRequestId: 0,
 			pending: null,
@@ -212,6 +218,10 @@ export const createNoteDocumentSession = <
 				});
 				state.failedSaves.delete(request.requestId);
 				state.lastSavedSnapshot = request.snapshot;
+				state.lastSavedRequestId = Math.max(
+					state.lastSavedRequestId,
+					request.requestId,
+				);
 				if (request.requestId === state.latestRequestId) {
 					state.firstUnsavedAt = null;
 					state.queuedDraft = null;
@@ -253,6 +263,12 @@ export const createNoteDocumentSession = <
 			return null;
 		}
 
+		// A newer document supersedes unsaved requests; it must carry their commit
+		// metadata (e.g. the applied template) or that metadata is silently lost.
+		const inheritedCommitMetadata =
+			commitMetadata ??
+			state.queued?.commitMetadata ??
+			state.pending?.commitMetadata;
 		state.latestRequestId += 1;
 		return {
 			workspaceId: state.workspaceId,
@@ -260,7 +276,7 @@ export const createNoteDocumentSession = <
 			requestId: state.latestRequestId,
 			snapshot: snapshotDocument(document),
 			document: cloneDocument(document),
-			commitMetadata,
+			commitMetadata: inheritedCommitMetadata,
 		};
 	};
 
@@ -300,11 +316,11 @@ export const createNoteDocumentSession = <
 		);
 	};
 
-	const synchronize = async ({
-		workspaceId,
-		noteId,
-		remote,
-	}: NoteDocumentContext<TWorkspaceId, TNoteId>) => {
+	const synchronize = async (
+		context: NoteDocumentContext<TWorkspaceId, TNoteId>,
+	) => {
+		const { workspaceId, noteId, remote } = context;
+		latestContext = context;
 		const version = ++contextVersion;
 		const previousNoteId = currentNoteId;
 
@@ -335,7 +351,7 @@ export const createNoteDocumentSession = <
 		}
 
 		const state = ensureState(noteId, workspaceId);
-		if (remote === undefined) {
+		if (remote === undefined || state.suspended) {
 			return;
 		}
 
@@ -396,7 +412,7 @@ export const createNoteDocumentSession = <
 		}
 
 		const state = getState(currentNoteId);
-		if (!state?.hydrated) {
+		if (!state?.hydrated || state.suspended) {
 			return;
 		}
 
@@ -425,13 +441,17 @@ export const createNoteDocumentSession = <
 	const saveNow = async (
 		document: NoteDocument,
 		commitMetadata?: TCommitMetadata,
+		{ noteId: expectedNoteId }: { noteId?: TNoteId } = {},
 	) => {
 		if (currentNoteId === null) {
 			throw new Error("Cannot save a note document without an active note.");
 		}
+		if (expectedNoteId !== undefined && expectedNoteId !== currentNoteId) {
+			throw new Error("The note changed before the document could be saved.");
+		}
 
 		const state = getState(currentNoteId);
-		if (!state?.hydrated) {
+		if (!state?.hydrated || state.suspended) {
 			throw new Error(
 				"Cannot save a note document before hydration completes.",
 			);
@@ -447,11 +467,67 @@ export const createNoteDocumentSession = <
 
 		state.pending = request;
 		await flushRequest(state, request);
-		const saveError = state.failedSaves.get(request.requestId);
+		if (
+			state.lastSavedRequestId < request.requestId &&
+			!state.failedSaves.has(request.requestId)
+		) {
+			// A newer edit superseded this request before it reached the server; it
+			// inherited the commit metadata, so wait for that newer save instead.
+			await flushDocument(state.noteId);
+		}
+		const saveError =
+			state.failedSaves.get(request.requestId) ??
+			state.failedSaves.get(state.latestRequestId);
 		state.failedSaves.delete(request.requestId);
 		if (saveError) {
 			throw saveError;
 		}
+		if (state.lastSavedRequestId < request.requestId) {
+			throw new Error("The note document could not be saved.");
+		}
+	};
+
+	/**
+	 * Stops local persistence for a note while an external writer replaces its
+	 * remote document (version restore). Pending saves and drafts are dropped and
+	 * in-flight writes settle before this resolves, so nothing local can land
+	 * after the replacement. `release(true)` rehydrates from the new remote
+	 * document; `release(false)` resumes editing the local document.
+	 */
+	const suspendForRemoteReplace = async (noteId: TNoteId) => {
+		const state = getState(noteId);
+		if (!state) {
+			return { release: (_replaced: boolean) => {} };
+		}
+
+		state.suspended = true;
+		clearSaveTimer(state);
+		state.latestRequestId += 1;
+		state.pending = null;
+		state.queued = null;
+		state.queuedDraft = null;
+		state.firstUnsavedAt = null;
+		await state.inFlight;
+		await state.draftInFlight;
+		await removeDraftSafely(noteId);
+
+		let released = false;
+		return {
+			release: (replaced: boolean) => {
+				if (released) {
+					return;
+				}
+				released = true;
+				state.suspended = false;
+				if (!replaced) {
+					return;
+				}
+				state.hydrated = false;
+				if (latestContext && latestContext.noteId === noteId) {
+					void synchronize(latestContext);
+				}
+			},
+		};
 	};
 
 	const dispose = () => {
@@ -468,7 +544,50 @@ export const createNoteDocumentSession = <
 		dispose,
 		flush: () => flushDocument(),
 		saveNow,
+		suspendForRemoteReplace,
 		synchronize,
 		update,
+	};
+};
+
+export type NoteRemoteReplaceLease = {
+	release: (replaced: boolean) => void;
+};
+
+type NoteRemoteReplaceParticipant = (
+	noteId: string,
+) => Promise<NoteRemoteReplaceLease | null>;
+
+const remoteReplaceParticipants = new Set<NoteRemoteReplaceParticipant>();
+
+/** Open note editors register so external writers can pause their persistence. */
+export const registerNoteRemoteReplaceParticipant = (
+	participant: NoteRemoteReplaceParticipant,
+) => {
+	remoteReplaceParticipants.add(participant);
+	return () => {
+		remoteReplaceParticipants.delete(participant);
+	};
+};
+
+/**
+ * Pauses every open editor of `noteId` before an external write replaces the
+ * note, so a pending autosave or draft cannot overwrite the replacement.
+ */
+export const prepareNoteForRemoteReplace = async (
+	noteId: string,
+): Promise<NoteRemoteReplaceLease> => {
+	const leases = (
+		await Promise.all(
+			[...remoteReplaceParticipants].map((participant) => participant(noteId)),
+		)
+	).filter((lease): lease is NoteRemoteReplaceLease => lease !== null);
+
+	return {
+		release: (replaced) => {
+			for (const lease of leases) {
+				lease.release(replaced);
+			}
+		},
 	};
 };

@@ -30,7 +30,14 @@ const useObjectUrlPreview = (file: File | null) => {
 	return previewUrl;
 };
 
-export const useSettingsImageUpload = (purpose: SettingsImagePurpose) => {
+/**
+ * A pending settings image belongs to one `owner` (workspace, account); it is
+ * discarded when the owner changes or the component unmounts.
+ */
+export const useSettingsImageUpload = (
+	purpose: SettingsImagePurpose,
+	owner: string | null,
+) => {
 	const discardUpload = useMutation(api.settingsImageUploads.discard);
 	const discardUploadRef = useRef(discardUpload);
 	useEffect(() => {
@@ -112,6 +119,15 @@ export const useSettingsImageUpload = (purpose: SettingsImagePurpose) => {
 		},
 		[discard, purpose],
 	);
+
+	const ownerRef = useRef(owner);
+	useEffect(() => {
+		if (ownerRef.current === owner) {
+			return;
+		}
+		ownerRef.current = owner;
+		void clearPendingUpload();
+	}, [clearPendingUpload, owner]);
 
 	useEffect(() => {
 		isMountedRef.current = true;

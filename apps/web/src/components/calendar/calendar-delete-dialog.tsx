@@ -48,26 +48,9 @@ export function CalendarDeleteDialog({
 	onOpenChange: (open: boolean) => void;
 	open: boolean;
 }) {
-	const destinations = React.useMemo(
-		() =>
-			calendar
-				? calendars.filter(
-						(candidate) =>
-							candidate.provider === calendar.provider &&
-							candidate.id !== calendar.id &&
-							candidate.canCreateEvents,
-					)
-				: [],
-		[calendar, calendars],
-	);
-	const [destinationCalendarId, setDestinationCalendarId] = React.useState("");
+	const { destinations, destinationCalendarId, setDestinationCalendarId } =
+		useCalendarDeleteDestination({ calendar, calendars, open });
 	const [isDeleting, setIsDeleting] = React.useState(false);
-
-	React.useEffect(() => {
-		if (open) {
-			setDestinationCalendarId(destinations[0]?.id ?? "");
-		}
-	}, [destinations, open]);
 
 	if (!calendar) {
 		return null;
@@ -163,4 +146,45 @@ export function CalendarDeleteDialog({
 			</AlertDialogContent>
 		</AlertDialog>
 	);
+}
+
+function useCalendarDeleteDestination({
+	calendar,
+	calendars,
+	open,
+}: Pick<
+	React.ComponentProps<typeof CalendarDeleteDialog>,
+	"calendar" | "calendars" | "open"
+>) {
+	const destinations = React.useMemo(
+		() =>
+			calendar
+				? calendars.filter(
+						(candidate) =>
+							candidate.provider === calendar.provider &&
+							candidate.id !== calendar.id &&
+							candidate.canCreateEvents,
+					)
+				: [],
+		[calendar, calendars],
+	);
+	// The user's choice survives live calendar-list updates; it falls back to the
+	// first destination only when nothing (still valid) was chosen.
+	const [chosenDestination, setChosenDestination] = React.useState<{
+		calendarId: string | null;
+		destinationId: string;
+	}>({ calendarId: null, destinationId: "" });
+	const chosenDestinationId =
+		open && chosenDestination.calendarId === (calendar?.id ?? null)
+			? chosenDestination.destinationId
+			: "";
+	const destinationCalendarId = destinations.some(
+		(destination) => destination.id === chosenDestinationId,
+	)
+		? chosenDestinationId
+		: (destinations[0]?.id ?? "");
+	const setDestinationCalendarId = (destinationId: string) => {
+		setChosenDestination({ calendarId: calendar?.id ?? null, destinationId });
+	};
+	return { destinations, destinationCalendarId, setDestinationCalendarId };
 }

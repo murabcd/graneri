@@ -153,13 +153,35 @@ const executeRemoteMcpTool = async (connection, definition, args, options) =>
 		options?.abortSignal,
 	);
 
-const getRemoteMcpDiscoveryCacheKey = (connection) =>
-	connection.sourceId
-		? `${connection.provider}:${connection.sourceId}:${connection.baseUrl}`
-		: null;
+/**
+ * Discovery results are keyed by everything that shapes the MCP request
+ * (endpoint, headers, credentials), so a reconnect, scope change, or token
+ * rotation never reads an inventory discovered with other credentials. Only a
+ * SHA-256 fingerprint enters the key; raw secrets are never retained.
+ */
+const getRemoteMcpDiscoveryCacheKey = async (connection) => {
+	if (!connection.sourceId) {
+		return null;
+	}
+	const requestIdentity = JSON.stringify([
+		connection.baseUrl,
+		Object.entries(connection.env ?? {}).sort(([left], [right]) =>
+			left < right ? -1 : left > right ? 1 : 0,
+		),
+		connection.oauthAccessToken ?? null,
+		connection.includeOAuthClientIdHeader ? connection.oauthClientId : null,
+	]);
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(requestIdentity),
+	);
+	const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
+	return `${connection.provider}:${connection.sourceId}:${fingerprint}`;
+};
 
-const readCachedRemoteMcpDefinitions = (connection) => {
-	const cacheKey = getRemoteMcpDiscoveryCacheKey(connection);
+const readCachedRemoteMcpDefinitions = (cacheKey) => {
 	if (!cacheKey) {
 		return null;
 	}
@@ -175,8 +197,7 @@ const readCachedRemoteMcpDefinitions = (connection) => {
 	return cached.definitions;
 };
 
-const cacheRemoteMcpDefinitions = (connection, definitions) => {
-	const cacheKey = getRemoteMcpDiscoveryCacheKey(connection);
+const cacheRemoteMcpDefinitions = (cacheKey, definitions) => {
 	if (!cacheKey) {
 		return;
 	}
@@ -303,12 +324,12 @@ const serializeRemoteMcpJson = (value, errorMessage) => {
 };
 
 const discoverRemoteMcpDefinitions = async (connection) => {
-	const cached = readCachedRemoteMcpDefinitions(connection);
+	const cacheKey = await getRemoteMcpDiscoveryCacheKey(connection);
+	const cached = readCachedRemoteMcpDefinitions(cacheKey);
 	if (cached) {
 		return cached;
 	}
 
-	const cacheKey = getRemoteMcpDiscoveryCacheKey(connection);
 	const pendingDiscovery = cacheKey
 		? remoteMcpDiscoveryPromises.get(cacheKey)
 		: null;
@@ -317,7 +338,7 @@ const discoverRemoteMcpDefinitions = async (connection) => {
 	}
 
 	const discovery = loadRemoteMcpDefinitions(connection).then((definitions) => {
-		cacheRemoteMcpDefinitions(connection, definitions);
+		cacheRemoteMcpDefinitions(cacheKey, definitions);
 		return definitions;
 	});
 	if (cacheKey) {
@@ -434,12 +455,21 @@ export const executeRemoteMcpToolForProxy = async (
 	);
 };
 
-const withRemoteMcpAbort = async (signal, execute) => {
+/**
+ * Stops waiting for `execute` when `signal` aborts. `toAbortError` describes
+ * the abort to the caller; side-effecting work that was already dispatched
+ * reports an unknown outcome instead of claiming it never ran.
+ */
+const withRemoteMcpAbort = async (
+	signal,
+	execute,
+	toAbortError = (reason) => reason,
+) => {
 	signal?.throwIfAborted();
 	if (!signal) return await execute();
 	let onAbort;
 	const aborted = new Promise((_, reject) => {
-		onAbort = () => reject(signal.reason);
+		onAbort = () => reject(toAbortError(signal.reason));
 		signal.addEventListener("abort", onAbort, { once: true });
 	});
 	try {
@@ -474,8 +504,18 @@ export const buildRemoteMcpProxyTools = async (connection, proxy) => {
 				`${connection.displayName} MCP tool input could not be serialized.`,
 			);
 			return parseRemoteMcpJson(
-				await withRemoteMcpAbort(options?.abortSignal, () =>
-					proxy.executeTool({ inputJson, toolName: definition.name }, options),
+				await withRemoteMcpAbort(
+					options?.abortSignal,
+					() =>
+						proxy.executeTool(
+							{ inputJson, toolName: definition.name },
+							options,
+						),
+					(reason) =>
+						new Error(
+							`${connection.displayName} MCP tool "${definition.name}" was interrupted after it was sent; whether it completed is unknown.`,
+							{ cause: reason },
+						),
 				),
 				remoteMcpToolResultSchema,
 				`${connection.displayName} returned an invalid MCP tool result.`,

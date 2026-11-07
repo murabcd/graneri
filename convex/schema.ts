@@ -36,6 +36,7 @@ import {
 } from "./calendarValidators";
 import { chatPayloadReferenceValidator } from "./chatPayloadModel";
 import { chatModelValidator, chatSettingsFields } from "./chatSettingsModel";
+import { oauthAuthorizationServerValidator } from "./oauthTokenRefresh";
 import {
 	projectColorValidator,
 	projectIconValidator,
@@ -641,6 +642,9 @@ export default defineSchema({
 		unreadAssistantCompletedAt: v.optional(v.number()),
 		isArchived: v.boolean(),
 		archivedAt: v.optional(v.number()),
+		// Why an archived chat is archived. Restoring its note restores only
+		// chats it archived; absent on legacy rows, which restore with the note.
+		archiveCause: v.optional(v.union(v.literal("user"), v.literal("note"))),
 		createdAt: v.number(),
 		updatedAt: v.number(),
 		lastMessageAt: v.number(),
@@ -995,6 +999,8 @@ export default defineSchema({
 		stopCondition: v.optional(v.string()),
 		chatId: v.string(),
 		isPaused: v.boolean(),
+		/** Why a paused definition is paused; absent on legacy rows. */
+		pausedBy: v.optional(v.union(v.literal("user"), v.literal("chat_archive"))),
 		isCompleted: v.boolean(),
 		nextRunAt: v.optional(v.number()),
 		lastRunAt: v.optional(v.number()),
@@ -1100,6 +1106,9 @@ export default defineSchema({
 		envJson: v.optional(v.string()),
 		oauthRefreshToken: v.optional(v.string()),
 		oauthClientSecret: v.optional(v.string()),
+		// Authorization server that issued an MCP SDK OAuth connection's tokens;
+		// the SDK refreshes only against this stored server. Absent on legacy rows.
+		oauthAuthorizationServer: v.optional(oauthAuthorizationServerValidator),
 		tokenExpiresAt: v.optional(v.number()),
 		webhookSecret: v.optional(v.string()),
 		serverAddress: v.optional(v.string()),
@@ -1144,7 +1153,10 @@ export default defineSchema({
 		envJson: v.optional(v.string()),
 		oauthClientId: v.string(),
 		oauthClientSecret: v.optional(v.string()),
+		// Endpoint-discovery providers exchange the code at `oauthTokenEndpoint`;
+		// MCP SDK providers bind the exchange to `oauthAuthorizationServer`.
 		oauthTokenEndpoint: v.optional(v.string()),
+		oauthAuthorizationServer: v.optional(oauthAuthorizationServerValidator),
 		codeVerifier: v.optional(v.string()),
 		expiresAt: v.number(),
 		createdAt: v.number(),
@@ -1271,7 +1283,9 @@ export default defineSchema({
 		createdAt: v.number(),
 		updatedAt: v.number(),
 		lastRefinedAt: v.optional(v.number()),
-	}).index("by_sessionId", ["sessionId"]),
+	})
+		.index("by_sessionId", ["sessionId"])
+		.index("by_status_and_updatedAt", ["status", "updatedAt"]),
 	transcriptUtterances: defineTable({
 		sessionId: v.id("transcriptSessions"),
 		ownerTokenIdentifier: v.string(),

@@ -31,6 +31,7 @@ import { logError } from "@/lib/logger";
 import { prepareRendererHumanDecisionMessages } from "@/lib/renderer-chat-session";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { useChatHumanDecisionSubmission } from "./use-chat-human-decision-submission";
 import { useChatInteractionSession } from "./use-chat-interaction-session";
 import { useChatStop } from "./use-chat-stop";
 import { useChatTurnAdmission } from "./use-chat-turn-admission";
@@ -146,6 +147,8 @@ export const useRendererChatSession = ({
 		sendQueuedMessage,
 		reconnectProgress,
 		captureLocalStop,
+		readLastRequest,
+		recordRequest,
 		recoverLocalToolCalls,
 		stopRequests,
 	} = useWorkspaceChatClient({
@@ -153,12 +156,6 @@ export const useRendererChatSession = ({
 		workspaceId,
 		onQueuedAcceptance: queueSession.accept,
 	});
-	const pendingUserQuestionRollbackRef = React.useRef<{
-		assistantMessageId: string;
-		chatId: string;
-		messages: UIMessage[];
-		toolCallId: string;
-	} | null>(null);
 	const {
 		messages,
 		setMessages,
@@ -250,38 +247,17 @@ export const useRendererChatSession = ({
 	React.useEffect(() => {
 		queueSession.reconcilePersistedMessages(sessionPersistedMessages);
 	}, [queueSession, sessionPersistedMessages]);
+	const humanDecisionSubmission = useChatHumanDecisionSubmission({
+		chatId,
+		error,
+		pendingDecision: activeRun?.pendingDecision,
+		setMessages,
+	});
 	const { runTurnAdmission } = useChatTurnAdmission({
 		activeRun,
 		isAiRequestPending,
 		scopeKey: chatId,
 	});
-	React.useEffect(() => {
-		const rollback = pendingUserQuestionRollbackRef.current;
-		if (!error || !rollback) return;
-		if (rollback.chatId !== chatId) {
-			pendingUserQuestionRollbackRef.current = null;
-			return;
-		}
-		pendingUserQuestionRollbackRef.current = null;
-		setMessages(rollback.messages);
-	}, [chatId, error, setMessages]);
-	React.useEffect(() => {
-		const rollback = pendingUserQuestionRollbackRef.current;
-		if (!rollback) return;
-		if (rollback.chatId !== chatId) {
-			pendingUserQuestionRollbackRef.current = null;
-			return;
-		}
-		const pendingDecision = activeRun?.pendingDecision;
-		if (
-			pendingDecision?.type === "user_question" &&
-			pendingDecision.assistantMessageId === rollback.assistantMessageId &&
-			pendingDecision.toolCallId === rollback.toolCallId
-		) {
-			return;
-		}
-		pendingUserQuestionRollbackRef.current = null;
-	}, [activeRun?.pendingDecision, chatId]);
 	const isRequestActive = React.useCallback(
 		() => chat.status === "submitted" || chat.status === "streaming",
 		[chat],
@@ -378,10 +354,10 @@ export const useRendererChatSession = ({
 		hidesRunError:
 			isChatRequestPending || Boolean(activePendingBranchMessageId),
 		progress: reconnectProgress,
+		readLastRequest,
 		unconfirmedSubmissions: unconfirmed.unconfirmedSubmissions,
 		workspaceId,
 	});
-	const { recordRequest } = failure;
 	const stopCurrentStream = useChatStop({
 		activeRunId: activeRun?._id ?? null,
 		cancelPreparedRequests,
@@ -419,7 +395,10 @@ export const useRendererChatSession = ({
 								commitOptimisticMessage({ message });
 							},
 							onQueuedMessageSaved: queuedFollowUpControls.onQueuedMessageSaved,
-							sendMessage: send,
+							sendMessage: (message, options) => {
+								recordRequest({ kind: "submit" });
+								return send(message, options);
+							},
 							workspaceId,
 						});
 					try {
@@ -440,6 +419,7 @@ export const useRendererChatSession = ({
 			enqueueQueuedMessage,
 			enqueueStoppedFollowUp,
 			queuedFollowUpControls.onQueuedMessageSaved,
+			recordRequest,
 			rollbackOptimisticMessage,
 			runPreparedRequest,
 			runTurnAdmission,
@@ -483,71 +463,6 @@ export const useRendererChatSession = ({
 				);
 			}),
 		[admitTurn, unconfirmed.resubmitAll, workspaceId],
-	);
-	const submitUserQuestionAnswer = React.useCallback(
-		(answer: string) => {
-			if (
-				pendingHumanDecision?.type !== "user_question" ||
-				isPreparingRequest
-			) {
-				return Promise.resolve(false);
-			}
-			if (!activeRun) {
-				return Promise.reject(
-					new Error("Answering a question requires an active assistant run."),
-				);
-			}
-
-			return runPreparedRequest(async (signal) => {
-				const requestBody = await buildCurrentRequestBody();
-				if (signal.aborted) return false;
-				const pendingMessages = prepareRendererHumanDecisionMessages({
-					decision: pendingHumanDecision,
-					messages: displayMessages,
-				});
-				clearError();
-				pendingUserQuestionRollbackRef.current = {
-					assistantMessageId: pendingHumanDecision.assistantMessageId,
-					chatId,
-					messages: pendingMessages,
-					toolCallId: pendingHumanDecision.toolCallId,
-				};
-				setMessages(pendingMessages);
-				try {
-					await addToolOutput({
-						tool: HOSTED_REQUEST_USER_INPUT_TOOL_NAME,
-						toolCallId: pendingHumanDecision.toolCallId,
-						output: { answer },
-					});
-					if (signal.aborted) return false;
-					const outcome = await sendMessage(undefined, {
-						body: {
-							...requestBody,
-							continueRunId: activeRun._id,
-						},
-					});
-					// An unconfirmed answer keeps its error on the chat, with Retry.
-					return outcome === "accepted";
-				} catch (error) {
-					pendingUserQuestionRollbackRef.current = null;
-					setMessages(pendingMessages);
-					throw error;
-				}
-			});
-		},
-		[
-			addToolOutput,
-			buildCurrentRequestBody,
-			clearError,
-			chatId,
-			activeRun,
-			displayMessages,
-			isPreparingRequest,
-			pendingHumanDecision,
-			runPreparedRequest,
-			sendMessage,
-			setMessages,
-		],
 	);
 	const updateQueuedTurn = React.useCallback(
 		(input: UpdateQueuedRendererChatTurnInput) =>
@@ -593,60 +508,96 @@ export const useRendererChatSession = ({
 			workspaceId,
 		],
 	);
-	const submitToolApproval = React.useCallback(
-		(approved: boolean) => {
-			if (
-				pendingHumanDecision?.type !== "tool_approval" ||
-				isPreparingRequest
-			) {
-				return Promise.resolve(false);
-			}
+	const submitHumanDecision = React.useCallback(
+		async (response: HostedHumanDecisionResponse): Promise<boolean> => {
+			const decision = pendingHumanDecision;
+			const resolution =
+				decision?.type === "tool_approval" && response.type === "tool_approval"
+					? {
+							type: "approval" as const,
+							approvalId: decision.approvalId,
+							approved: response.approved,
+						}
+					: decision?.type === "user_question" &&
+							response.type === "user_question"
+						? {
+								type: "answer" as const,
+								answer: response.answer,
+								toolCallId: decision.toolCallId,
+							}
+						: null;
+			if (!decision || !resolution || isPreparingRequest) return false;
 			if (!activeRun) {
-				return Promise.reject(
-					new Error("Tool approval requires an active assistant run."),
-				);
+				throw new Error("A decision requires an active assistant run.");
 			}
+			const runId = activeRun._id;
+			// Everything up to `begin` runs synchronously within the call, so a
+			// second decision of this chat is fenced before either request starts.
+			const pendingMessages = prepareRendererHumanDecisionMessages({
+				decision,
+				messages: displayMessages,
+			});
+			const submission = humanDecisionSubmission.begin({
+				decision,
+				messages: pendingMessages,
+			});
+			if (!submission) return false;
 
 			return runPreparedRequest(async (signal) => {
-				const requestBody = await buildCurrentRequestBody();
-				if (signal.aborted) return false;
-				setMessages(
-					prepareRendererHumanDecisionMessages({
-						decision: pendingHumanDecision,
-						messages: displayMessages,
-					}),
-				);
-				await addToolApprovalResponse({
-					id: pendingHumanDecision.approvalId,
-					approved,
-					reason: approved ? "Approved by user." : "Denied by user.",
-					options: {
-						body: {
-							...requestBody,
-							continueRunId: activeRun._id,
-						},
-					},
-				});
-				return true;
+				let resolvedLocally = false;
+				try {
+					const requestBody = await buildCurrentRequestBody();
+					if (signal.aborted) {
+						submission.release();
+						return false;
+					}
+					const body = { ...requestBody, continueRunId: runId };
+					clearError();
+					setMessages(pendingMessages);
+					recordRequest({ kind: "human_decision", response });
+					resolvedLocally = true;
+					if (resolution.type === "approval") {
+						await addToolApprovalResponse({
+							id: resolution.approvalId,
+							approved: resolution.approved,
+							reason: resolution.approved
+								? "Approved by user."
+								: "Denied by user.",
+							options: { body },
+						});
+						return true;
+					}
+					await addToolOutput({
+						tool: HOSTED_REQUEST_USER_INPUT_TOOL_NAME,
+						toolCallId: resolution.toolCallId,
+						output: { answer: resolution.answer },
+					});
+					if (signal.aborted) return false;
+					// An unconfirmed answer keeps its error on the chat, with Retry.
+					const outcome = await sendMessage(undefined, { body });
+					return outcome === "accepted";
+				} catch (error) {
+					if (resolvedLocally) submission.rollback();
+					else submission.release();
+					throw error;
+				}
 			});
 		},
 		[
 			addToolApprovalResponse,
-			displayMessages,
-			setMessages,
+			addToolOutput,
 			buildCurrentRequestBody,
+			clearError,
 			activeRun,
+			displayMessages,
+			humanDecisionSubmission.begin,
 			isPreparingRequest,
 			pendingHumanDecision,
+			recordRequest,
 			runPreparedRequest,
+			sendMessage,
+			setMessages,
 		],
-	);
-	const submitHumanDecision = React.useCallback(
-		(response: HostedHumanDecisionResponse) =>
-			response.type === "user_question"
-				? submitUserQuestionAnswer(response.answer)
-				: submitToolApproval(response.approved),
-		[submitToolApproval, submitUserQuestionAnswer],
 	);
 	const deleteMessage = React.useCallback(
 		async (messageId: string) => {
@@ -717,15 +668,39 @@ export const useRendererChatSession = ({
 			await regenerate({ body: requestBody });
 		});
 	}, [buildCurrentRequestBody, recordRequest, regenerate, runPreparedRequest]);
+	// Re-sends a desktop-local tool continuation whose acceptance never
+	// arrived; its outputs stay handed off, so only an explicit Retry resends.
+	const continueLocalTools = React.useCallback(
+		async ({ runId }: { runId: Id<"assistantRuns"> }) => {
+			await runPreparedRequest(async (signal) => {
+				const requestBody = await buildCurrentRequestBody();
+				if (signal.aborted) return;
+				recordRequest({ kind: "local_tool_continuation", runId });
+				await sendMessage(undefined, {
+					body: { ...requestBody, continueRunId: runId },
+				});
+			});
+		},
+		[buildCurrentRequestBody, recordRequest, runPreparedRequest, sendMessage],
+	);
 	const { retryFailedTurn: retryFailure } = failure;
 	const retryFailedTurn = React.useCallback(
 		() =>
 			retryFailure({
+				human_decision: ({ response }) => submitHumanDecision(response),
+				local_tool_continuation: continueLocalTools,
 				regenerate: regenerateTurn,
 				resend: resendLastMessage,
 				resubmit: resubmitUnconfirmed,
 			}),
-		[regenerateTurn, resendLastMessage, retryFailure, resubmitUnconfirmed],
+		[
+			continueLocalTools,
+			regenerateTurn,
+			resendLastMessage,
+			retryFailure,
+			resubmitUnconfirmed,
+			submitHumanDecision,
+		],
 	);
 	React.useEffect(() => {
 		if (isChatRequestPending || isPersistedMessagesSyncing) return;

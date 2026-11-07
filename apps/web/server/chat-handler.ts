@@ -23,6 +23,7 @@ import {
 	getChatModel,
 	getOpenAiModelProviderOptions,
 } from "../src/lib/ai/models.js";
+import { awaitsDesktopLocalTools } from "../src/lib/local-capability-run-state.js";
 import type {
 	AttachableAssistantRun,
 	ChatRequestBody,
@@ -532,10 +533,7 @@ export const handleChatReconnectRequest = async (
 
 	// A run whose producing process is gone is orphaned, unless it waits on
 	// desktop-local tool calls that the desktop still owns.
-	const awaitsLocalTools =
-		attachableRun.localCapabilitySession &&
-		(attachableRun.pendingLocalCapabilityToolCalls?.length ?? 0) > 0;
-	if (!awaitsLocalTools) {
+	if (!awaitsDesktopLocalTools(attachableRun)) {
 		await stopAssistantRun({
 			chatId: id,
 			convexClient,

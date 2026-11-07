@@ -43,7 +43,7 @@ describe("useSettingsImageUpload", () => {
 			.mockResolvedValueOnce("upload-1")
 			.mockResolvedValueOnce("upload-2");
 		const { result } = renderHook(() =>
-			useSettingsImageUpload("workspace_icon"),
+			useSettingsImageUpload("workspace_icon", "owner"),
 		);
 
 		await act(async () => {
@@ -67,7 +67,7 @@ describe("useSettingsImageUpload", () => {
 	it("does not discard an upload after it is committed", async () => {
 		uploadMock.mockResolvedValueOnce("upload-1");
 		const { result, unmount } = renderHook(() =>
-			useSettingsImageUpload("profile_avatar"),
+			useSettingsImageUpload("profile_avatar", "owner"),
 		);
 
 		await act(async () => {
@@ -91,7 +91,7 @@ describe("useSettingsImageUpload", () => {
 			}),
 		);
 		const { result, unmount } = renderHook(() =>
-			useSettingsImageUpload("profile_avatar"),
+			useSettingsImageUpload("profile_avatar", "owner"),
 		);
 		let uploadPromise: Promise<void> | undefined;
 
@@ -110,7 +110,7 @@ describe("useSettingsImageUpload", () => {
 	it("accepts uploads after the Strict Mode effect replay", async () => {
 		uploadMock.mockResolvedValueOnce("upload-1");
 		const { result } = renderHook(
-			() => useSettingsImageUpload("profile_avatar"),
+			() => useSettingsImageUpload("profile_avatar", "owner"),
 			{
 				wrapper: ({ children }: { children: ReactNode }) => (
 					<StrictMode>{children}</StrictMode>

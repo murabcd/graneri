@@ -29,6 +29,11 @@ export type ChatAttachmentsApi = {
 	>;
 };
 
+type ResolveSourceImage = (
+	source: ArtifactSource,
+	options?: { abortSignal?: AbortSignal },
+) => Promise<Uint8Array>;
+
 type ConvexGeneratedImageUploaderArgs = {
 	chatAttachmentsApi: ChatAttachmentsApi;
 	client: ConvexHttpClient;
@@ -56,9 +61,10 @@ export declare const createConvexSourceImageResolver: (args: {
 	chatId: string;
 	client: ConvexHttpClient;
 	workspaceId: GenericId<"workspaces">;
-}) => (source: ArtifactSource) => Promise<Uint8Array>;
+}) => ResolveSourceImage;
 
 export declare const downloadSourceImage: (args: {
+	abortSignal?: AbortSignal;
 	source: ArtifactSource;
 	url: string;
 }) => Promise<Uint8Array>;
@@ -73,6 +79,6 @@ export declare const parseImageGenerationInput: (value: unknown) =>
 	  };
 
 export declare const createImageGenerationTool: (args: {
-	resolveSourceImage: (source: ArtifactSource) => Promise<Uint8Array>;
+	resolveSourceImage: ResolveSourceImage;
 	uploadGeneratedImage: (image: Uint8Array) => Promise<GeneratedImageArtifact>;
 }) => Tool;

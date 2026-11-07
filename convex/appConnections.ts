@@ -3,7 +3,7 @@ import {
 	APP_SOURCE_PREFIX,
 	mcpOAuthConnectionProviders,
 } from "@workspace/ai/capability-metadata";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -21,6 +21,10 @@ import {
 } from "./appConnectionProviders";
 import { enableYandexCalendarPreferenceForWorkspace } from "./calendarPreferences";
 import { createResourceAccess, requireOwnedWorkspace } from "./domain";
+import {
+	oauthAuthorizationServerValidator,
+	oauthTokenRefreshOutcomeValidator,
+} from "./oauthTokenRefresh";
 
 const yandexTrackerProviderValidator = v.literal("yandex-tracker");
 const yandexCalendarProviderValidator = v.literal("yandex-calendar");
@@ -308,6 +312,7 @@ const mcpOAuthConnectionValidator = v.object({
 	oauthClientSecret: v.optional(v.string()),
 	oauthRefreshToken: v.string(),
 	tokenExpiresAt: v.optional(v.number()),
+	oauthAuthorizationServer: v.optional(oauthAuthorizationServerValidator),
 });
 
 type YandexTrackerConnectionSettings = {
@@ -1427,56 +1432,33 @@ export const getMcpOAuthConnectionsForWorkspace = internalQuery({
 				...(connection.tokenExpiresAt && {
 					tokenExpiresAt: connection.tokenExpiresAt,
 				}),
+				...(connection.oauthAuthorizationServer && {
+					oauthAuthorizationServer: connection.oauthAuthorizationServer,
+				}),
 			}));
 	},
 });
 
-export const updateZoomOAuthTokens = internalMutation({
-	args: {
-		connectionId: v.id("appConnections"),
-		ownerTokenIdentifier: v.string(),
-		workspaceId: v.id("workspaces"),
-		oauthAccessToken: v.string(),
-		oauthRefreshToken: v.optional(v.string()),
-		tokenExpiresAt: v.optional(v.number()),
-	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		const connection = await ctx.db.get(args.connectionId);
-
-		if (
-			!connection ||
-			connection.provider !== "zoom" ||
-			connection.ownerTokenIdentifier !== args.ownerTokenIdentifier ||
-			connection.workspaceId !== args.workspaceId
-		) {
-			return null;
-		}
-
-		await ctx.db.patch(connection._id, {
-			token: args.oauthAccessToken,
-			...(args.oauthRefreshToken && {
-				oauthRefreshToken: args.oauthRefreshToken,
-			}),
-			...(args.tokenExpiresAt && { tokenExpiresAt: args.tokenExpiresAt }),
-			updatedAt: Date.now(),
-		});
-
-		return null;
-	},
-});
-
-export const updateMcpOAuthTokens = internalMutation({
+/**
+ * Commits the result of one OAuth refresh-token exchange with compare-and-set
+ * on the refresh token that was exchanged. A result computed from a refresh
+ * token the row no longer holds (a concurrent refresh already rotated it, or
+ * the user reconnected) is discarded as `superseded`, so a late writer can
+ * never overwrite newer credentials. A provider rejection (`invalid_grant`)
+ * marks the connection `disconnected` so settings stop presenting a broken
+ * connection as healthy; a successful exchange of the same refresh token that
+ * commits after a racing rejection restores it.
+ */
+export const commitOAuthTokenRefresh = internalMutation({
 	args: {
 		connectionId: v.id("appConnections"),
 		ownerTokenIdentifier: v.string(),
 		workspaceId: v.id("workspaces"),
 		provider: mcpOAuthProviderValidator,
-		oauthAccessToken: v.string(),
-		oauthRefreshToken: v.optional(v.string()),
-		tokenExpiresAt: v.optional(v.number()),
+		exchangedRefreshToken: v.string(),
+		outcome: oauthTokenRefreshOutcomeValidator,
 	},
-	returns: v.null(),
+	returns: v.union(v.literal("committed"), v.literal("superseded")),
 	handler: async (ctx, args) => {
 		const connection = await ctx.db.get(args.connectionId);
 
@@ -1484,21 +1466,33 @@ export const updateMcpOAuthTokens = internalMutation({
 			!connection ||
 			connection.provider !== args.provider ||
 			connection.ownerTokenIdentifier !== args.ownerTokenIdentifier ||
-			connection.workspaceId !== args.workspaceId
+			connection.workspaceId !== args.workspaceId ||
+			connection.oauthRefreshToken !== args.exchangedRefreshToken
 		) {
-			return null;
+			return "superseded" as const;
+		}
+
+		if (args.outcome.kind === "rejected") {
+			if (connection.status === "connected") {
+				await ctx.db.patch(connection._id, {
+					status: "disconnected",
+					updatedAt: Date.now(),
+				});
+			}
+			return "committed" as const;
 		}
 
 		await ctx.db.patch(connection._id, {
-			token: args.oauthAccessToken,
-			...(args.oauthRefreshToken && {
-				oauthRefreshToken: args.oauthRefreshToken,
+			status: "connected",
+			token: args.outcome.oauthAccessToken,
+			...(args.outcome.oauthRefreshToken && {
+				oauthRefreshToken: args.outcome.oauthRefreshToken,
 			}),
-			...(args.tokenExpiresAt && { tokenExpiresAt: args.tokenExpiresAt }),
+			tokenExpiresAt: args.outcome.tokenExpiresAt,
 			updatedAt: Date.now(),
 		});
 
-		return null;
+		return "committed" as const;
 	},
 });
 
@@ -1957,20 +1951,12 @@ const mcpOAuthConnectionUpsertArgs = {
 	oauthAccessToken: v.string(),
 	oauthRefreshToken: v.optional(v.string()),
 	tokenExpiresAt: v.optional(v.number()),
+	oauthAuthorizationServer: v.optional(oauthAuthorizationServerValidator),
 };
 
-type McpOAuthConnectionUpsertArgs = {
-	ownerTokenIdentifier: string;
-	workspaceId: Id<"workspaces">;
-	displayName: string;
-	baseUrl: string;
-	env?: Record<string, string>;
-	oauthClientId: string;
-	oauthClientSecret?: string;
-	oauthAccessToken: string;
-	oauthRefreshToken?: string;
-	tokenExpiresAt?: number;
-};
+type McpOAuthConnectionUpsertArgs = ObjectType<
+	typeof mcpOAuthConnectionUpsertArgs
+>;
 
 type PreparedMcpOAuthConnectionValues = {
 	displayName: string;
@@ -2005,6 +1991,9 @@ const createMcpOAuthConnectionInsert = <
 		oauthRefreshToken: values.oauthRefreshToken,
 	}),
 	...(args.tokenExpiresAt && { tokenExpiresAt: args.tokenExpiresAt }),
+	...(args.oauthAuthorizationServer && {
+		oauthAuthorizationServer: args.oauthAuthorizationServer,
+	}),
 	createdAt: values.now,
 	updatedAt: values.now,
 });
@@ -2043,6 +2032,9 @@ const upsertPreservedSecretMcpOAuthConnection = async <
 			token: args.oauthAccessToken,
 			...(oauthRefreshToken && { oauthRefreshToken }),
 			tokenExpiresAt: args.tokenExpiresAt,
+			// Every reconnect replaces the issuing server, never keeping an
+			// earlier authorization's metadata.
+			oauthAuthorizationServer: args.oauthAuthorizationServer,
 			updatedAt: now,
 		});
 
@@ -2292,6 +2284,9 @@ const upsertMcpOAuthConnection = async <TProvider extends "figma" | "linear">(
 			token: args.oauthAccessToken,
 			...(oauthRefreshToken && { oauthRefreshToken }),
 			tokenExpiresAt: args.tokenExpiresAt,
+			// Every reconnect replaces the issuing server, never keeping an
+			// earlier authorization's metadata.
+			oauthAuthorizationServer: args.oauthAuthorizationServer,
 			updatedAt: now,
 		});
 
@@ -2383,6 +2378,7 @@ export const createMcpOAuthState = internalMutation({
 		oauthClientId: v.string(),
 		oauthClientSecret: v.optional(v.string()),
 		oauthTokenEndpoint: v.optional(v.string()),
+		oauthAuthorizationServer: v.optional(oauthAuthorizationServerValidator),
 		codeVerifier: v.optional(v.string()),
 		state: v.string(),
 		expiresAt: v.number(),
@@ -2414,6 +2410,9 @@ export const createMcpOAuthState = internalMutation({
 			...(args.oauthTokenEndpoint && {
 				oauthTokenEndpoint: args.oauthTokenEndpoint.trim(),
 			}),
+			...(args.oauthAuthorizationServer && {
+				oauthAuthorizationServer: args.oauthAuthorizationServer,
+			}),
 			...(args.codeVerifier && { codeVerifier: args.codeVerifier }),
 			expiresAt: args.expiresAt,
 			createdAt: now,
@@ -2440,6 +2439,7 @@ export const consumeMcpOAuthState = internalMutation({
 			oauthClientId: v.string(),
 			oauthClientSecret: v.optional(v.string()),
 			oauthTokenEndpoint: v.optional(v.string()),
+			oauthAuthorizationServer: v.optional(oauthAuthorizationServerValidator),
 			codeVerifier: v.optional(v.string()),
 			expiresAt: v.number(),
 		}),
@@ -2471,6 +2471,9 @@ export const consumeMcpOAuthState = internalMutation({
 			}),
 			...(state.oauthTokenEndpoint && {
 				oauthTokenEndpoint: state.oauthTokenEndpoint,
+			}),
+			...(state.oauthAuthorizationServer && {
+				oauthAuthorizationServer: state.oauthAuthorizationServer,
 			}),
 			...(state.codeVerifier && { codeVerifier: state.codeVerifier }),
 			expiresAt: state.expiresAt,

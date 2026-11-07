@@ -611,7 +611,15 @@ pending across reloads; both the renderer and reconnect route skip stream
 attachment for that state. A web run with a bound local capability and pending
 local tool calls is also intentionally detached while Electron executes or
 recovers those calls; reconnect must leave that durable run and its snapshots
-intact. Snapshot cleanup failures may still surface to the
+intact. The renderer and the reconnect route share one predicate for that state,
+`awaitsDesktopLocalTools` in [[apps/web/src/lib/local-capability-run-state.ts]],
+so a run with pending calls but no bound session is reconciled rather than left
+for a recovery that cannot resolve it. The live tool handler, the automatic
+continuation, and recovery likewise deliver an output only under
+`awaitsLocalToolCall`: the run is `running` or `waiting_for_user` and still
+pends that exact call. The automatic continuation body is held per local tool
+resolution, separate from the latest send's context, so a steer or new turn sent
+while a tool executes cannot retarget its continuation. Snapshot cleanup failures may still surface to the
 caller, but they must not leave the run blocking future queue drain or chat
 sends. Manual stop and orphan recovery are one operation,
 `stopHostedAssistantRun` in
@@ -620,7 +628,19 @@ durable stop intent, seal and project the live session when this process still
 holds it, then call `assistantRuns.finishStoppedAssistantRun`, which commits the
 sealed generation boundary (when one exists) and finishes the stop in one
 transaction. A failed step leaves the run `stopping` so the next stop or
-reconnect resumes it.
+reconnect resumes it. The live session's lifecycle is one explicit state in
+[the active stream module](../packages/ai/src/hosted-chat-active-stream.mjs):
+`live`, `stopping` (attempt `sealing` or `failed`, plus the prepared boundary),
+or `disposed`. Steering never reopens once `live` ends, and a reservation taken
+before the stop can attach only until the boundary is prepared. A newer session
+for the same chat disposes a retained session whose stop already failed, while a
+stop still sealing commits and disposes its own. The active-stream persister is
+likewise `open`, `closing`, `failed`, or `discarded`: after a lost write it
+buffers nothing more and every flush reports that error. A stop on a failed
+persister still commits: the failure is logged as
+`stream.stop_persistence_failed`, and `finishStoppedAssistantRun` interrupts the
+reply from its last persisted snapshot instead of leaving the run `stopping`
+until expiry.
 Snapshots remain the live render surface; historical inspection, future missed
 event replay, and debugging should use run events plus saved messages rather
 than preserved snapshot rows.
@@ -682,7 +702,16 @@ After ten minutes of waiting the reply shows "Message delivery timed out.
 Please try again." A failure shows in a footer under the latest message: one
 readable reason and a Retry icon, or "Failed to send" under a user message
 that failed with no readable reason. Retry regenerates a partial or failed
-reply in place, or re-sends the last user message when no reply exists.
+reply in place, or re-sends the last user message when no reply exists. A
+request whose acceptance never arrived is retried as itself: the chat client
+records every request kind that can fail (submit, regenerate, resend, human
+decision, local tool continuation) as one `ChatTurnRequest` union in
+[[apps/web/src/hooks/use-workspace-chat-client.ts]], scoped to the chat, and
+Retry repeats the latest one. A tool approval or question answer whose
+continuation fails restores the transcript with that decision pending, so its
+card shows again; [[apps/web/src/hooks/use-chat-human-decision-submission.ts]]
+owns that rollback and fences a second submission until the run moves past the
+decision.
 [[apps/web/src/lib/chat-error-message.ts]] maps raw JSON, transport failures,
 and empty messages to "Something went wrong. Please try again.", and the hosted
 route never returns internal error text. A reopened chat whose last user
@@ -971,7 +1000,12 @@ renderer to start a normal turn, so AI SDK request status and subscription
 timing never decide whether a follow-up queues. During any request-to-run
 handoff frame where no exact queue run is attached, remaining rows expose no
 replay action; row-level Steer appears
-only after that run is known.
+only after that run is known. An accepted replay's handoff in
+[[apps/web/src/lib/queued-chat-session.ts]] always resolves: when a run other
+than its predecessor is observed, or when its user message is persisted, which
+proves the successor run was created in the same transaction even if it ended
+before any run update arrived. A replay receipt without a matching send is
+logged and does not block the queue; server FIFO admission still fences it.
 Input uses upstream app-server input
 gates: HTTP chat routes and client queue serialization reject empty user text
 before it can enter the AI SDK loop or durable queue state. Convex chat and
@@ -1313,7 +1347,9 @@ under their own ids, where Stop can pause them. Saving a submission again keeps
 its place and `createdAt`, so a repeated failure keeps send order. A turn that
 does not go through holds back those after it before its admission boundary
 releases them (`holdBackOnFailure`), and the batch counts as in flight until
-every turn settles, so a second Retry cannot repeat it.
+every turn settles, so a second Retry cannot repeat it. In-flight ids are
+counted per holder (each send and the batch around it), so one send settling
+never shows its submission as unconfirmed while the batch still runs.
 Queued replay also uses the resend path in
 [[apps/web/src/lib/chat-send.ts#resendChatMessage]]: it restores the durable
 user message as the latest SDK message before dispatch. A message visible in

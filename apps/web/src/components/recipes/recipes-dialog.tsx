@@ -6,20 +6,17 @@ import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { useMutation, useQuery } from "convex/react";
 import { Plus } from "lucide-react";
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ManageDialogShell } from "@/components/ui/manage-dialog-shell";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
+import { useSeededDraftCollection } from "@/hooks/use-seeded-form-state";
 import {
 	createUniqueDraftName,
 	createUniqueDraftSlug,
 } from "@/lib/draft-naming";
 import { logError } from "@/lib/logger";
-import {
-	getRecipeIcon,
-	type RecipePrompt,
-	type RecipeSlug,
-} from "@/lib/recipes";
+import { getRecipeIcon, type RecipePrompt } from "@/lib/recipes";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 
@@ -28,11 +25,6 @@ type RecipeDraft = RecipePrompt;
 export type RecipesDialogProps = {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-};
-
-type RecipeEditorState = {
-	activeRecipe: RecipeSlug | null;
-	recipes: RecipeDraft[];
 };
 
 type RecipePayload = Array<{
@@ -51,198 +43,36 @@ const toRecipeDrafts = (recipes: RecipePayload): RecipeDraft[] =>
 		prompt: recipe.prompt,
 	}));
 
-const areRecipeDraftsEqual = (
-	left: RecipeDraft[],
-	right: RecipeDraft[],
-): boolean =>
-	left.length === right.length &&
-	left.every((recipe, index) => {
-		const otherRecipe = right[index];
-
-		return (
-			otherRecipe &&
-			recipe.slug === otherRecipe.slug &&
-			recipe.name === otherRecipe.name &&
-			recipe.prompt === otherRecipe.prompt
-		);
-	});
-
-const getNextActiveRecipe = ({
-	currentActiveRecipe,
-	recipes,
-	resetSelection,
-}: {
-	currentActiveRecipe: RecipeSlug | null;
-	recipes: RecipeDraft[];
-	resetSelection: boolean;
-}) => {
-	if (!resetSelection && currentActiveRecipe) {
-		const matchingRecipe = recipes.find(
-			(recipe) => recipe.slug === currentActiveRecipe,
-		);
-
-		if (matchingRecipe) {
-			return matchingRecipe.slug;
-		}
-	}
-
-	return recipes[0]?.slug ?? null;
-};
-
-const syncRecipeEditorState = ({
-	currentState,
-	recipes,
-	resetSelection,
-}: {
-	currentState: RecipeEditorState;
-	recipes: RecipeDraft[];
-	resetSelection: boolean;
-}): RecipeEditorState => ({
-	activeRecipe: getNextActiveRecipe({
-		currentActiveRecipe: currentState.activeRecipe,
-		recipes,
-		resetSelection,
-	}),
-	recipes,
-});
-
-type RecipeEditorAction =
-	| {
-			type: "select";
-			slug: RecipeSlug | null;
-	  }
-	| {
-			type: "sync";
-			recipes: RecipeDraft[];
-			resetSelection: boolean;
-	  }
-	| {
-			type: "update";
-			updater: (recipes: RecipeDraft[]) => RecipeDraft[];
-	  };
-
-const recipeEditorReducer = (
-	state: RecipeEditorState,
-	action: RecipeEditorAction,
-): RecipeEditorState => {
-	if (action.type === "sync") {
-		return syncRecipeEditorState({
-			currentState: state,
-			recipes: action.recipes,
-			resetSelection: action.resetSelection,
-		});
-	}
-
-	if (action.type === "select") {
-		return {
-			...state,
-			activeRecipe: action.slug,
-		};
-	}
-
-	const recipes = action.updater(state.recipes);
-	return syncRecipeEditorState({
-		currentState: state,
-		recipes,
-		resetSelection: false,
-	});
-};
-
-const useRecipeEditorState = ({
-	open,
-	recipeData,
-}: {
-	open: boolean;
-	recipeData: RecipePayload | undefined;
-}) => {
-	const [state, dispatch] = useReducer(recipeEditorReducer, {
-		activeRecipe: null,
-		recipes: [],
-	});
-
-	useEffect(() => {
-		if (!recipeData) {
-			return;
-		}
-
-		dispatch({
-			type: "sync",
-			recipes: toRecipeDrafts(recipeData),
-			resetSelection: false,
-		});
-	}, [recipeData]);
-
-	useEffect(() => {
-		if (!open) {
-			return;
-		}
-
-		dispatch({
-			type: "sync",
-			recipes: recipeData ? toRecipeDrafts(recipeData) : [],
-			resetSelection: true,
-		});
-	}, [open, recipeData]);
-
-	return {
-		activeRecipe: state.activeRecipe,
-		recipes: state.recipes,
-		selectRecipe: (slug: RecipeSlug | null) =>
-			dispatch({ type: "select", slug }),
-		updateRecipes: (updater: (recipes: RecipeDraft[]) => RecipeDraft[]) =>
-			dispatch({ type: "update", updater }),
-	};
-};
+const EMPTY_RECIPE_DRAFTS: RecipeDraft[] = [];
 
 const useRecipeDraftEditor = ({
-	activeRecipe,
 	activeWorkspaceId,
+	identity,
 	onOpenChange,
 	recipeData,
-	recipes,
 	saveRecipes,
-	selectRecipe,
-	updateRecipes,
 }: {
-	activeRecipe: RecipeSlug | null;
 	activeWorkspaceId: Id<"workspaces"> | null;
+	identity: string | null;
 	onOpenChange: (open: boolean) => void;
 	recipeData: RecipePayload | undefined;
-	recipes: RecipeDraft[];
 	saveRecipes: ReturnType<typeof useMutation<typeof api.recipes.saveAll>>;
-	selectRecipe: (slug: RecipeSlug | null) => void;
-	updateRecipes: (updater: (recipes: RecipeDraft[]) => RecipeDraft[]) => void;
 }) => {
 	const [isSaving, setIsSaving] = useState(false);
-	const savedRecipes = useMemo(
-		() => (recipeData ? toRecipeDrafts(recipeData) : []),
+	const baseline = useMemo(
+		() => (recipeData ? toRecipeDrafts(recipeData) : EMPTY_RECIPE_DRAFTS),
 		[recipeData],
 	);
-	const selectedRecipe = useMemo(
-		() =>
-			recipes.find((recipe) => recipe.slug === activeRecipe) ??
-			recipes[0] ??
-			null,
-		[activeRecipe, recipes],
-	);
-	const hasChanges = useMemo(
-		() => !areRecipeDraftsEqual(recipes, savedRecipes),
-		[recipes, savedRecipes],
-	);
-
-	const updateSelectedRecipe = (
-		updater: (recipe: RecipeDraft) => RecipeDraft,
-	) => {
-		if (!selectedRecipe) {
-			return;
-		}
-
-		updateRecipes((currentRecipes) =>
-			currentRecipes.map((recipe) =>
-				recipe.slug === selectedRecipe.slug ? updater(recipe) : recipe,
-			),
-		);
-	};
+	const {
+		activeDraft: selectedRecipe,
+		activeSlug: activeRecipe,
+		drafts: recipes,
+		isDirty: hasChanges,
+		resetDrafts,
+		select: selectRecipe,
+		updateActiveDraft: updateSelectedRecipe,
+		updateDrafts: updateRecipes,
+	} = useSeededDraftCollection({ identity, baseline });
 
 	const updatePrompt = (value: string) => {
 		updateSelectedRecipe((recipe) => ({
@@ -288,7 +118,7 @@ const useRecipeDraftEditor = ({
 
 	const handleCancel = () => {
 		if (hasChanges) {
-			updateRecipes(() => savedRecipes);
+			resetDrafts();
 		}
 
 		onOpenChange(false);
@@ -328,12 +158,15 @@ const useRecipeDraftEditor = ({
 	};
 
 	return {
+		activeRecipe,
 		canCreateRecipe,
 		createRecipe,
 		handleCancel,
 		handleSave,
 		hasChanges,
 		isSaving,
+		recipes,
+		selectRecipe,
 		selectedRecipe,
 		updateName,
 		updatePrompt,
@@ -414,21 +247,16 @@ export function RecipesDialog({ open, onOpenChange }: RecipesDialogProps) {
 		activeWorkspaceId ? { workspaceId: activeWorkspaceId } : "skip",
 	);
 	const saveRecipes = useMutation(api.recipes.saveAll);
-	const { activeRecipe, recipes, selectRecipe, updateRecipes } =
-		useRecipeEditorState({
-			open,
-			recipeData,
-		});
 	const editor = useRecipeDraftEditor({
-		activeRecipe,
 		activeWorkspaceId,
+		// Drafts seed once per open dialog and workspace; live updates only flow
+		// in while the drafts are pristine.
+		identity: open && activeWorkspaceId ? String(activeWorkspaceId) : null,
 		onOpenChange,
 		recipeData,
-		recipes,
 		saveRecipes,
-		selectRecipe,
-		updateRecipes,
 	});
+	const { activeRecipe, recipes, selectRecipe } = editor;
 	const navigationItems = useMemo(
 		() =>
 			recipes.map((recipe) => ({

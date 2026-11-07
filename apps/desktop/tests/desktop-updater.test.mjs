@@ -169,3 +169,21 @@ test("desktop updater installs a downloaded update when confirmed", async () => 
 		},
 	]);
 });
+
+test("desktop updater reports a rejected manual check exactly once", async () => {
+	const { autoUpdater, calls, updater } = createUpdaterHarness();
+	autoUpdater.checkForUpdates = async () => {
+		throw new Error("network down");
+	};
+
+	updater.configure();
+	await updater.checkForUpdates();
+	await autoUpdater.emitAsync("error", new Error("network down"));
+
+	assert.equal(calls.trayLabels.at(-1), "Update check failed");
+	assert.equal(calls.messages.length, 1);
+	assert.equal(calls.messages[0].message, "Update check failed.");
+	await updater.checkForUpdates();
+	assert.equal(calls.messages.length, 2);
+	assert.equal(calls.messages[1].message, "Update check failed.");
+});

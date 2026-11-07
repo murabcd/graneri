@@ -208,3 +208,16 @@ it("keeps a restored draft until the server snapshot is newer or generated", () 
 		}),
 	).toBe(true);
 });
+
+it("keeps a capture that started while notes were generating", async () => {
+	const repository = createRepository();
+	const captureSession = new NoteTranscriptCaptureSession();
+	captureSession.markListeningStarted(Date.now());
+	await captureSession.ensureSession(createStartArgs(repository));
+
+	expect(captureSession.clearAfterGeneration()).toBe(false);
+	expect(captureSession.activeTranscriptSessionId).toBe(sessionId);
+
+	captureSession.markListeningStopped();
+	expect(captureSession.clearAfterGeneration()).toBe(true);
+});

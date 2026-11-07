@@ -18,6 +18,11 @@ REQUEST_TIMEOUT_SECONDS = 120.0
 NETWORK_ATTEMPTS = 3
 MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
 RETRYABLE_STATUS_CODES = {408, 425, 429}
+JOB_CLOSED_STATUS_CODE = 409
+
+
+class ArtifactJobClosedError(RuntimeError):
+    """Convex closed the job and discarded its uploads; retrying cannot help."""
 
 
 def _is_retryable_http_error(error: httpx.HTTPError) -> bool:
@@ -120,6 +125,33 @@ def upload_artifact(target: UploadTarget, path: Path) -> UploadedArtifact:
     )
 
 
+def _post_callback(
+    callback_url: str,
+    callback: ArtifactWorkerCallback | ArtifactWorkerFailureCallback,
+    worker_secret: str,
+) -> None:
+    try:
+        _request_with_retry(
+            "POST",
+            callback_url,
+            content=callback.model_dump_json(by_alias=True).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {worker_secret}",
+                "Content-Type": "application/json",
+            },
+        )
+    except RuntimeError as error:
+        cause = error.__cause__
+        if (
+            isinstance(cause, httpx.HTTPStatusError)
+            and cause.response.status_code == JOB_CLOSED_STATUS_CODE
+        ):
+            raise ArtifactJobClosedError(
+                "Artifact job is no longer processing."
+            ) from cause
+        raise
+
+
 def complete_job(
     callback_url: str,
     callback_token: str,
@@ -127,19 +159,14 @@ def complete_job(
     outputs: list[UploadedArtifact],
     worker_secret: str,
 ) -> None:
-    callback = ArtifactWorkerCallback(
-        callback_token=callback_token,
-        job_id=job_id,
-        outputs=outputs,
-    )
-    _request_with_retry(
-        "POST",
+    _post_callback(
         callback_url,
-        content=callback.model_dump_json(by_alias=True).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {worker_secret}",
-            "Content-Type": "application/json",
-        },
+        ArtifactWorkerCallback(
+            callback_token=callback_token,
+            job_id=job_id,
+            outputs=outputs,
+        ),
+        worker_secret,
     )
 
 
@@ -151,18 +178,13 @@ def fail_job(
     outputs: list[UploadedArtifact],
     worker_secret: str,
 ) -> None:
-    callback = ArtifactWorkerFailureCallback(
-        callback_token=callback_token,
-        error_text=error_text[:500],
-        job_id=job_id,
-        outputs=outputs,
-    )
-    _request_with_retry(
-        "POST",
+    _post_callback(
         callback_url,
-        content=callback.model_dump_json(by_alias=True).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {worker_secret}",
-            "Content-Type": "application/json",
-        },
+        ArtifactWorkerFailureCallback(
+            callback_token=callback_token,
+            error_text=error_text[:500],
+            job_id=job_id,
+            outputs=outputs,
+        ),
+        worker_secret,
     )

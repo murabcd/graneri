@@ -40,6 +40,7 @@ import {
 	MessageCircle,
 } from "lucide-react";
 import * as React from "react";
+import { useRetainedValue } from "@/hooks/use-retained-value";
 import {
 	groupItemsByRelativeDate,
 	RELATIVE_DATE_GROUP_SECTIONS,
@@ -434,12 +435,21 @@ function SearchCommandWithServerSearch({
 				}
 			: "skip",
 	);
+	// Keep the previous results on screen while a new query loads instead of
+	// flashing "No results"; with nothing to show yet, report "Searching".
+	const searchScopeKey = `${workspaceId}:${searchKind}:${filters.titleOnly}`;
+	const visibleServerSearchResults = useRetainedValue(
+		searchScopeKey,
+		serverSearchResults,
+	);
+	const isSearching =
+		shouldUseServerSearch && visibleServerSearchResults === undefined;
 	const searchItems = React.useMemo<SearchCommandItem[] | null>(() => {
 		if (!shouldUseServerSearch) {
 			return null;
 		}
 
-		return (serverSearchResults ?? []).map((item) => ({
+		return (visibleServerSearchResults ?? []).map((item) => ({
 			id: item.id,
 			title: item.title,
 			kind: item.kind,
@@ -448,7 +458,7 @@ function SearchCommandWithServerSearch({
 			preview: item.preview,
 			updatedAt: item.updatedAt,
 		}));
-	}, [serverSearchResults, shouldUseServerSearch]);
+	}, [shouldUseServerSearch, visibleServerSearchResults]);
 
 	return (
 		<SearchCommandView
@@ -456,6 +466,7 @@ function SearchCommandWithServerSearch({
 			items={searchItems ?? items}
 			workspaceId={workspaceId}
 			filters={filters}
+			isSearching={isSearching}
 			shouldFilter={!shouldUseServerSearch}
 		/>
 	);
@@ -474,9 +485,11 @@ function SearchCommandView({
 	showKeyboardHintsFooter = false,
 	keyboardHintsSearchKind = "notes",
 	filters,
+	isSearching = false,
 	shouldFilter,
 }: SearchCommandProps & {
 	filters: ReturnType<typeof useSearchCommandFilters>;
+	isSearching?: boolean;
 	shouldFilter: boolean;
 }) {
 	const {
@@ -560,7 +573,9 @@ function SearchCommandView({
 						)}
 						viewportClassName="scroll-fade-b [--scroll-fade-reveal:2rem]"
 					>
-						<CommandEmpty>No results found.</CommandEmpty>
+						<CommandEmpty>
+							{isSearching ? "Searching…" : "No results found."}
+						</CommandEmpty>
 						{groupByDate ? (
 							itemSections.map((section) =>
 								section.items.length > 0 ? (

@@ -181,11 +181,8 @@ type SidebarProviderState = {
 
 type SidebarProviderAction =
 	| { type: "setHasRightSidebar"; value: boolean }
-	| { type: "setOpen"; value: boolean }
-	| { type: "setOpenMobile"; value: boolean }
+	| { type: "setOpenFlag"; key: SidebarOpenFlag; value: BooleanUpdate }
 	| { type: "setRightMode"; value: RightSidebarMode }
-	| { type: "setRightOpen"; value: boolean }
-	| { type: "setRightOpenMobile"; value: boolean }
 	| { type: "setRightSidebarWidth"; value: string }
 	| { type: "setRightSidebarWidthMobile"; value: string }
 	| { type: "setRightSidebarWidthMobileOverride"; value: string | null }
@@ -219,6 +216,14 @@ const readInitialSidebarProviderState = (
 	};
 };
 
+type SidebarOpenFlag = "open" | "openMobile" | "rightOpen" | "rightOpenMobile";
+
+/** Toggles resolve against reducer state, never a render-time closure. */
+type BooleanUpdate = boolean | ((current: boolean) => boolean);
+
+const resolveBooleanUpdate = (current: boolean, update: BooleanUpdate) =>
+	typeof update === "function" ? update(current) : update;
+
 function sidebarProviderReducer(
 	state: SidebarProviderState,
 	action: SidebarProviderAction,
@@ -231,40 +236,18 @@ function sidebarProviderReducer(
 						...state,
 						hasRightSidebar: action.value,
 					};
-		case "setOpen":
-			return state.open === action.value
+		case "setOpenFlag": {
+			const value = resolveBooleanUpdate(state[action.key], action.value);
+			return state[action.key] === value
 				? state
-				: {
-						...state,
-						open: action.value,
-					};
-		case "setOpenMobile":
-			return state.openMobile === action.value
-				? state
-				: {
-						...state,
-						openMobile: action.value,
-					};
+				: { ...state, [action.key]: value };
+		}
 		case "setRightMode":
 			return state.rightMode === action.value
 				? state
 				: {
 						...state,
 						rightMode: action.value,
-					};
-		case "setRightOpen":
-			return state.rightOpen === action.value
-				? state
-				: {
-						...state,
-						rightOpen: action.value,
-					};
-		case "setRightOpenMobile":
-			return state.rightOpenMobile === action.value
-				? state
-				: {
-						...state,
-						rightOpenMobile: action.value,
 					};
 		case "setRightSidebarWidth":
 			return state.rightSidebarWidth === action.value
@@ -409,28 +392,33 @@ function useSidebarProviderElement({
 		rightSidebarWidthOverride,
 	} = sidebarState;
 	const setOpen = React.useCallback(
-		(value: boolean | ((value: boolean) => boolean)) => {
-			const currentOpen = openProp ?? uncontrolledOpen;
-			const openState =
-				typeof value === "function" ? value(currentOpen) : value;
+		(value: BooleanUpdate) => {
 			if (setOpenProp) {
+				// Controlled: the owner holds the state, so resolve against its prop.
+				const openState = resolveBooleanUpdate(
+					openProp ?? uncontrolledOpen,
+					value,
+				);
 				setOpenProp(openState);
-			} else {
-				dispatchSidebarState({ type: "setOpen", value: openState });
+				setCookie(SIDEBAR_COOKIE_NAME, openState);
+				return;
 			}
-			setCookie(SIDEBAR_COOKIE_NAME, openState);
+			dispatchSidebarState({ type: "setOpenFlag", key: "open", value });
 		},
 		[setOpenProp, openProp, uncontrolledOpen],
 	);
+	React.useEffect(() => {
+		if (!setOpenProp) {
+			setCookie(SIDEBAR_COOKIE_NAME, uncontrolledOpen);
+		}
+	}, [setOpenProp, uncontrolledOpen]);
 
-	const setRightOpenWithCookie = React.useCallback(
-		(value: boolean | ((value: boolean) => boolean)) => {
-			const nextOpen = typeof value === "function" ? value(rightOpen) : value;
-			dispatchSidebarState({ type: "setRightOpen", value: nextOpen });
-			setCookie(SIDEBAR_RIGHT_COOKIE_NAME, nextOpen);
-		},
-		[rightOpen],
-	);
+	const setRightOpen = React.useCallback((value: BooleanUpdate) => {
+		dispatchSidebarState({ type: "setOpenFlag", key: "rightOpen", value });
+	}, []);
+	React.useEffect(() => {
+		setCookie(SIDEBAR_RIGHT_COOKIE_NAME, rightOpen);
+	}, [rightOpen]);
 
 	const setRightMode = React.useCallback((mode: RightSidebarMode) => {
 		dispatchSidebarState({ type: "setRightMode", value: mode });
@@ -447,22 +435,17 @@ function useSidebarProviderElement({
 		storeSidebarWidth(SIDEBAR_RIGHT_WIDTH_MOBILE_STORAGE_KEY, width);
 	}, []);
 
-	const setOpenMobile = React.useCallback(
-		(value: boolean | ((value: boolean) => boolean)) => {
-			const nextOpen = typeof value === "function" ? value(openMobile) : value;
-			dispatchSidebarState({ type: "setOpenMobile", value: nextOpen });
-		},
-		[openMobile],
-	);
+	const setOpenMobile = React.useCallback((value: BooleanUpdate) => {
+		dispatchSidebarState({ type: "setOpenFlag", key: "openMobile", value });
+	}, []);
 
-	const setRightOpenMobile = React.useCallback(
-		(value: boolean | ((value: boolean) => boolean)) => {
-			const nextOpen =
-				typeof value === "function" ? value(rightOpenMobile) : value;
-			dispatchSidebarState({ type: "setRightOpenMobile", value: nextOpen });
-		},
-		[rightOpenMobile],
-	);
+	const setRightOpenMobile = React.useCallback((value: BooleanUpdate) => {
+		dispatchSidebarState({
+			type: "setOpenFlag",
+			key: "rightOpenMobile",
+			value,
+		});
+	}, []);
 
 	const setRightSidebarWidthOverride = React.useCallback(
 		(width: string | null) => {
@@ -532,8 +515,8 @@ function useSidebarProviderElement({
 	const toggleRightSidebar = React.useCallback(() => {
 		return isMobile
 			? setRightOpenMobile((open) => !open)
-			: setRightOpenWithCookie((open) => !open);
-	}, [isMobile, setRightOpenMobile, setRightOpenWithCookie]);
+			: setRightOpen((open) => !open);
+	}, [isMobile, setRightOpenMobile, setRightOpen]);
 
 	React.useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
@@ -584,7 +567,7 @@ function useSidebarProviderElement({
 	const rightContextValue = React.useMemo<SidebarRightContextProps>(
 		() => ({
 			rightOpen,
-			setRightOpen: setRightOpenWithCookie,
+			setRightOpen,
 			rightOpenMobile,
 			setRightOpenMobile,
 			toggleRightSidebar,
@@ -603,7 +586,7 @@ function useSidebarProviderElement({
 		}),
 		[
 			rightOpen,
-			setRightOpenWithCookie,
+			setRightOpen,
 			rightOpenMobile,
 			setRightOpenMobile,
 			toggleRightSidebar,

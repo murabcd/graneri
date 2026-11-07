@@ -3,7 +3,14 @@ import {
 	openDesktopExternalUrl,
 } from "@workspace/platform/desktop";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+	useEffect,
+	useEffectEvent,
+	useMemo,
+	useReducer,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
 import { writeTextToClipboard } from "@/components/note/share-note";
 import { getErrorMessageWithoutTrailingPeriod as getToastErrorMessage } from "@/components/settings/connection-error-message";
@@ -24,6 +31,10 @@ import {
 	stableConnectionSettingsStore,
 	type YandexTrackerOrgType,
 } from "@/components/settings/connection-settings-state";
+import {
+	recordGoogleToolEnableIntent,
+	takeAuthorizedGoogleToolEnableIntents,
+} from "@/components/settings/google-tool-enable-intent";
 import { useRemoteMcpConnectionSession } from "@/components/settings/use-remote-mcp-connection-session";
 import { useYandexCalendarConnectionSession } from "@/components/settings/use-yandex-calendar-connection-session";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
@@ -170,6 +181,7 @@ export function useConnectedAppSettingsSession() {
 	const [isPreparingJiraMentionSync, setIsPreparingJiraMentionSync] =
 		useState(false);
 	const lastPreparedJiraSyncKeyRef = useRef<string | null>(null);
+	const jiraPrepareRequestIdRef = useRef(0);
 	const {
 		isYandexTrackerDialogOpen,
 		isJiraDialogOpen,
@@ -244,22 +256,75 @@ export function useConnectedAppSettingsSession() {
 		}
 
 		lastPreparedJiraSyncKeyRef.current = syncKey;
+		const requestId = jiraPrepareRequestIdRef.current + 1;
+		jiraPrepareRequestIdRef.current = requestId;
 		setIsPreparingJiraMentionSync(true);
 
 		void prepareJiraMentionSync({ workspaceId: activeWorkspaceId })
 			.catch((error) => {
-				lastPreparedJiraSyncKeyRef.current = null;
+				if (lastPreparedJiraSyncKeyRef.current === syncKey) {
+					lastPreparedJiraSyncKeyRef.current = null;
+				}
 				toast.error(
 					getToastErrorMessage(error, "Failed to prepare Jira mention sync"),
 				);
 			})
 			.finally(() => {
-				setIsPreparingJiraMentionSync(false);
+				// Only the latest request owns the pending flag.
+				if (jiraPrepareRequestIdRef.current === requestId) {
+					setIsPreparingJiraMentionSync(false);
+				}
 			});
 	}, [
 		activeWorkspaceId,
 		prepareJiraMentionSync,
 		stableConnectionSettings.jira,
+	]);
+
+	const applyAuthorizedGoogleToolIntents = useEffectEvent(
+		async (workspaceId: NonNullable<typeof activeWorkspaceId>) => {
+			const tools = takeAuthorizedGoogleToolEnableIntents(
+				String(workspaceId),
+				(tool) =>
+					tool === "calendar"
+						? hasGoogleCalendarToolScope
+						: hasGoogleDriveToolScope,
+			);
+			if (tools.length === 0) {
+				return;
+			}
+			try {
+				await updateCalendarPreferences({
+					workspaceId,
+					showGoogleCalendar:
+						tools.includes("calendar") || googleCalendarEnabledForWorkspace,
+					showGoogleDrive:
+						tools.includes("drive") || googleDriveEnabledForWorkspace,
+					showYandexCalendar: calendarPreferences?.showYandexCalendar ?? false,
+				});
+			} catch (error) {
+				logError({
+					event: "client.error",
+					error,
+					message: "Failed to enable Google tool after authorization",
+				});
+			}
+		},
+	);
+	useEffect(() => {
+		if (
+			!activeWorkspaceId ||
+			calendarPreferences === undefined ||
+			!(hasGoogleCalendarToolScope || hasGoogleDriveToolScope)
+		) {
+			return;
+		}
+		void applyAuthorizedGoogleToolIntents(activeWorkspaceId);
+	}, [
+		activeWorkspaceId,
+		calendarPreferences,
+		hasGoogleCalendarToolScope,
+		hasGoogleDriveToolScope,
 	]);
 
 	const handleYandexTrackerDialogOpenChange = (open: boolean) => {
@@ -643,6 +708,15 @@ export function useConnectedAppSettingsSession() {
 					showYandexCalendar: calendarPreferences?.showYandexCalendar ?? false,
 				});
 			};
+			const alreadyAuthorized =
+				enableForWorkspace === "calendar"
+					? hasGoogleCalendarToolScope
+					: hasGoogleDriveToolScope;
+			if (alreadyAuthorized) {
+				await enableGoogleToolForWorkspace();
+				toast.success(successMessage);
+				return;
+			}
 			const callbackURL = await getDesktopAuthCallbackUrl(window.location.href);
 			const result = await authClient.$fetch("/link-social", {
 				method: "POST",
@@ -678,8 +752,14 @@ export function useConnectedAppSettingsSession() {
 				throw new Error("Google auth URL was not returned.");
 			}
 
-			// Tool capability must be enabled before handing the user to the browser auth flow.
-			await enableGoogleToolForWorkspace();
+			// Enable the tool only after OAuth grants the scopes; the redirect
+			// leaves this page, so the intent is persisted and applied on return.
+			if (activeWorkspaceId) {
+				recordGoogleToolEnableIntent(
+					String(activeWorkspaceId),
+					enableForWorkspace,
+				);
+			}
 
 			if (await openDesktopExternalUrl(url)) {
 				return;

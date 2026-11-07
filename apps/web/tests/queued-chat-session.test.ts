@@ -275,13 +275,42 @@ describe("queued chat session", () => {
 		expect(session.getSnapshot().acceptedIds.size).toBe(0);
 	});
 
-	it("fails closed for replay acceptance without a send", () => {
+	it("does not block the queue on a replay acceptance without a send", () => {
 		const session = createQueuedChatSession("workspace-1:chat-1");
 		session.accept(receipt);
+		expect(session.getSnapshot().isReplayPending).toBe(false);
+		expect(session.getSnapshot().acceptedIds.has(queuedMessage._id)).toBe(true);
+	});
+
+	it("releases replay when its successor ran entirely between run updates", async () => {
+		const session = createQueuedChatSession("workspace-1:chat-1");
+		session.observeRun("run-1");
+		session.observeRun(null);
+		const env = environment();
+		env.sendMessage.mockImplementation(async () => session.accept(receipt));
+		await session.send(replay, env);
 		expect(session.getSnapshot().isReplayPending).toBe(true);
-		session.observeRun("unrelated-run");
+		// The successor never appears as the active run: it already ended.
+		session.observeRun(null);
 		expect(session.getSnapshot().isReplayPending).toBe(true);
-		session.invalidateReplay();
+		session.reconcilePersistedMessages([
+			{ id: queuedMessage.messageId, role: "user", parts: [] },
+		]);
+		expect(session.getSnapshot().isReplayPending).toBe(false);
+		expect(session.getSnapshot().pendingMessages.size).toBe(0);
+	});
+
+	it("does not await a successor whose message was persisted before acceptance", async () => {
+		const session = createQueuedChatSession("workspace-1:chat-1");
+		session.observeRun("run-1");
+		const env = environment();
+		env.sendMessage.mockImplementation(async () => {
+			session.reconcilePersistedMessages([
+				{ id: queuedMessage.messageId, role: "user", parts: [] },
+			]);
+			session.accept(receipt);
+		});
+		await session.send(replay, env);
 		expect(session.getSnapshot().isReplayPending).toBe(false);
 	});
 

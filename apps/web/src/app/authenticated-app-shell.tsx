@@ -647,11 +647,26 @@ const useAppShellState = ({
 	);
 
 	// The list omits full prompts; editing loads the complete automation.
-	const editingAutomation =
-		useQuery(
-			api.automations.get,
-			editingAutomationId ? { automationId: editingAutomationId } : "skip",
-		) ?? null;
+	// `undefined` is still loading; `null` means the automation was deleted or
+	// is no longer accessible.
+	const editingAutomationResult = useQuery(
+		api.automations.get,
+		editingAutomationId ? { automationId: editingAutomationId } : "skip",
+	);
+	const editingAutomation = editingAutomationResult ?? null;
+	const isEditingAutomationMissing =
+		editingAutomationId !== null && editingAutomationResult === null;
+	React.useEffect(() => {
+		if (!isEditingAutomationMissing) {
+			return;
+		}
+		// The server removed the automation under an open edit; end the session
+		// instead of leaving the dialog open but hidden.
+		setAutomationDialogOpen(false);
+		setEditingAutomationId(null);
+		setAutomationChatId(null);
+		toast.error("This automation no longer exists");
+	}, [isEditingAutomationMissing]);
 	const automationChatIds = React.useMemo(
 		() => new Set((automations ?? []).map((automation) => automation.chatId)),
 		[automations],
@@ -790,6 +805,13 @@ const useAppShellState = ({
 		[navigateNote, prepareNoteNavigation, setCurrentNoteEditorActions],
 	);
 
+	// Note creation resolves asynchronously; the created note belongs to the
+	// workspace that was active when it started and must not open in another.
+	const latestWorkspaceIdRef = React.useRef(resolvedActiveWorkspaceId);
+	React.useEffect(() => {
+		latestWorkspaceIdRef.current = resolvedActiveWorkspaceId;
+	}, [resolvedActiveWorkspaceId]);
+
 	const handleCreateNote = React.useCallback(
 		(options: AppShellCreateNoteOptions) => {
 			if (creatingNoteRef.current) {
@@ -834,6 +856,9 @@ const useAppShellState = ({
 
 			void createNotePromise
 				.then((noteId) => {
+					if (latestWorkspaceIdRef.current !== resolvedActiveWorkspaceId) {
+						return;
+					}
 					setCurrentNoteTitleOverride({
 						noteId,
 						title: calendarEvent?.title.trim() || "",

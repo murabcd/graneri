@@ -537,13 +537,14 @@ export const runHostedChatTurnStreamRuntime = async ({
 			convexClient.mutation(api.assistantRuns.waitForUserDecision, args),
 		workspaceId,
 	});
+	const restoredSteerMessageIds = new Set(startedRun.restoredSteerMessageIds);
 	const responseStreamResult = await createHostedChatRunResponseStream({
 		activeStreamSession,
 		agent,
 		assistantMessageId,
 		assistantRunId: assistantRun._id,
 		chatMessages: chatMessages.filter(
-			(message) => !startedRun.restoredSteerMessageIds.includes(message.id),
+			(message) => !restoredSteerMessageIds.has(message.id),
 		),
 		failAssistantRun: (args) =>
 			convexClient.mutation(api.assistantRuns.failAssistantRun, args),

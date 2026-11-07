@@ -306,6 +306,97 @@ describe("note document session", () => {
 		});
 	});
 
+	it("carries generated commit metadata into an edit that supersedes it before saving", async () => {
+		const autosave = deferred<void>();
+		const saveRemote = vi
+			.fn<
+				(input: {
+					workspaceId: string;
+					noteId: string;
+					document: NoteDocument;
+					commitMetadata: NoteCommitMetadata | undefined;
+				}) => Promise<void>
+			>()
+			.mockImplementationOnce(() => autosave.promise)
+			.mockResolvedValue(undefined);
+		const harness = createHarness({ saveRemote });
+		await harness.session.synchronize({
+			workspaceId: "workspace",
+			noteId: "note",
+			remote: remoteDocument("note", "saved", 1),
+		});
+
+		const firstSave = harness.session.saveNow(document("recording draft"));
+		await vi.waitFor(() => expect(saveRemote).toHaveBeenCalledTimes(1));
+		const generatedSave = harness.session.saveNow(document("generated"), {
+			templateSlug: "enhanced",
+		});
+		// The user edits again before the generated commit leaves the queue.
+		harness.session.update(document("generated + edit"));
+
+		autosave.resolve();
+		await Promise.all([firstSave, generatedSave]);
+
+		const lastCall = saveRemote.mock.calls.at(-1)?.[0];
+		expect(lastCall?.document.title).toBe("generated + edit");
+		expect(lastCall?.commitMetadata).toEqual({ templateSlug: "enhanced" });
+		expect(
+			saveRemote.mock.calls.some(
+				([input]) => input.document.title === "generated",
+			),
+		).toBe(false);
+	});
+
+	it("rejects a save targeted at a note that is no longer active", async () => {
+		const harness = createHarness();
+		await harness.session.synchronize({
+			workspaceId: "workspace",
+			noteId: "note-b",
+			remote: remoteDocument("note-b", "b", 1),
+		});
+
+		await expect(
+			harness.session.saveNow(
+				document("rewrite for a"),
+				{ templateSlug: "meeting" },
+				{ noteId: "note-a" },
+			),
+		).rejects.toThrow();
+		expect(harness.remoteSaves).toEqual([]);
+	});
+
+	it("drops pending local saves while a remote replacement is applied", async () => {
+		const harness = createHarness();
+		const context = {
+			workspaceId: "workspace",
+			noteId: "note",
+			remote: remoteDocument("note", "v2", 2),
+		};
+		await harness.session.synchronize(context);
+		harness.setCurrentDocument(document("unsaved edit"));
+		harness.session.update(document("unsaved edit"));
+		expect(harness.timers.size).toBe(1);
+
+		const lease = await harness.session.suspendForRemoteReplace("note");
+		expect(harness.timers.size).toBe(0);
+		expect(harness.removedDrafts).toContain("note");
+
+		// Edits and remote updates are ignored until the replacement settles.
+		harness.session.update(document("typed during restore"));
+		expect(harness.timers.size).toBe(0);
+		const restored = {
+			...context,
+			remote: remoteDocument("note", "v1 restored", 3),
+		};
+		await harness.session.synchronize(restored);
+		lease.release(true);
+
+		await vi.waitFor(() =>
+			expect(harness.applied.at(-1)?.title).toBe("v1 restored"),
+		);
+		expect(harness.remoteSaves).toEqual([]);
+	});
+
 	it("keeps save identity correct when switching notes during an in-flight save", async () => {
 		const firstSave = deferred<void>();
 		const harness = createHarness({

@@ -60,6 +60,33 @@ workspace-scoped resource-route resolution. The authenticated shell invokes
 typed navigation methods and renders the resolved snapshot; it must not mutate
 parallel route state cells or write browser history directly.
 
+## Server-seeded forms
+
+Editable forms seed from live server data once per entity and never overwrite unsaved edits with unrelated server updates.
+
+[[apps/web/src/hooks/use-seeded-form-state.ts]] owns this contract for
+settings profile and workspace forms, template and recipe drafts, and project
+descriptions: a new identity (entity id or dialog session) reseeds, and a
+changed server baseline flows in only while the form is pristine. Pending
+settings image uploads follow the same identity and are discarded when it
+changes. Views that must not flash empty while a reactive query reloads (trash,
+server search) keep the last result of the same scope through
+[[apps/web/src/hooks/use-retained-value.ts#useRetainedValue]]. Dialogs that
+wrap a live query (automations, calendar deletion) seed once per open session
+and derive selections instead of resetting them from query identity. Async
+user actions that must not run twice use
+[[apps/web/src/hooks/use-single-flight-action.ts]], whose ref guard rejects
+same-frame re-entry and whose pending flag covers the whole promise.
+
+## Inbox read state
+
+Inbox read and archive state has one optimistic store: the Convex local query cache.
+
+[[apps/web/src/components/inbox/inbox-mutations.ts]] applies optimistic
+updates to every cached `inboxItems.list` query, so the inbox sheet and the
+sidebar unread badge stay consistent, roll back on failure, and reconcile with
+server results without component-local id sets.
+
 ## Title editing
 
 Header menus and breadcrumbs share one title-editing session per resource.

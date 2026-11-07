@@ -23,6 +23,11 @@ import {
 import { createResourceAccess } from "./domain";
 import { refreshMcpSdkOAuthToken, startMcpSdkOAuth } from "./mcpOAuth";
 import {
+	OAuthRefreshRejectedError,
+	type OAuthTokenRefreshOutcome,
+	throwOAuthRefreshFailure,
+} from "./oauthTokenRefresh";
+import {
 	verifyYandexCalendarConnection,
 	YANDEX_CALENDAR_SERVER_ADDRESS,
 } from "./yandexCalendar";
@@ -203,6 +208,83 @@ const getZoomOAuthConfig = (overrides: {
 	return { oauthClientId, oauthClientSecret };
 };
 
+const OAUTH_REFRESH_SKEW_MS = 2 * 60 * 1000;
+/**
+ * Access-token lifetime assumed when a token endpoint omits `expires_in`.
+ * Without it a stale `tokenExpiresAt` would force a refresh on every call.
+ */
+const OAUTH_ACCESS_TOKEN_FALLBACK_TTL_MS = 15 * 60 * 1000;
+
+type OAuthRefreshedTokens = {
+	accessToken: string;
+	refreshToken?: string;
+	expiresIn?: number;
+};
+
+type OAuthRefreshableConnection = {
+	connectionId: Id<"appConnections">;
+	ownerTokenIdentifier: string;
+	workspaceId: Id<"workspaces">;
+	oauthRefreshToken: string;
+	tokenExpiresAt?: number;
+};
+
+const isOAuthRefreshDue = (connection: OAuthRefreshableConnection) =>
+	!connection.tokenExpiresAt ||
+	connection.tokenExpiresAt <= Date.now() + OAUTH_REFRESH_SKEW_MS;
+
+/**
+ * Exchanges one connection's refresh token and commits the result with
+ * compare-and-set on the exchanged token. Failures stay isolated to this
+ * connection: transient errors are logged and leave the row untouched, while a
+ * definitive `invalid_grant` marks it as needing reauthorization. A superseded
+ * commit means a concurrent refresh or reconnect already stored newer tokens,
+ * which callers pick up by re-reading the connection.
+ */
+const refreshOAuthConnection = async (
+	ctx: ActionCtx,
+	provider: McpOAuthConnectionProvider,
+	connection: OAuthRefreshableConnection,
+	exchange: () => Promise<OAuthRefreshedTokens>,
+) => {
+	try {
+		let outcome: OAuthTokenRefreshOutcome;
+		try {
+			const tokens = await exchange();
+			const lifetimeMs =
+				tokens.expiresIn && tokens.expiresIn > 0
+					? tokens.expiresIn * 1000
+					: OAUTH_ACCESS_TOKEN_FALLBACK_TTL_MS;
+			outcome = {
+				kind: "refreshed",
+				oauthAccessToken: tokens.accessToken,
+				...(tokens.refreshToken && { oauthRefreshToken: tokens.refreshToken }),
+				tokenExpiresAt: Date.now() + lifetimeMs,
+			};
+		} catch (error) {
+			if (!(error instanceof OAuthRefreshRejectedError)) {
+				throw error;
+			}
+			outcome = { kind: "rejected" };
+		}
+
+		await ctx.runMutation(internal.appConnections.commitOAuthTokenRefresh, {
+			connectionId: connection.connectionId,
+			ownerTokenIdentifier: connection.ownerTokenIdentifier,
+			workspaceId: connection.workspaceId,
+			provider,
+			exchangedRefreshToken: connection.oauthRefreshToken,
+			outcome,
+		});
+	} catch (error) {
+		console.error("OAuth token refresh failed", {
+			provider,
+			connectionId: connection.connectionId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+};
+
 type ZoomRefreshResponse = {
 	access_token?: unknown;
 	refresh_token?: unknown;
@@ -231,10 +313,7 @@ const refreshZoomOAuthToken = async ({
 	});
 
 	if (!response.ok) {
-		const responseText = await response.text().catch(() => "");
-		throw new Error(
-			`Zoom OAuth refresh failed (${response.status}).${responseText ? ` ${responseText}` : ""}`,
-		);
+		await throwOAuthRefreshFailure("Zoom OAuth refresh", response);
 	}
 
 	const tokenResponse = (await response.json()) as ZoomRefreshResponse;
@@ -261,39 +340,21 @@ const refreshZoomTokensForWorkspace = async (
 	ownerTokenIdentifier: string,
 	workspaceId: Id<"workspaces">,
 ) => {
-	const refreshSkewMs = 2 * 60 * 1000;
 	const connections = await ctx.runQuery(
 		internal.appConnections.getZoomOAuthConnectionsForWorkspace,
 		{ ownerTokenIdentifier, workspaceId },
 	);
 
 	await Promise.all(
-		connections
-			.filter(
-				(connection) =>
-					!connection.tokenExpiresAt ||
-					connection.tokenExpiresAt <= Date.now() + refreshSkewMs,
-			)
-			.map(async (connection) => {
-				const tokens = await refreshZoomOAuthToken({
+		connections.filter(isOAuthRefreshDue).map((connection) =>
+			refreshOAuthConnection(ctx, "zoom", connection, () =>
+				refreshZoomOAuthToken({
 					clientId: connection.oauthClientId,
 					clientSecret: connection.oauthClientSecret,
 					refreshToken: connection.oauthRefreshToken,
-				});
-
-				await ctx.runMutation(internal.appConnections.updateZoomOAuthTokens, {
-					connectionId: connection.connectionId,
-					ownerTokenIdentifier: connection.ownerTokenIdentifier,
-					workspaceId: connection.workspaceId,
-					oauthAccessToken: tokens.accessToken,
-					...(tokens.refreshToken && {
-						oauthRefreshToken: tokens.refreshToken,
-					}),
-					...(tokens.expiresIn && {
-						tokenExpiresAt: Date.now() + tokens.expiresIn * 1000,
-					}),
-				});
-			}),
+				}),
+			),
+		),
 	);
 };
 
@@ -505,9 +566,9 @@ const refreshMcpOAuthToken = async ({
 	});
 
 	if (!response.ok) {
-		const responseText = await response.text().catch(() => "");
-		throw new Error(
-			`${displayName} MCP OAuth refresh failed (${response.status}).${responseText ? ` ${responseText}` : ""}`,
+		await throwOAuthRefreshFailure(
+			`${displayName} MCP OAuth refresh`,
+			response,
 		);
 	}
 
@@ -538,7 +599,6 @@ const refreshMcpTokensForWorkspace = async (
 	workspaceId: Id<"workspaces">,
 	provider: McpOAuthRedirectProvider,
 ) => {
-	const refreshSkewMs = 2 * 60 * 1000;
 	const connections = await ctx.runQuery(
 		internal.appConnections.getMcpOAuthConnectionsForWorkspace,
 		{ ownerTokenIdentifier, workspaceId, provider },
@@ -546,15 +606,10 @@ const refreshMcpTokensForWorkspace = async (
 	const { displayName } = remoteMcpConnectionDefaults[provider];
 
 	await Promise.all(
-		connections
-			.filter(
-				(connection) =>
-					!connection.tokenExpiresAt ||
-					connection.tokenExpiresAt <= Date.now() + refreshSkewMs,
-			)
-			.map(async (connection) => {
-				const tokens = isMcpSdkOAuthConnectionProvider(provider)
-					? await refreshMcpSdkOAuthToken({
+		connections.filter(isOAuthRefreshDue).map((connection) =>
+			refreshOAuthConnection(ctx, provider, connection, () =>
+				isMcpSdkOAuthConnectionProvider(provider)
+					? refreshMcpSdkOAuthToken({
 							baseUrl: connection.baseUrl,
 							redirectUri: getMcpOAuthRedirectUri(provider),
 							client: {
@@ -563,10 +618,12 @@ const refreshMcpTokensForWorkspace = async (
 									clientSecret: connection.oauthClientSecret,
 								}),
 							},
+							authorizationServer: connection.oauthAuthorizationServer,
 							refreshToken: connection.oauthRefreshToken,
+							tokenExpiresAt: connection.tokenExpiresAt,
 							displayName,
 						})
-					: await refreshMcpOAuthToken({
+					: refreshMcpOAuthToken({
 							baseUrl: connection.baseUrl,
 							clientId: connection.oauthClientId,
 							...(connection.oauthClientSecret && {
@@ -574,22 +631,9 @@ const refreshMcpTokensForWorkspace = async (
 							}),
 							refreshToken: connection.oauthRefreshToken,
 							displayName,
-						});
-
-				await ctx.runMutation(internal.appConnections.updateMcpOAuthTokens, {
-					connectionId: connection.connectionId,
-					ownerTokenIdentifier: connection.ownerTokenIdentifier,
-					workspaceId: connection.workspaceId,
-					provider,
-					oauthAccessToken: tokens.accessToken,
-					...(tokens.refreshToken && {
-						oauthRefreshToken: tokens.refreshToken,
-					}),
-					...(tokens.expiresIn && {
-						tokenExpiresAt: Date.now() + tokens.expiresIn * 1000,
-					}),
-				});
-			}),
+						}),
+			),
+		),
 	);
 };
 
@@ -633,7 +677,9 @@ const refreshChatConnectionTokensForWorkspace = async (
 	ownerTokenIdentifier: string,
 	workspaceId: Id<"workspaces">,
 ) => {
-	await Promise.all([
+	// Each provider refresh is isolated: one unavailable app must not remove
+	// the healthy connections from the chat tool catalog.
+	const results = await Promise.allSettled([
 		...chatMcpOAuthRefreshProviders.map((provider) =>
 			refreshMcpTokensForWorkspace(
 				ctx,
@@ -644,6 +690,16 @@ const refreshChatConnectionTokensForWorkspace = async (
 		),
 		refreshZoomTokensForWorkspace(ctx, ownerTokenIdentifier, workspaceId),
 	]);
+	for (const result of results) {
+		if (result.status === "rejected") {
+			console.error("OAuth connection inventory refresh failed", {
+				error:
+					result.reason instanceof Error
+						? result.reason.message
+						: String(result.reason),
+			});
+		}
+	}
 };
 
 type JiraCurrentUserResponse = {
@@ -814,6 +870,7 @@ const persistMcpSdkOAuthState = async ({
 		oauthClientId: client.clientId,
 		...(client.clientSecret && { oauthClientSecret: client.clientSecret }),
 		codeVerifier: oauthStart.codeVerifier,
+		oauthAuthorizationServer: oauthStart.authorizationServer,
 		state: oauthStart.state,
 		expiresAt: Date.now() + MCP_OAUTH_STATE_TTL_MS,
 	});

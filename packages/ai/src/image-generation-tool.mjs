@@ -116,7 +116,7 @@ export const createConvexGeneratedImageUploader =
 
 export const createConvexSourceImageResolver =
 	({ chatAttachmentsApi, chatId, client, workspaceId }) =>
-	async (source) => {
+	async (source, { abortSignal } = {}) => {
 		const url = await client.mutation(chatAttachmentsApi.getOwnedUrl, {
 			workspaceId,
 			chatId,
@@ -125,14 +125,14 @@ export const createConvexSourceImageResolver =
 		if (!url) {
 			throw new Error("The source image is not available in this chat.");
 		}
-		return await downloadSourceImage({ source, url });
+		return await downloadSourceImage({ abortSignal, source, url });
 	};
 
-export const downloadSourceImage = async ({ source, url }) => {
+export const downloadSourceImage = async ({ abortSignal, source, url }) => {
 	if (!source.mediaType.startsWith("image/")) {
 		throw new Error("The selected source is not an image.");
 	}
-	const response = await fetch(url);
+	const response = await fetch(url, { signal: abortSignal });
 	if (!response.ok) {
 		throw new Error("The source image could not be downloaded.");
 	}
@@ -197,18 +197,24 @@ export const createImageGenerationTool = ({
 			provider: "openai",
 		},
 		ui: toolUiMetadata.generate_image,
-		execute: async (input) => {
+		execute: async (input, { abortSignal } = {}) => {
+			const resolveOptions = { abortSignal };
 			const prompt =
 				input.operation === "create"
 					? input.prompt
 					: {
-							images: await Promise.all(input.sources.map(resolveSourceImage)),
+							images: await Promise.all(
+								input.sources.map((source) =>
+									resolveSourceImage(source, resolveOptions),
+								),
+							),
 							text: input.prompt,
 							...(input.mask && {
-								mask: await resolveSourceImage(input.mask),
+								mask: await resolveSourceImage(input.mask, resolveOptions),
 							}),
 						};
 			const { image } = await generateImage({
+				abortSignal,
 				model: openai.image(IMAGE_GENERATION_MODEL_ID),
 				prompt,
 			});
@@ -219,6 +225,9 @@ export const createImageGenerationTool = ({
 				throw new Error("Image generation returned invalid image bytes.");
 			}
 
+			// Never start an upload for a cancelled call; once started, the
+			// uploader owns completion so a stored blob is never abandoned midway.
+			abortSignal?.throwIfAborted();
 			return {
 				artifacts: [await uploadGeneratedImage(image.uint8Array)],
 			};

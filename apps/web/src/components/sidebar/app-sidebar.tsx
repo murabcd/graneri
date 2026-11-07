@@ -102,22 +102,18 @@ type SidebarUiState = {
 	trashOpen: boolean;
 	recipesOpen: boolean;
 	templatesOpen: boolean;
-	optimisticReadInboxItemIds: Set<string>;
 };
 
-type SidebarUiAction =
-	| {
-			type: "setOpen";
-			key:
-				| "searchOpen"
-				| "chatSearchOpen"
-				| "trashOpen"
-				| "recipesOpen"
-				| "templatesOpen";
-			value: boolean;
-	  }
-	| { type: "resetReadInboxItems" }
-	| { type: "markInboxItemsRead"; itemIds: string[] };
+type SidebarUiAction = {
+	type: "setOpen";
+	key:
+		| "searchOpen"
+		| "chatSearchOpen"
+		| "trashOpen"
+		| "recipesOpen"
+		| "templatesOpen";
+	value: boolean;
+};
 
 const createInitialSidebarUiState = (): SidebarUiState => ({
 	searchOpen: false,
@@ -125,7 +121,6 @@ const createInitialSidebarUiState = (): SidebarUiState => ({
 	trashOpen: false,
 	recipesOpen: false,
 	templatesOpen: false,
-	optimisticReadInboxItemIds: new Set(),
 });
 
 function sidebarUiReducer(
@@ -138,22 +133,6 @@ function sidebarUiReducer(
 				...state,
 				[action.key]: action.value,
 			};
-		case "resetReadInboxItems":
-			return {
-				...state,
-				optimisticReadInboxItemIds: new Set(),
-			};
-		case "markInboxItemsRead": {
-			const nextReadItemIds = new Set(state.optimisticReadInboxItemIds);
-			for (const itemId of action.itemIds) {
-				nextReadItemIds.add(itemId);
-			}
-
-			return {
-				...state,
-				optimisticReadInboxItemIds: nextReadItemIds,
-			};
-		}
 	}
 }
 
@@ -370,24 +349,12 @@ function useAppSidebarModel({
 			? { workspaceId: activeWorkspaceId, view: "unread" }
 			: "skip",
 	);
-	const unreadInboxCount =
-		inboxItems?.filter(
-			(item) => !uiState.optimisticReadInboxItemIds.has(String(item._id)),
-		).length ?? 0;
+	// Read/archive mutations update this cached query optimistically.
+	const unreadInboxCount = inboxItems?.length ?? 0;
 	const activeAutomationCount =
 		automations?.filter((automation) => !automation.isPaused).length ?? 0;
 	const sharedNoteCount = sharedNotes?.length ?? 0;
 	const recordingNoteId = useRecordingNoteId();
-
-	React.useEffect(() => {
-		const workspaceScope = activeWorkspaceId ?? "no-workspace";
-
-		if (!workspaceScope) {
-			return;
-		}
-
-		dispatchUi({ type: "resetReadInboxItems" });
-	}, [activeWorkspaceId]);
 
 	const navItems = React.useMemo(
 		() =>
@@ -460,9 +427,6 @@ function useAppSidebarModel({
 		},
 		[],
 	);
-	const handleMarkInboxItemsRead = React.useCallback((itemIds: string[]) => {
-		dispatchUi({ type: "markInboxItemsRead", itemIds });
-	}, []);
 	const handleTrashOpenChange = React.useCallback((open: boolean) => {
 		dispatchUi({
 			type: "setOpen",
@@ -491,7 +455,6 @@ function useAppSidebarModel({
 	return {
 		...mobileNavigation,
 		handleDialogOpenChange,
-		handleMarkInboxItemsRead,
 		handleRecipesOpen,
 		handleSettingsOpen,
 		handleTemplatesOpen,
@@ -664,7 +627,6 @@ export function AppSidebar({
 				inboxOpen={inboxOpen}
 				isMobile={isMobile}
 				onInboxOpenChange={model.handleInboxOpenChange}
-				onMarkInboxItemsRead={model.handleMarkInboxItemsRead}
 				sidebarState={state}
 				user={user}
 			/>
@@ -1078,7 +1040,6 @@ const AppSidebarInboxSheet = React.memo(function AppSidebarInboxSheet({
 	inboxOpen,
 	isMobile,
 	onInboxOpenChange,
-	onMarkInboxItemsRead,
 	sidebarState,
 	user,
 }: {
@@ -1087,18 +1048,9 @@ const AppSidebarInboxSheet = React.memo(function AppSidebarInboxSheet({
 	inboxOpen: boolean;
 	isMobile: boolean;
 	onInboxOpenChange: (open: boolean) => void;
-	onMarkInboxItemsRead: (itemIds: string[]) => void;
 	sidebarState: "expanded" | "collapsed";
 	user: AppUser;
 }) {
-	const handleMarkAllRead = React.useCallback(() => {
-		if (!inboxItems) {
-			return;
-		}
-
-		onMarkInboxItemsRead(inboxItems.map((item) => String(item._id)));
-	}, [inboxItems, onMarkInboxItemsRead]);
-
 	return (
 		<InboxSheet
 			open={inboxOpen}
@@ -1108,8 +1060,6 @@ const AppSidebarInboxSheet = React.memo(function AppSidebarInboxSheet({
 			desktopSafeTop={desktopSafeTop}
 			currentUser={user}
 			initialAllItems={inboxItems}
-			onMarkItemsRead={onMarkInboxItemsRead}
-			onMarkAllRead={handleMarkAllRead}
 		/>
 	);
 });

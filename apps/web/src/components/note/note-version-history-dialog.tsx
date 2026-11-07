@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/manage-dialog-navigation";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
 import { logError } from "@/lib/logger";
+import { prepareNoteForRemoteReplace } from "@/lib/note-document-session";
 import { removeNoteDraft } from "@/lib/note-draft";
 import {
 	createNoteEditorExtensions,
@@ -348,12 +349,17 @@ function NoteVersionHistoryDialogContent({
 		}
 
 		setIsRestoring(true);
+		// Pause the open editor's autosave first so no pending or in-flight local
+		// save can land after the restored version and overwrite it.
+		const replaceLease = await prepareNoteForRemoteReplace(noteId);
+		let restored = false;
 		try {
 			await restoreVersion({
 				workspaceId: activeWorkspaceId,
 				id: noteId,
 				revisionId: selectedVersionMetadata.id,
 			});
+			restored = true;
 			await removeNoteDraft(noteId);
 			setConfirmRestoreOpen(false);
 			onOpenChange(false);
@@ -366,6 +372,7 @@ function NoteVersionHistoryDialogContent({
 			});
 			toast.error("Failed to restore version");
 		} finally {
+			replaceLease.release(restored);
 			setIsRestoring(false);
 		}
 	}, [

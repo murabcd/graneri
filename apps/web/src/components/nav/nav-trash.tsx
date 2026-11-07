@@ -48,6 +48,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
 import { usePaginatedNotes } from "@/hooks/use-paginated-notes";
+import { useRetainedValue } from "@/hooks/use-retained-value";
 import { getChatId } from "@/lib/chat";
 import {
 	groupItemsByRelativeDate,
@@ -80,12 +81,6 @@ type TrashListItem = {
 	onDelete: () => void;
 };
 
-type TrashQuerySnapshot = {
-	workspaceId: Id<"workspaces">;
-	notes: NoteListItem[];
-	chats: Array<Doc<"chats">>;
-};
-
 export function NavTrash({
 	open,
 	onOpenChange,
@@ -104,29 +99,17 @@ export function NavTrash({
 		notes: archivedNotes,
 	} = usePaginatedNotes(activeWorkspaceId, { archived: true, enabled: open });
 	const archivedChats = useQuery(api.chats.listArchived, queryArgs);
-	const [resolvedSnapshot, setResolvedSnapshot] =
-		React.useState<TrashQuerySnapshot | null>(null);
-
-	React.useEffect(() => {
-		if (
-			!activeWorkspaceId ||
-			archivedNotes === undefined ||
-			archivedChats === undefined
-		) {
-			return;
-		}
-
-		setResolvedSnapshot({
-			workspaceId: activeWorkspaceId,
-			notes: archivedNotes,
-			chats: archivedChats,
-		});
-	}, [activeWorkspaceId, archivedChats, archivedNotes]);
-
-	const currentSnapshot =
-		resolvedSnapshot?.workspaceId === activeWorkspaceId
-			? resolvedSnapshot
-			: null;
+	// Notes and chats render from one coherent snapshot: either both live
+	// results, or the last pair that resolved together. Mixing a live list
+	// with a stale one shows items that were already restored or deleted.
+	const liveSnapshot = React.useMemo(
+		() =>
+			archivedNotes !== undefined && archivedChats !== undefined
+				? { notes: archivedNotes, chats: archivedChats }
+				: undefined,
+		[archivedChats, archivedNotes],
+	);
+	const snapshot = useRetainedValue(activeWorkspaceId, liveSnapshot);
 
 	return (
 		<SidebarMenu>
@@ -146,8 +129,8 @@ export function NavTrash({
 					>
 						<TrashPopoverContent
 							activeWorkspaceId={activeWorkspaceId}
-							archivedNotes={archivedNotes ?? currentSnapshot?.notes}
-							archivedChats={archivedChats ?? currentSnapshot?.chats}
+							archivedNotes={snapshot?.notes}
+							archivedChats={snapshot?.chats}
 							hasMoreArchivedNotes={hasMoreArchivedNotes}
 							isLoadingMoreArchivedNotes={isLoadingMoreArchivedNotes}
 							onLoadMoreArchivedNotes={loadMoreArchivedNotes}

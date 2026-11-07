@@ -18,6 +18,20 @@ crons.interval(
 );
 
 crons.interval(
+	"reconcile stale automation runs",
+	{ minutes: 10 },
+	internal.automationRuns.reconcileStaleRuns,
+	{},
+);
+
+crons.interval(
+	"finalize stale transcript sessions",
+	{ minutes: 30 },
+	internal.transcriptSessions.finalizeStaleSessions,
+	{},
+);
+
+crons.interval(
 	"cleanup expired assistant runs",
 	{ minutes: 5 },
 	internal.assistantRuns.cleanupExpiredAssistantRuns,

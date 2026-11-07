@@ -74,18 +74,25 @@ export const handleArtifactWorkerCallback = async (
 		});
 	}
 
-	if (payload.status === "completed") {
-		await ctx.runMutation(internal.artifactAuthoring.complete, {
-			callbackToken: payload.callbackToken,
-			jobId: payload.jobId,
-			outputs: payload.outputs,
-		});
-	} else {
-		await ctx.runMutation(internal.artifactAuthoring.fail, {
-			callbackToken: payload.callbackToken,
-			errorText: payload.errorText,
-			jobId: payload.jobId,
-			outputs: payload.outputs,
+	const result =
+		payload.status === "completed"
+			? await ctx.runMutation(internal.artifactAuthoring.complete, {
+					callbackToken: payload.callbackToken,
+					jobId: payload.jobId,
+					outputs: payload.outputs,
+				})
+			: await ctx.runMutation(internal.artifactAuthoring.fail, {
+					callbackToken: payload.callbackToken,
+					errorText: payload.errorText,
+					jobId: payload.jobId,
+					outputs: payload.outputs,
+				});
+	if (result !== "accepted") {
+		// 409 is terminal for the worker: the job already closed and any
+		// unpublished uploads were discarded, so retrying cannot succeed.
+		return new Response(`Artifact job ${result}`, {
+			status: 409,
+			headers: { "Content-Type": "text/plain; charset=utf-8" },
 		});
 	}
 	return new Response(null, { status: 204 });

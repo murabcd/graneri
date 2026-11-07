@@ -12,6 +12,7 @@ const createActiveRun = (
 ) =>
 	({
 		_id: "run_1" as Id<"assistantRuns">,
+		localCapabilitySession: null,
 		producer,
 		status,
 	}) satisfies ResumableActiveRun;
@@ -81,6 +82,7 @@ describe("useResumeActiveChatRun", () => {
 		const resumeStream = vi.fn().mockResolvedValue(undefined);
 		const pendingRun = {
 			...createActiveRun("running"),
+			localCapabilitySession: { id: "capability_1", label: "Project" },
 			pendingLocalCapabilityToolCalls: [
 				{
 					inputJson: "{}",
@@ -108,6 +110,31 @@ describe("useResumeActiveChatRun", () => {
 				pendingLocalCapabilityToolCalls: [],
 			},
 		});
+		await waitFor(() => expect(resumeStream).toHaveBeenCalledOnce());
+	});
+
+	it("reconnects a run whose pending local calls have no desktop owner", async () => {
+		// The reconnect route reconciles such a run instead of leaving it to a
+		// desktop recovery that can never resolve its calls.
+		const resumeStream = vi.fn().mockResolvedValue(undefined);
+		renderHook(() =>
+			useResumeActiveChatRun({
+				activeRun: {
+					...createActiveRun("running"),
+					pendingLocalCapabilityToolCalls: [
+						{
+							inputJson: "{}",
+							toolCallId: "tool-call-1",
+							toolName: "list_local_directory",
+						},
+					],
+				},
+				chatId: "chat_1",
+				isRequestActive: () => false,
+				resumeStream,
+				workspaceId: "workspace_1" as Id<"workspaces">,
+			}),
+		);
 		await waitFor(() => expect(resumeStream).toHaveBeenCalledOnce());
 	});
 

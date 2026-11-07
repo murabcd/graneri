@@ -68,4 +68,23 @@ describe("note template stream parsing", () => {
 			"Template rewrite returned extra sections: Лишний раздел.",
 		);
 	});
+
+	it("rejects rewrites that reorder template sections", () => {
+		const parsed = parseTemplateStreamToStructuredNote({
+			text: [
+				"## Updates and wins",
+				"- Shipped the editor",
+				"## Top of mind",
+				"- Hiring",
+				"## Challenges and blockers",
+				"- Vendor delay",
+			].join("\n"),
+			template,
+			isFinal: true,
+		});
+
+		expect(validateTemplateStream({ template, parsed })).toBe(
+			"Template rewrite returned sections out of order.",
+		);
+	});
 });

@@ -258,6 +258,13 @@ export class TranscriptionController {
 
 	private pendingStopPromise: Promise<void> | null = null;
 
+	// System audio attachment is single-flight per lifecycle operation so auto
+	// bootstrap and a manual request can never connect two "them" transports.
+	private pendingSystemAudioAttach: {
+		operationId: number;
+		promise: Promise<boolean>;
+	} | null = null;
+
 	private currentSessionCorrelationId: string | null = null;
 
 	constructor(dependencies: Partial<TranscriptionControllerDependencies> = {}) {
@@ -388,6 +395,7 @@ export class TranscriptionController {
 		const stopPromise = this.cleanupSession({
 			operationId,
 			preserveUtterances,
+			settledState: { phase: "idle" },
 		})
 			.finally(() => {
 				if (this.pendingStopPromise === stopPromise) {
@@ -626,22 +634,16 @@ export class TranscriptionController {
 			await this.cleanupSession({
 				operationId,
 				preserveUtterances,
-			});
-
-			this.patchState({
-				error: normalizedError,
-				isConnecting: false,
-				isListening: false,
-				liveTranscript: createEmptyLiveTranscriptState(),
-				phase: "failed",
-				recoveryStatus: createTranscriptRecoveryStatus({
-					attempt: this.recoveryAttempt,
-					maxAttempts: MAX_RECOVERY_ATTEMPTS,
-					message: normalizedError.message,
-					state: "failed",
-				}),
-				systemAudioStatus: createSystemAudioStatusFromPolicy(policy),
-				utterances: preserveUtterances ? this.getState().utterances : [],
+				settledState: {
+					error: normalizedError,
+					phase: "failed",
+					recoveryStatus: createTranscriptRecoveryStatus({
+						attempt: this.recoveryAttempt,
+						maxAttempts: MAX_RECOVERY_ATTEMPTS,
+						message: normalizedError.message,
+						state: "failed",
+					}),
+				},
 			});
 
 			if (normalizedError.code === "permission_denied") {
@@ -693,13 +695,14 @@ export class TranscriptionController {
 		if (!this.isCurrentOperation(operationId)) {
 			await transport.close();
 			await disposePendingInputStream(pendingInput);
-			return;
+			return false;
 		}
 
 		speakerState.data.dispose = pendingInput.dispose ?? null;
 		speakerState.data.sessionId ??= this.currentSessionCorrelationId;
 		speakerState.data.stream = pendingInput.stream;
 		speakerState.data.transport = transport;
+		return true;
 	};
 
 	private handleTransportEvent = (
@@ -903,30 +906,40 @@ export class TranscriptionController {
 		this.clearLiveTranscript(speaker);
 	};
 
+	/**
+	 * Tears down both speakers and publishes the state the session settles into
+	 * in one patch, so observers never see a transient phase (for example an
+	 * idle between a transport loss and its reconnect or failure). Returns
+	 * whether the operation is still current.
+	 */
 	private cleanupSession = async ({
 		operationId,
 		preserveUtterances,
+		settledState,
 	}: {
 		operationId: number;
 		preserveUtterances: boolean;
+		settledState: Pick<TranscriptionControllerState, "phase"> &
+			Partial<Pick<TranscriptionControllerState, "error" | "recoveryStatus">>;
 	}) => {
 		await Promise.all([this.stopSpeaker("you"), this.stopSpeaker("them")]);
 		this.clearRolloverTimeout();
 
 		if (!this.isCurrentOperation(operationId)) {
-			return;
+			return false;
 		}
 
 		this.patchState({
-			isConnecting: false,
 			isListening: false,
 			liveTranscript: createEmptyLiveTranscriptState(),
-			phase: "idle",
 			systemAudioStatus: this.activePolicy
 				? createSystemAudioStatusFromPolicy(this.activePolicy)
 				: this.getState().systemAudioStatus,
 			utterances: preserveUtterances ? this.getState().utterances : [],
+			...settledState,
+			isConnecting: settledState.phase === "reconnecting",
 		});
+		return true;
 	};
 
 	private handleTransportInterrupted = async ({
@@ -943,17 +956,9 @@ export class TranscriptionController {
 		}
 
 		if (speaker === "them") {
-			this.shouldRestoreSystemAudioOnReconnect = false;
-			await this.stopSpeaker("them");
-			this.patchState({
-				error: null,
-				isConnecting: false,
-				isListening: Boolean(this.speakers.you.data.transport),
-				phase: this.speakers.you.data.transport ? "listening" : "idle",
-				systemAudioStatus: this.activePolicy
-					? createSystemAudioStatusFromPolicy(this.activePolicy)
-					: createSystemAudioCaptureStatus(),
-			});
+			// Losing system audio never changes the capture phase; the microphone
+			// transport (or its pending reconnect) still owns the session.
+			await this.detachSystemAudio();
 			return;
 		}
 
@@ -961,75 +966,52 @@ export class TranscriptionController {
 			Boolean(this.speakers.them.data.transport) &&
 			!this.activePolicy?.systemAudioCapability.shouldAutoBootstrap;
 
+		const nextAttempt = planned ? 0 : this.recoveryAttempt + 1;
+		const canRecover = nextAttempt <= MAX_RECOVERY_ATTEMPTS;
 		const operationId = ++this.lifecycleOperationId;
-		// Session cleanup must run before planned/unplanned recovery branches inspect state.
-		await this.cleanupSession({
+		// Session cleanup must finish before recovery reconnects; the capture
+		// settles directly into "reconnecting" or "failed".
+		const isCurrentOperation = await this.cleanupSession({
 			operationId,
 			preserveUtterances: true,
+			settledState: canRecover
+				? {
+						error: null,
+						phase: "reconnecting",
+						recoveryStatus: createTranscriptRecoveryStatus({
+							attempt: nextAttempt,
+							maxAttempts: MAX_RECOVERY_ATTEMPTS,
+							message,
+							state: "reconnecting",
+						}),
+					}
+				: {
+						error: { code: "connection_failed", message },
+						phase: "failed",
+						recoveryStatus: createTranscriptRecoveryStatus({
+							attempt: this.recoveryAttempt,
+							maxAttempts: MAX_RECOVERY_ATTEMPTS,
+							message,
+							state: "failed",
+						}),
+					},
 		});
 
-		if (planned) {
-			this.recoveryAttempt = 0;
-			this.patchState({
-				error: null,
-				isConnecting: true,
-				isListening: false,
-				phase: "reconnecting",
-				recoveryStatus: createTranscriptRecoveryStatus({
-					attempt: 0,
-					maxAttempts: MAX_RECOVERY_ATTEMPTS,
-					message,
-					state: "reconnecting",
-				}),
-			});
-
-			this.reconnectTimeoutId = this.dependencies.scheduleTimeout(() => {
-				this.reconnectTimeoutId = null;
-
-				void this.runStart({
-					preserveUtterances: true,
-					reason: "reconnect",
-				});
-			}, 0);
-			return;
-		}
-
-		const nextAttempt = this.recoveryAttempt + 1;
-		if (nextAttempt > MAX_RECOVERY_ATTEMPTS) {
-			this.patchState({
-				error: {
-					code: "connection_failed",
-					message,
-				},
-				phase: "failed",
-				recoveryStatus: createTranscriptRecoveryStatus({
-					attempt: this.recoveryAttempt,
-					maxAttempts: MAX_RECOVERY_ATTEMPTS,
-					message,
-					state: "failed",
-				}),
-			});
+		if (!isCurrentOperation || !canRecover) {
 			return;
 		}
 
 		this.recoveryAttempt = nextAttempt;
-		this.patchState({
-			error: null,
-			isConnecting: true,
-			isListening: false,
-			phase: "reconnecting",
-			recoveryStatus: createTranscriptRecoveryStatus({
-				attempt: nextAttempt,
-				maxAttempts: MAX_RECOVERY_ATTEMPTS,
-				message,
-				state: "reconnecting",
-			}),
-		});
+		this.scheduleReconnect(
+			planned
+				? 0
+				: (RECOVERY_BACKOFF_MS[nextAttempt - 1] ??
+						RECOVERY_BACKOFF_MS[RECOVERY_BACKOFF_MS.length - 1]),
+		);
+	};
 
-		const delay =
-			RECOVERY_BACKOFF_MS[nextAttempt - 1] ??
-			RECOVERY_BACKOFF_MS[RECOVERY_BACKOFF_MS.length - 1];
-
+	private scheduleReconnect = (delay: number) => {
+		this.clearReconnectTimeout();
 		this.reconnectTimeoutId = this.dependencies.scheduleTimeout(() => {
 			this.reconnectTimeoutId = null;
 
@@ -1040,7 +1022,31 @@ export class TranscriptionController {
 		}, delay);
 	};
 
-	private attachSystemAudio = async ({
+	private attachSystemAudio = ({
+		automatic,
+		operationId,
+	}: {
+		automatic: boolean;
+		operationId: number;
+	}) => {
+		const pendingAttach = this.pendingSystemAudioAttach;
+		if (pendingAttach?.operationId === operationId) {
+			return pendingAttach.promise;
+		}
+
+		const promise = this.runAttachSystemAudio({
+			automatic,
+			operationId,
+		}).finally(() => {
+			if (this.pendingSystemAudioAttach?.promise === promise) {
+				this.pendingSystemAudioAttach = null;
+			}
+		});
+		this.pendingSystemAudioAttach = { operationId, promise };
+		return promise;
+	};
+
+	private runAttachSystemAudio = async ({
 		automatic,
 		operationId,
 	}: {
@@ -1053,7 +1059,8 @@ export class TranscriptionController {
 
 		if (
 			!policy.systemAudioCapability.isSupported ||
-			this.speakers.them.data.transport
+			this.speakers.them.data.transport ||
+			!this.isCurrentOperation(operationId)
 		) {
 			return false;
 		}
@@ -1062,9 +1069,10 @@ export class TranscriptionController {
 			scopeKey: this.config.scopeKey,
 			sessionId: this.currentSessionCorrelationId ?? crypto.randomUUID(),
 		});
+		let systemAudioInput: PendingInputStream | null = null;
 
 		try {
-			const systemAudioInput =
+			systemAudioInput =
 				policy.systemAudioCapability.sourceMode === "desktop-native"
 					? await this.dependencies.createDesktopSystemAudioStream().then(
 							(result) =>
@@ -1098,21 +1106,32 @@ export class TranscriptionController {
 				return false;
 			}
 
+			const didConnect = await this.connectSpeaker({
+				logger,
+				operationId,
+				pendingInput: systemAudioInput,
+			});
+			// Once connectSpeaker settles it owns the input: attached on success,
+			// disposed when the operation went stale.
+			systemAudioInput = null;
+			if (!didConnect) {
+				return false;
+			}
+
+			// "connected" is published only once the transport is owned by the
+			// current operation, so the status can never outlive its transport.
 			this.patchState({
 				systemAudioStatus: {
 					sourceMode: policy.systemAudioCapability.sourceMode,
 					state: "connected",
 				},
 			});
-
-			await this.connectSpeaker({
-				logger,
-				operationId,
-				pendingInput: systemAudioInput,
-			});
-
 			return true;
 		} catch (error) {
+			if (systemAudioInput) {
+				await disposePendingInputStream(systemAudioInput);
+			}
+
 			logger.error("system_audio.attach_failed", {
 				automatic,
 				message:
@@ -1120,9 +1139,11 @@ export class TranscriptionController {
 						? error.message
 						: "System audio attachment failed.",
 			});
-			this.patchState({
-				systemAudioStatus: createSystemAudioStatusFromPolicy(policy),
-			});
+			if (this.isCurrentOperation(operationId)) {
+				this.patchState({
+					systemAudioStatus: createSystemAudioStatusFromPolicy(policy),
+				});
+			}
 			return false;
 		}
 	};

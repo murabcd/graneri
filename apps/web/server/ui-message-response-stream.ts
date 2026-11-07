@@ -65,41 +65,40 @@ export const pipeUiMessageStreamToServerResponse = ({
 		.pipeThrough(new JsonToSseTransformStream())
 		.pipeThrough(new TextEncoderStream());
 	const reader = byteStream.getReader();
-	let responseClosed = false;
-	const handleResponseClose = () => {
-		responseClosed = true;
+	const isResponseOpen = () => !response.destroyed && !response.writableEnded;
+	const cancelUpstream = () => {
 		void reader.cancel("HTTP response closed").catch(() => undefined);
 	};
-	response.once("close", handleResponseClose);
-	response.once("error", handleResponseClose);
+	response.once("close", cancelUpstream);
+	response.once("error", cancelUpstream);
 
 	return (async () => {
+		let upstreamDone = false;
 		try {
-			while (!responseClosed) {
+			while (isResponseOpen()) {
 				const { done, value } = await reader.read();
 				if (done) {
+					upstreamDone = true;
 					break;
 				}
-				if (!response.write(value)) {
-					if (responseClosed || response.destroyed) {
-						break;
-					}
-					const shouldContinue = await waitForResponseDrain(response);
-					if (!shouldContinue) {
-						break;
-					}
+				if (
+					!isResponseOpen() ||
+					(!response.write(value) && !(await waitForResponseDrain(response)))
+				) {
+					break;
 				}
 			}
 		} finally {
-			response.off("close", handleResponseClose);
-			response.off("error", handleResponseClose);
-			if (!responseClosed && !response.writableEnded && !response.destroyed) {
+			response.off("close", cancelUpstream);
+			response.off("error", cancelUpstream);
+			// Every early exit releases the upstream producer, whether the
+			// response closed, errored, or was destroyed mid-write.
+			if (!upstreamDone) {
+				cancelUpstream();
+			}
+			if (isResponseOpen()) {
 				response.end();
 			}
 		}
-	})().catch(() => {
-		if (!response.writableEnded && !response.destroyed) {
-			response.end();
-		}
-	});
+	})().catch(() => undefined);
 };

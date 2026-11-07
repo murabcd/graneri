@@ -36,7 +36,6 @@ export type CommentsUiState = {
 	replyBody: string;
 	editBody: string;
 	expandedThreadId: Id<"noteCommentThreads"> | null;
-	editingThreadId: Id<"noteCommentThreads"> | null;
 	editingCommentId: Id<"noteComments"> | null;
 	threadActionsOpenId: Id<"noteCommentThreads"> | null;
 	commentActionsOpenId: Id<"noteComments"> | null;
@@ -58,7 +57,6 @@ export const INITIAL_COMMENTS_UI_STATE: CommentsUiState = {
 	replyBody: "",
 	editBody: "",
 	expandedThreadId: null,
-	editingThreadId: null,
 	editingCommentId: null,
 	threadActionsOpenId: null,
 	commentActionsOpenId: null,

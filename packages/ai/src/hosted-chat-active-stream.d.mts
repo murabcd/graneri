@@ -40,6 +40,7 @@ export type HostedActiveStreamPersister<
 	RunId extends string = string,
 	QueuedMessageId extends string = string,
 > = {
+	readonly failure: Error | null;
 	readonly messageId: string;
 	readonly responseMessage: UIMessage;
 	readonly runId: RunId;
@@ -125,6 +126,7 @@ export declare class HostedActiveChatStreamPersister<
 			runId: RunId;
 		},
 	);
+	get failure(): Error | null;
 	get messageId(): string;
 	get responseMessage(): UIMessage;
 	get runId(): RunId;
@@ -179,7 +181,11 @@ export type HostedActiveStreamSession<
 	start(): Promise<void>;
 	isBroadcastClosed(): boolean;
 	cleanup(): void;
+	supersede(
+		targetSession: HostedActiveStreamSession<RunId, QueuedMessageId>,
+	): void;
 	beginDurableStop(): void;
+	failDurableStop(): void;
 	commitDurableStop(): void;
 	prepareDurableStopBoundary(): HostedDurableStopBoundary<QueuedMessageId>;
 	readonly streamId: string;

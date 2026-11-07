@@ -43,7 +43,7 @@ import {
 	type ServiceTier,
 } from "@/components/chat/model-picker";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
-import { type AppSource, useAppSources } from "@/hooks/use-app-sources";
+import { type AppSource, useAppSourcesState } from "@/hooks/use-app-sources";
 import {
 	getStoredAutomationModel,
 	getStoredAutomationReasoningEffort,
@@ -213,7 +213,8 @@ function useAutomationDialogSources({
 			? { workspaceId: activeWorkspaceId }
 			: "skip",
 	);
-	const connectedAppSources = useAppSources(activeWorkspaceId);
+	const { sources: connectedAppSources, status: connectedAppSourcesStatus } =
+		useAppSourcesState(activeWorkspaceId);
 	const noteSources = React.useMemo<AutomationNoteSource[]>(
 		() =>
 			(notes ?? []).map((note) => ({
@@ -223,7 +224,12 @@ function useAutomationDialogSources({
 		[notes],
 	);
 
+	// Prune only against a complete source list; a still-loading or failed
+	// provider would otherwise drop selections the user never removed.
 	React.useEffect(() => {
+		if (connectedAppSourcesStatus !== "ready") {
+			return;
+		}
 		updateDialogState((currentState) => {
 			const availableAppIds = new Set(
 				connectedAppSources.map((source) => source.id),
@@ -235,18 +241,7 @@ function useAutomationDialogSources({
 				? {}
 				: { selectedConnectedAppIds: nextIds };
 		});
-	}, [connectedAppSources, updateDialogState]);
-	React.useEffect(() => {
-		updateDialogState((currentState) => {
-			const availableIds = new Set(noteSources.map((source) => source.id));
-			const nextIds = currentState.selectedNoteIds.filter((sourceId) =>
-				availableIds.has(sourceId),
-			);
-			return nextIds.length === currentState.selectedNoteIds.length
-				? {}
-				: { selectedNoteIds: nextIds };
-		});
-	}, [noteSources, updateDialogState]);
+	}, [connectedAppSources, connectedAppSourcesStatus, updateDialogState]);
 	React.useEffect(() => {
 		updateDialogState((currentState) =>
 			currentState.selectedProjectId &&
@@ -260,6 +255,47 @@ function useAutomationDialogSources({
 	}, [projects, updateDialogState]);
 
 	return { connectedAppSources, noteSources, projects };
+}
+
+function useAutomationDialogSeed({
+	open,
+	initialAutomation = null,
+	initialTitle = "",
+	promptRef,
+	promptMentionsRef,
+	updateDialogState,
+}: Pick<
+	CreateAutomationDialogProps,
+	"open" | "initialAutomation" | "initialTitle"
+> & {
+	promptRef: React.RefObject<string>;
+	promptMentionsRef: React.RefObject<AutomationPromptMention[]>;
+	updateDialogState: React.ActionDispatch<
+		[action: Parameters<typeof automationDialogStateReducer>[1]]
+	>;
+}) {
+	// Seed once per dialog session. The edited automation is a live query whose
+	// run metadata changes while the dialog is open; those updates must not wipe
+	// unsaved edits.
+	const dialogSessionKey = open
+		? initialAutomation
+			? "edit"
+			: "create"
+		: "closed";
+	const seedDialogState = React.useEffectEvent(
+		(sessionKey: typeof dialogSessionKey) => {
+			const nextState = createAutomationDialogState(
+				sessionKey === "edit" ? initialAutomation : null,
+				initialTitle,
+			);
+			promptRef.current = nextState.prompt;
+			promptMentionsRef.current = nextState.promptMentions;
+			updateDialogState(nextState);
+		},
+	);
+	React.useEffect(() => {
+		seedDialogState(dialogSessionKey);
+	}, [dialogSessionKey]);
 }
 
 function useCreateAutomationDialogElement({
@@ -310,15 +346,14 @@ function useCreateAutomationDialogElement({
 	} = dialogState;
 	const promptRef = React.useRef(prompt);
 	const promptMentionsRef = React.useRef(promptMentions);
-	React.useEffect(() => {
-		const nextState = createAutomationDialogState(
-			open ? initialAutomation : null,
-			initialTitle,
-		);
-		promptRef.current = nextState.prompt;
-		promptMentionsRef.current = nextState.promptMentions;
-		updateDialogState(nextState);
-	}, [initialAutomation, initialTitle, open]);
+	useAutomationDialogSeed({
+		open,
+		initialAutomation,
+		initialTitle,
+		promptRef,
+		promptMentionsRef,
+		updateDialogState,
+	});
 
 	const closeAutomationPickers = React.useCallback(() => {
 		updateDialogState({

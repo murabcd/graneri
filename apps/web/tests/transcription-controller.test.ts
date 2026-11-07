@@ -8,6 +8,7 @@ import {
 	type TranscriptionControllerState,
 } from "../src/lib/transcription-controller";
 import type { TranscriptionPolicy } from "../src/lib/transcription-policy";
+import { getTranscriptionCaptureActivity } from "../src/lib/transcription-session-types";
 
 type Deferred<T> = {
 	promise: Promise<T>;
@@ -305,6 +306,10 @@ describe("TranscriptionController", () => {
 
 		await expect(controller.start()).resolves.toBe(true);
 		expect(controller.getSnapshot().phase).toBe("listening");
+		const observedPhases: TranscriptionControllerState["phase"][] = [];
+		controller.subscribe((state) => {
+			observedPhases.push(state.phase);
+		});
 
 		vi.advanceTimersByTime(29 * 60 * 1000);
 		await waitForAssertion(() => {
@@ -320,6 +325,46 @@ describe("TranscriptionController", () => {
 		});
 		expect(transports[0].close).toHaveBeenCalledTimes(1);
 		expect(transports[1].close).not.toHaveBeenCalled();
+		// A rollover stays inside one user-level capture: no transient idle.
+		expect(
+			observedPhases.every(
+				(phase) => getTranscriptionCaptureActivity({ phase }) === "active",
+			),
+		).toBe(true);
+	});
+
+	it("single-flights concurrent system audio attachment", async () => {
+		const microphone = createMockStream();
+		const systemAudio = createDeferred<MediaStream>();
+		const transports = [
+			{ close: vi.fn(async () => {}) },
+			{ close: vi.fn(async () => {}) },
+		] satisfies RealtimeTranscriptionTransport[];
+		let transportIndex = 0;
+		const connectTransport = vi.fn(async () => transports[transportIndex++]);
+		const createBrowserSystemAudioStream = vi.fn(() => systemAudio.promise);
+		const controller = createController({
+			connectTransport,
+			createBrowserSystemAudioStream,
+			createMicrophoneInputStream: vi.fn(async () => microphone.stream),
+		});
+
+		await expect(controller.start()).resolves.toBe(true);
+		const firstAttach = controller.requestSystemAudio();
+		const secondAttach = controller.requestSystemAudio();
+		await flushPromises();
+		expect(controller.getSnapshot().systemAudioStatus.state).not.toBe(
+			"connected",
+		);
+		systemAudio.resolve(createMockStream().stream);
+
+		await expect(Promise.all([firstAttach, secondAttach])).resolves.toEqual([
+			true,
+			true,
+		]);
+		expect(createBrowserSystemAudioStream).toHaveBeenCalledTimes(1);
+		expect(connectTransport).toHaveBeenCalledTimes(2);
+		expect(controller.getSnapshot().systemAudioStatus.state).toBe("connected");
 	});
 
 	it("restores manually attached system audio after a planned rollover reconnect", async () => {

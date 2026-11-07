@@ -2,9 +2,10 @@ import {
 	isDesktopRuntime,
 	openDesktopExternalUrl,
 } from "@workspace/platform/desktop";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { getConnectionErrorMessage } from "@/components/settings/connection-error-message";
+import type { AppConnectionStatus } from "@/components/settings/connection-settings-state";
 import { logError } from "@/lib/logger";
 import {
 	buildRemoteMcpConnectArgs,
@@ -20,7 +21,7 @@ type RemoteMcpConnection = {
 	displayName: string;
 	endpoint: string;
 	oauthClientId?: string;
-	status?: "connected" | "disconnected";
+	status: AppConnectionStatus;
 };
 
 type RemoteMcpFormState = RemoteMcpConnectionFormState &
@@ -83,12 +84,16 @@ export const useRemoteMcpConnectionSession = ({
 	requiresOAuth,
 }: RemoteMcpConnectionSessionOptions) => {
 	const [isOpen, setIsOpen] = useState(false);
+	// Each open starts a new dialog session; a connect that resolves after the
+	// dialog was closed and reopened must not close (or reset) the new session.
+	const dialogSessionRef = useRef(0);
 	const [isSaving, setIsSaving] = useState(false);
 	const [formState, setFormState] =
 		useState<RemoteMcpFormState>(defaultFormState);
 
 	const handleOpenChange = useCallback(
 		(open: boolean) => {
+			dialogSessionRef.current += 1;
 			setIsOpen(() => open);
 			setFormState(
 				open
@@ -136,6 +141,7 @@ export const useRemoteMcpConnectionSession = ({
 			return;
 		}
 
+		const dialogSession = dialogSessionRef.current;
 		setIsSaving(true);
 		const oauthWindow = requiresOAuth ? createOAuthNavigationTarget() : null;
 
@@ -161,7 +167,9 @@ export const useRemoteMcpConnectionSession = ({
 			}
 
 			toast.success(connectedMessage);
-			handleOpenChange(false);
+			if (dialogSessionRef.current === dialogSession) {
+				handleOpenChange(false);
+			}
 		} catch (error) {
 			oauthWindow?.close();
 			logError({

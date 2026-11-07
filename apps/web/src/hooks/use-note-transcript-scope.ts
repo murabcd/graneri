@@ -4,39 +4,22 @@ import {
 	useTranscriptSessionRepository,
 } from "@/hooks/use-transcript-session-repository";
 import { useTranscriptionSession } from "@/hooks/use-transcription-session";
-import type { TranscriptionControllerState } from "@/lib/transcription-session-types";
+import {
+	getNoteTranscriptionScopeKey,
+	getTranscriptionCaptureActivity,
+	getTranscriptionCaptureActivityForScope,
+	getTranscriptionScopeNoteId,
+	isNoteTranscriptionScopeKey,
+	type TranscriptionCaptureActivity,
+	type TranscriptionControllerState,
+} from "@/lib/transcription-session-types";
 import type { Id } from "../../../../convex/_generated/dataModel";
 
-const getScopedNoteId = (scopeKey: string): Id<"notes"> | null => {
-	if (!scopeKey.startsWith("note:")) {
-		return null;
-	}
-
-	const scopedNoteId = scopeKey.slice("note:".length);
-	if (!scopedNoteId || scopedNoteId === "draft") {
-		return null;
-	}
-
-	return scopedNoteId as Id<"notes">;
-};
-
-const getInitialCaptureScopeKey = ({
-	noteId,
-	isListening,
-	scopeKey,
-}: {
-	noteId: Id<"notes"> | null;
-	isListening: boolean;
-	scopeKey: string | null;
-}) => {
-	if (isListening && scopeKey?.startsWith("note:")) {
-		return scopeKey;
-	}
-
-	return noteId ? `note:${noteId}` : "note:draft";
-};
-
 type NoteTranscriptScope = {
+	// Activity of the shared capture within this hook's capture scope. A live
+	// or settling capture owns its scope, so route changes never move the
+	// capture scope before a stop has committed its final utterances.
+	captureActivity: TranscriptionCaptureActivity;
 	captureScopeKey: string;
 	captureScopeNoteId: Id<"notes"> | null;
 	captureTranscriptDraftKey: string;
@@ -61,29 +44,24 @@ export const useNoteTranscriptScope = ({
 	shouldLoadStoredTranscriptHistory: boolean;
 }): NoteTranscriptScope => {
 	const transcriptionSession = useTranscriptionSession();
-	const initialCaptureScopeKey = React.useMemo(
-		() =>
-			getInitialCaptureScopeKey({
-				noteId,
-				isListening: transcriptionSession.isListening,
-				scopeKey: transcriptionSession.scopeKey,
-			}),
-		[noteId, transcriptionSession.isListening, transcriptionSession.scopeKey],
+	const resolvedCaptureScopeKey = getNoteTranscriptionScopeKey(noteId);
+	// A mounting note joins an in-flight note capture instead of its own scope.
+	const [captureScopeKey, setCaptureScopeKey] = React.useState(() =>
+		getTranscriptionCaptureActivity(transcriptionSession) === "active" &&
+		isNoteTranscriptionScopeKey(transcriptionSession.scopeKey)
+			? transcriptionSession.scopeKey
+			: resolvedCaptureScopeKey,
 	);
-	const resolvedCaptureScopeKey = noteId ? `note:${noteId}` : "note:draft";
-	const [captureScopeKey, setCaptureScopeKey] = React.useState(
-		initialCaptureScopeKey,
-	);
-	const captureScopeNoteId = React.useMemo(
-		() => getScopedNoteId(captureScopeKey),
-		[captureScopeKey],
+	const captureScopeNoteId = getTranscriptionScopeNoteId(captureScopeKey);
+	const captureActivity = getTranscriptionCaptureActivityForScope(
+		transcriptionSession,
+		captureScopeKey,
 	);
 	const isScopedTranscriptionSession =
-		transcriptionSession.scopeKey === captureScopeKey &&
-		(transcriptionSession.isListening ||
-			transcriptionSession.isConnecting ||
-			transcriptionSession.phase === "stopping" ||
-			transcriptionSession.utterances.length > 0);
+		captureActivity !== "inactive" ||
+		(transcriptionSession.scopeKey === captureScopeKey &&
+			(transcriptionSession.isConnecting ||
+				transcriptionSession.utterances.length > 0));
 	const isViewingCaptureScope = resolvedCaptureScopeKey === captureScopeKey;
 	const reusesCaptureTranscriptSessionRepository =
 		noteId !== null && noteId === captureScopeNoteId;
@@ -104,10 +82,9 @@ export const useNoteTranscriptScope = ({
 				shouldLoadStoredTranscriptHistory,
 		},
 	);
-	const isCurrentNoteTranscriptionSession =
-		transcriptionSession.scopeKey === resolvedCaptureScopeKey;
 
 	return {
+		captureActivity,
 		captureScopeKey,
 		captureScopeNoteId,
 		captureTranscriptDraftKey: captureScopeKey,
@@ -118,13 +95,15 @@ export const useNoteTranscriptScope = ({
 			reusesCaptureTranscriptSessionRepository
 				? captureTranscriptSessionRepository
 				: currentNoteTranscriptSessionRepository,
-		isCurrentNoteSpeechListening: isCurrentNoteTranscriptionSession
-			? transcriptionSession.isListening
-			: false,
+		// Speech listening means the user-level capture is live, including
+		// transport reconnects and rollovers; it never toggles per transport.
+		isCurrentNoteSpeechListening:
+			getTranscriptionCaptureActivityForScope(
+				transcriptionSession,
+				resolvedCaptureScopeKey,
+			) === "active",
 		isScopedTranscriptionSession,
-		isSpeechListening: isScopedTranscriptionSession
-			? transcriptionSession.isListening
-			: false,
+		isSpeechListening: captureActivity === "active",
 		isViewingCaptureScope,
 		resolvedCaptureScopeKey,
 		setCaptureScopeKey,

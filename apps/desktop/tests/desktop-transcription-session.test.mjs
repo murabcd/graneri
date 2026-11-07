@@ -10,6 +10,7 @@ const createSessionHarness = ({ autoAttach = true, onTransportStart } = {}) => {
 	const captureSampleRates = { microphone: 0, systemAudio: 0 };
 	const operations = [];
 	const events = [];
+	const publishedPhases = [];
 	const policy = {
 		systemAudioCapability: {
 			isSupported: true,
@@ -78,6 +79,9 @@ const createSessionHarness = ({ autoAttach = true, onTransportStart } = {}) => {
 			get: () => currentState,
 			patch: (patch) => {
 				currentState = { ...currentState, ...patch };
+				if (patch.phase) {
+					publishedPhases.push(patch.phase);
+				}
 			},
 		},
 		transport: {
@@ -94,6 +98,7 @@ const createSessionHarness = ({ autoAttach = true, onTransportStart } = {}) => {
 		events,
 		getState: () => currentState,
 		operations,
+		publishedPhases,
 		patchState: (patch) => {
 			currentState = { ...currentState, ...patch };
 		},
@@ -194,4 +199,135 @@ test("a planned rollover reconnects without dropping committed utterances", asyn
 		2,
 	);
 	await harness.session.stop();
+});
+
+const countOperation = (harness, operation) =>
+	harness.operations.filter((entry) => entry === operation).length;
+
+test("a rollover goes straight to reconnecting without publishing idle", async () => {
+	const harness = createSessionHarness({ autoAttach: false });
+	harness.session.refreshPolicy();
+	await harness.session.start();
+	harness.publishedPhases.length = 0;
+
+	await harness.session.handleTransportInterrupted({
+		message: "session rollover",
+		planned: true,
+		speaker: "you",
+	});
+	await setTimeout(10);
+
+	assert.deepEqual(harness.publishedPhases, [
+		"reconnecting",
+		"reconnecting",
+		"listening",
+	]);
+	await harness.session.stop();
+});
+
+test("overlapping interruptions arm one reconnect that a stop cancels", async () => {
+	const harness = createSessionHarness({ autoAttach: false });
+	harness.session.refreshPolicy();
+	await harness.session.start();
+
+	await Promise.all([
+		harness.session.handleTransportInterrupted({
+			message: "rollover",
+			planned: true,
+			speaker: "you",
+		}),
+		harness.session.handleTransportInterrupted({
+			message: "socket closed",
+			speaker: "you",
+		}),
+	]);
+	assert.equal(harness.getState().phase, "reconnecting");
+	await harness.session.stop();
+	await setTimeout(900);
+
+	assert.equal(harness.getState().phase, "idle");
+	assert.equal(countOperation(harness, "transport:start-you"), 1);
+	assert.deepEqual([...harness.activeSpeakers], []);
+});
+
+test("a late system audio interruption cannot overwrite microphone recovery", async () => {
+	const harness = createSessionHarness({ autoAttach: false });
+	harness.session.refreshPolicy();
+	await harness.session.start();
+	assert.equal(await harness.session.requestSystemAudio(), true);
+
+	await Promise.all([
+		harness.session.handleTransportInterrupted({
+			message: "capture stopped",
+			planned: true,
+			speaker: "you",
+		}),
+		harness.session.handleTransportInterrupted({
+			message: "capture stopped",
+			speaker: "them",
+		}),
+	]);
+
+	assert.equal(harness.getState().phase, "reconnecting");
+	assert.ok(!harness.publishedPhases.includes("idle"));
+	await setTimeout(10);
+	assert.equal(harness.getState().phase, "listening");
+	await harness.session.stop();
+});
+
+test("a manual start joins an in-flight reconnect instead of racing it", async () => {
+	let releaseReconnect;
+	let transportStarts = 0;
+	const harness = createSessionHarness({
+		autoAttach: false,
+		onTransportStart: (speaker) => {
+			if (speaker !== "you") {
+				return;
+			}
+			transportStarts += 1;
+			if (transportStarts === 2) {
+				return new Promise((resolve) => {
+					releaseReconnect = resolve;
+				});
+			}
+		},
+	});
+	harness.session.refreshPolicy();
+	await harness.session.start();
+	await harness.session.handleTransportInterrupted({
+		message: "rollover",
+		planned: true,
+		speaker: "you",
+	});
+	await setTimeout(5);
+	assert.equal(transportStarts, 2);
+
+	const manualStart = harness.session.start();
+	releaseReconnect();
+
+	assert.equal(await manualStart, true);
+	assert.equal(harness.getState().phase, "listening");
+	assert.equal(transportStarts, 2);
+	assert.equal(countOperation(harness, "capture:stop-microphone"), 1);
+	await harness.session.stop();
+});
+
+test("stopping a failed session keeps the failure until the error is reset", async () => {
+	const harness = createSessionHarness({
+		autoAttach: false,
+		onTransportStart: () => {
+			throw new Error("Realtime transcription model is invalid.");
+		},
+	});
+	harness.session.refreshPolicy();
+
+	assert.equal(await harness.session.start(), false);
+	assert.equal(harness.getState().phase, "failed");
+	assert.equal(harness.session.getSessionId(), null);
+	assert.ok(!harness.publishedPhases.includes("idle"));
+
+	await harness.session.stop();
+	assert.equal(harness.getState().phase, "failed");
+	await harness.session.stop({ resetError: true });
+	assert.equal(harness.getState().phase, "idle");
 });

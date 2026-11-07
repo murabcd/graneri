@@ -12,7 +12,9 @@ import { setImmediate as waitForImmediate } from "node:timers/promises";
 import {
 	createNativeAudioCapture,
 	isLikelySystemAudioPermissionError,
+	nativeAudioCaptureOwners,
 } from "../src/native-audio-capture.mjs";
+import { isNativeAudioCaptureSupersededError } from "../src/native-audio-helper-session.mjs";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -169,7 +171,8 @@ test("combined audio helper routes paired chunks to source event buses", async (
 			"webrtc_aec3",
 		);
 		assert.equal(
-			turnDebugEvents.at(-1)?.payload.audioProcessing.echoCancellationLastReason,
+			turnDebugEvents.at(-1)?.payload.audioProcessing
+				.echoCancellationLastReason,
 			"aec3_active",
 		);
 
@@ -405,4 +408,133 @@ test("combined audio helper self-test reduces delayed render echo when built", a
 	assert.ok(result.processedErrorRms < result.rawErrorRms);
 	assert.ok(result.suppressedChunks > 0);
 	assert.ok(result.systemOutputErrorRms <= 0.000001);
+});
+
+const createFakeHelperCapture = async () => {
+	const directory = await mkdtemp(join(tmpdir(), "graneri-capture-owner-"));
+	const runtimeDir = join(directory, "runtime");
+	await mkdir(join(runtimeDir, "bin"), { recursive: true });
+	for (const helper of [
+		"graneri-combined-audio-helper",
+		"graneri-microphone-helper",
+	]) {
+		await writeFile(join(runtimeDir, "bin", helper), "");
+	}
+
+	const microphoneEvents = [];
+	const systemAudioEvents = [];
+	const children = [];
+	const capture = createNativeAudioCapture({
+		emitMicrophoneCaptureEvent: (event) => microphoneEvents.push(event),
+		emitSystemAudioCaptureEvent: (event) => systemAudioEvents.push(event),
+		getSystemAudioPermissionState: () => "granted",
+		logDesktopTurnDebug: () => {},
+		markSystemAudioPermissionBlocked: () => {},
+		markSystemAudioPermissionGranted: () => {},
+		markSystemAudioPermissionPrompt: () => {},
+		runtimeDir,
+		spawnImpl: () => {
+			const child = new EventEmitter();
+			child.stdout = new PassThrough();
+			child.stderr = new PassThrough();
+			child.kill = () => {
+				queueMicrotask(() => child.emit("exit", 0, "SIGTERM"));
+				return true;
+			};
+			children.push(child);
+			return child;
+		},
+	});
+
+	return { capture, children, microphoneEvents, systemAudioEvents };
+};
+
+const withDarwin = async (callback) => {
+	const originalPlatform = process.platform;
+	Object.defineProperty(process, "platform", { value: "darwin" });
+	try {
+		await callback();
+	} finally {
+		Object.defineProperty(process, "platform", { value: originalPlatform });
+	}
+};
+
+const combinedReadyLine = `${JSON.stringify({
+	microphone: { channels: 1, sampleRate: 48_000 },
+	systemAudio: { channels: 1, sampleRate: 48_000 },
+	type: "ready",
+})}\n`;
+
+test("dictation shares a transcription-owned capture and cannot stop it", async () => {
+	await withDarwin(async () => {
+		const { capture, children, microphoneEvents, systemAudioEvents } =
+			await createFakeHelperCapture();
+		const startPromise = capture.startCombinedAudioCapture();
+		await waitForChildCount(children, 1);
+		children[0].stdout.write(combinedReadyLine);
+		await startPromise;
+
+		const shared = await capture.startMicrophoneCapture({
+			owner: nativeAudioCaptureOwners.dictation,
+		});
+		assert.equal(shared.sampleRate, 48_000);
+		assert.equal(children.length, 1);
+
+		await capture.stopMicrophoneCapture({
+			owner: nativeAudioCaptureOwners.dictation,
+		});
+		assert.equal(capture.getCaptureSampleRate("microphone"), 48_000);
+
+		// Detaching system audio keeps the paired helper and microphone lane.
+		await capture.stopSystemAudioCapture({
+			owner: nativeAudioCaptureOwners.transcription,
+		});
+		assert.equal(capture.getCaptureSampleRate("systemAudio"), null);
+		children[0].stdout.write(
+			`${JSON.stringify({
+				microphonePcm16: "bWlj",
+				systemAudioPcm16: "c3lz",
+				type: "chunk",
+			})}\n`,
+		);
+		assert.deepEqual(
+			microphoneEvents.map((event) => event.type),
+			["chunk"],
+		);
+		assert.deepEqual(systemAudioEvents, []);
+
+		await capture.startSystemAudioCapture({
+			owner: nativeAudioCaptureOwners.transcription,
+		});
+		assert.equal(capture.getCaptureSampleRate("systemAudio"), 48_000);
+		assert.equal(children.length, 1);
+
+		await capture.stopMicrophoneCapture({
+			owner: nativeAudioCaptureOwners.transcription,
+		});
+		assert.equal(capture.getCaptureSampleRate("microphone"), null);
+	});
+});
+
+test("a superseded microphone start settles instead of hanging", async () => {
+	await withDarwin(async () => {
+		const { capture, children } = await createFakeHelperCapture();
+		const firstStart = capture.startMicrophoneCapture({
+			owner: nativeAudioCaptureOwners.renderer,
+		});
+		await waitForChildCount(children, 1);
+
+		const secondStart = capture.startMicrophoneCapture({
+			owner: nativeAudioCaptureOwners.transcription,
+		});
+		await assert.rejects(firstStart, (error) =>
+			isNativeAudioCaptureSupersededError(error),
+		);
+		await waitForChildCount(children, 2);
+		children[1].stdout.write(
+			`${JSON.stringify({ channels: 1, sampleRate: 48_000, type: "ready" })}\n`,
+		);
+		assert.equal((await secondStart).sampleRate, 48_000);
+		await capture.stopMicrophoneCapture();
+	});
 });

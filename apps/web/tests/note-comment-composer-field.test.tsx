@@ -45,7 +45,6 @@ function ComposerHarness() {
 			onChange={setValue}
 			onSubmit={vi.fn()}
 			variant="auto-grow"
-			isSubmitting={false}
 			ariaLabel="Reply"
 			sendAriaLabel="Send reply"
 			placeholder="Reply..."
@@ -64,7 +63,6 @@ describe("note comment composer field", () => {
 				onChange={vi.fn()}
 				onSubmit={onSubmit}
 				variant="auto-grow"
-				isSubmitting={false}
 				ariaLabel="Reply to thread"
 				sendAriaLabel="Send reply"
 				placeholder="Reply..."
@@ -107,21 +105,14 @@ describe("note comment composer field", () => {
 		});
 	}, 15000);
 
-	it.each([
-		{ value: "   ", isSubmitting: false },
-		{ value: "Draft", isSubmitting: true },
-	])("does not submit an empty or pending draft: %o", ({
-		value,
-		isSubmitting,
-	}) => {
+	it("does not submit a blank draft", () => {
 		const onSubmit = vi.fn();
 		render(
 			<NoteCommentComposerField
-				value={value}
+				value="   "
 				onChange={vi.fn()}
 				onSubmit={onSubmit}
 				variant="single-line"
-				isSubmitting={isSubmitting}
 				ariaLabel="Reply"
 				sendAriaLabel="Send reply"
 				placeholder="Reply..."

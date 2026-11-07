@@ -269,17 +269,22 @@ export const retireNote = internalMutation({
 	},
 });
 
+/**
+ * Permanently retires one chat. When `archivedAt` is given, retirement happens
+ * only if the chat is still in exactly that archived generation when its row
+ * is deleted, so a chat restored or re-archived after being selected for trash
+ * expiry survives.
+ */
 export const retireChat = internalMutation({
 	args: {
 		chatId: v.id("chats"),
+		archivedAt: v.optional(v.number()),
 	},
 	returns: retirementProgressValidator,
 	handler: async (ctx, args): Promise<RetirementProgress> => {
 		const batch: ChatRetirementBatchResult = await ctx.runMutation(
 			internal.chats.retireChatRecordBatch,
-			{
-				chatId: args.chatId,
-			},
+			args,
 		);
 
 		if (batch.hasMore) {

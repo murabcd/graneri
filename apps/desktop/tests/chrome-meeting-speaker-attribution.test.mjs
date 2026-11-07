@@ -115,10 +115,10 @@ test("abstains on simultaneous or changing speakers", () => {
 	timeline.recordRoster(roster({ at: 1_000 }));
 	timeline.recordRoster(roster({ at: 1_500 }));
 	timeline.recordRoster({
-			type: "roster-changed",
-			timestamp: 2_000,
-			scope: "google-meet:abc-defg-hij",
-			participants: [
+		type: "roster-changed",
+		timestamp: 2_000,
+		scope: "google-meet:abc-defg-hij",
+		participants: [
 			{ name: "Alex Morgan", active: true, isSelf: false },
 			{ name: "Sam Lee", active: true, isSelf: false },
 		],
@@ -183,7 +183,10 @@ test("attributes a Telemost remote when both devices use the same account name",
 			],
 		});
 	}
-	assert.equal(timeline.resolveName({ startedAt: 1_000, endedAt: 3_000 }), "Murad");
+	assert.equal(
+		timeline.resolveName({ startedAt: 1_000, endedAt: 3_000 }),
+		"Murad",
+	);
 });
 
 test("abstains when the browser switches meeting scope mid-turn", () => {
@@ -193,5 +196,8 @@ test("abstains when the browser switches meeting scope mid-turn", () => {
 	timeline.recordRoster(
 		roster({ at: 2_000, scope: "yandex-telemost:0267426107" }),
 	);
-	assert.equal(timeline.resolveName({ startedAt: 1_000, endedAt: 2_000 }), null);
+	assert.equal(
+		timeline.resolveName({ startedAt: 1_000, endedAt: 2_000 }),
+		null,
+	);
 });

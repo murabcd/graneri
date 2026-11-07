@@ -30,6 +30,7 @@ import type {
 } from "./assistantRunModel";
 import { deleteAssistantRunSteerInputsForRun } from "./assistantRunSteerInputState";
 import { releaseActiveStreamContent } from "./assistantRunStreamState";
+import { syncAutomationRunFromAssistant } from "./automationRunStateMachine";
 import { releaseChatContent } from "./chatContentStorage";
 import { markUnreadAssistantCompletion } from "./chatUnreadState";
 
@@ -213,6 +214,9 @@ const endRunUnsuccessfully = async (
 		run.chatId,
 		ending.status === "failed" ? "failed" : "interrupted",
 	);
+	// No workflow may remain to report this ending (a run waiting on the user
+	// has none), so a linked automation run settles in the same transaction.
+	await syncAutomationRunFromAssistant(ctx, run._id);
 	return endedRun;
 };
 

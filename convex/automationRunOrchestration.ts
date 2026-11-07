@@ -13,9 +13,11 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { startConvexAssistantRun } from "./assistantRunBackground";
+import { transitionAssistantRun } from "./assistantRunStateMachine";
 import {
 	automationOwnsRunChat,
 	reserveAutomationRun,
+	transitionAutomationRun,
 } from "./automationRunStateMachine";
 import { getChatContextCheckpoint } from "./chatContextCompactions";
 import {
@@ -334,4 +336,34 @@ export const startAutomationRun = async (
 		chatId: reservation.chatId,
 		runId: reservation.runId,
 	};
+};
+
+/**
+ * Stops a run and its assistant run. Ending the assistant run settles the
+ * automation run through the assistant lifecycle; the direct transition covers
+ * a run whose assistant run already ended or never started.
+ */
+export const stopAutomationRun = async (
+	ctx: MutationCtx,
+	identity: {
+		automationId: Id<"automations">;
+		runId: Id<"automationRuns">;
+	},
+) => {
+	const run = await ctx.db.get(identity.runId);
+	if (run?.assistantRunId) {
+		const assistantRun = await ctx.db.get(run.assistantRunId);
+		if (
+			assistantRun?.status === "running" ||
+			assistantRun?.status === "waiting_for_user"
+		) {
+			const stoppingRun = await transitionAssistantRun(ctx, assistantRun, {
+				type: "request_stop",
+				stopReason: "user_requested",
+			});
+			await transitionAssistantRun(ctx, stoppingRun, { type: "finish_stop" });
+		}
+	}
+
+	return await transitionAutomationRun(ctx, identity, { type: "stop" });
 };
