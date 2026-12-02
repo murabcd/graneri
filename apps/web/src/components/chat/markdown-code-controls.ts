@@ -1,12 +1,5 @@
 import type { Components } from "@pierre/words/react";
-import {
-	type MouseEvent,
-	useCallback,
-	useEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-} from "react";
+import { type MouseEvent, useCallback, useEffect, useRef } from "react";
 
 // Words hooks emit HTML. Keep the toolbar in that DOM so streaming code stays
 // incremental, without a second React tree or scanning every block on updates.
@@ -24,48 +17,35 @@ const copyIcon = icon(
 );
 const checkIcon = icon('<path d="m20 6-11 11-5-5"/>');
 
-const createCodeComponents = (active: boolean) =>
-	({
-		inlineCode: (html) =>
-			html.replace("<code ", '<code class="graneri-inline-code" '),
-		div: (html) => {
-			if (html.startsWith('<div data-markdown="code-header">')) {
-				// The label is already escaped by Words. Never interpolate Markdown source.
-				const label = html.slice(
-					html.indexOf("<span>") + 6,
-					html.indexOf("</span>"),
-				);
-				const disabled =
-					active || html.includes(" disabled=") ? " disabled" : "";
-				return `<div data-markdown="code-header"><span class="graneri-code-label">${codeIcon}${label === "text" || label === "plaintext" ? "Plain text" : label}</span><span class="graneri-code-actions"><button type="button" data-graneri-code-action="wrap" aria-label="Disable word wrap" title="Disable word wrap" aria-pressed="true"${disabled}>${wrapIcon}</button><button type="button" data-graneri-code-action="copy" aria-label="Copy code" title="Copy code"${disabled}>${copyIcon}</button></span></div>`;
-			}
-			if (html.startsWith('<div data-markdown="code-block"')) {
-				return html.replace(
-					"<div ",
-					'<div class="graneri-code-block" data-code-wrap="true" ',
-				);
-			}
-			return html;
-		},
-	}) satisfies Components;
+export const markdownCodeComponents = {
+	inlineCode: (html) =>
+		html.replace("<code ", '<code class="graneri-inline-code" '),
+	div: (html) => {
+		if (html.startsWith('<div data-markdown="code-header">')) {
+			// The label is already escaped by Words. Never interpolate Markdown source.
+			const label = html.slice(
+				html.indexOf("<span>") + 6,
+				html.indexOf("</span>"),
+			);
+			const disabled = html.includes(" disabled=") ? " disabled" : "";
+			return `<div data-markdown="code-header"><span class="graneri-code-label">${codeIcon}${label === "text" || label === "plaintext" ? "Plain text" : label}</span><span class="graneri-code-actions"><button type="button" data-graneri-code-action="wrap" aria-label="Disable word wrap" title="Disable word wrap" aria-pressed="true"${disabled}>${wrapIcon}</button><button type="button" data-graneri-code-action="copy" aria-label="Copy code" title="Copy code"${disabled}>${copyIcon}</button></span></div>`;
+		}
+		if (html.startsWith('<div data-markdown="code-block"')) {
+			return html.replace(
+				"<div ",
+				'<div class="graneri-code-block" data-code-wrap="true" ',
+			);
+		}
+		return html;
+	},
+} satisfies Components;
 
 const setButtonLabel = (button: HTMLButtonElement, label: string) => {
 	button.setAttribute("aria-label", label);
 	button.title = label;
 };
 
-export function useMarkdownCodeControls(active: boolean) {
-	const containerRef = useRef<HTMLDivElement>(null);
-	const components = useMemo(() => createCodeComponents(active), [active]);
-	// Hooks disable new fences. Only a stream transition updates existing controls.
-	useLayoutEffect(() => {
-		for (const button of containerRef.current?.querySelectorAll<HTMLButtonElement>(
-			"button[data-graneri-code-action]",
-		) ?? []) {
-			button.disabled =
-				active || button.closest('[data-incomplete="true"]') !== null;
-		}
-	}, [active]);
+export function useMarkdownCodeControls() {
 	const copiedTimers = useRef(
 		new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>(),
 	);
@@ -82,7 +62,7 @@ export function useMarkdownCodeControls(active: boolean) {
 		const button = event.target.closest<HTMLButtonElement>(
 			"button[data-graneri-code-action]",
 		);
-		if (!button || button.disabled) return;
+		if (!button || button.matches(":disabled")) return;
 		const block = button.closest<HTMLElement>(".graneri-code-block");
 		if (!block || !event.currentTarget.contains(block)) return;
 		if (button.dataset.graneriCodeAction === "wrap") {
@@ -123,5 +103,5 @@ export function useMarkdownCodeControls(active: boolean) {
 			})
 			.catch(() => undefined);
 	}, []);
-	return { containerRef, components, onClickCapture };
+	return onClickCapture;
 }

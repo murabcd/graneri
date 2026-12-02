@@ -1,12 +1,13 @@
 import { createHighlightsPlugin } from "@pierre/words/highlights";
 import { Markdown, type MarkdownProps } from "@pierre/words/react";
 import { cn } from "cn";
-import { useMarkdownCodeControls } from "@/components/chat/markdown-code-controls";
-import { useChatTextPresentation } from "@/hooks/use-chat-text-presentation";
+import graneriDarkCodeTheme from "@/assets/graneri-dark-code-theme.json";
+import graneriLightCodeTheme from "@/assets/graneri-light-code-theme.json";
 import {
-	graneriDarkCodeTheme,
-	graneriLightCodeTheme,
-} from "@/lib/graneri-code-themes";
+	markdownCodeComponents,
+	useMarkdownCodeControls,
+} from "@/components/chat/markdown-code-controls";
+import { useChatTextPresentation } from "@/hooks/use-chat-text-presentation";
 
 const plugins = {
 	code: createHighlightsPlugin({
@@ -32,15 +33,14 @@ export function MarkdownStream({
 }: MarkdownStreamProps) {
 	const presentation = useChatTextPresentation(children, isAnimating);
 	const active = isAnimating || presentation.isPending;
-	const { containerRef, components, onClickCapture } =
-		useMarkdownCodeControls(active);
+	const onClickCapture = useMarkdownCodeControls();
 
 	return (
-		<div ref={containerRef}>
+		<fieldset disabled={active} className="min-w-0" role="presentation">
 			<Markdown
 				animated={active ? animation : false}
 				className={cn("graneri-markdown", className)}
-				components={components}
+				components={markdownCodeComponents}
 				controls={controls}
 				isAnimating={active}
 				lineNumbers={false}
@@ -50,6 +50,6 @@ export function MarkdownStream({
 			>
 				{presentation.text}
 			</Markdown>
-		</div>
+		</fieldset>
 	);
 }

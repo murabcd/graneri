@@ -319,7 +319,10 @@ one pass and follow the app's selected theme without retokenizing the code.
 [[apps/web/src/components/chat/markdown-code-controls.ts]] owns the trusted HTML
 hooks and delegated code controls in Words' DOM: copy removes only the parser's
 trailing newline, reports success, and cleans up its timers; wrap state stays
-local to each fence. Controls remain disabled during streaming and open fences.
+local to each fence. [[apps/web/src/components/chat/markdown-stream.tsx]] owns a
+native disabled fieldset during streaming so both existing and newly parsed
+controls inherit the same state without a DOM synchronization effect. The
+static HTML hooks preserve Words' disabled controls for open fences.
 The DOM renderer patches streamed lines without a parallel React token tree.
 Words is the sole incremental Markdown parser. It omits untrusted raw HTML and
 rejects unsafe URL schemes. It does not own chat typography: its base stylesheet

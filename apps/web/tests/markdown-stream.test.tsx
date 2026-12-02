@@ -5,7 +5,6 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { TooltipProvider } from "@workspace/ui/components/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownStream } from "../src/components/chat/markdown-stream";
 
@@ -19,22 +18,18 @@ describe("MarkdownStream code blocks", () => {
 
 	it("disables custom code controls while the response is streaming", () => {
 		render(
-			<TooltipProvider>
-				<MarkdownStream isAnimating mode="streaming">
-					{"```ts\nconst value = 1;\n```"}
-				</MarkdownStream>
-			</TooltipProvider>,
+			<MarkdownStream isAnimating mode="streaming">
+				{"```ts\nconst value = 1;\n```"}
+			</MarkdownStream>,
 		);
 
 		expect(
 			screen
 				.getByRole("button", { name: "Disable word wrap" })
-				.hasAttribute("disabled"),
+				.matches(":disabled"),
 		).toBe(true);
 		expect(
-			screen
-				.getByRole("button", { name: "Copy code" })
-				.hasAttribute("disabled"),
+			screen.getByRole("button", { name: "Copy code" }).matches(":disabled"),
 		).toBe(true);
 	});
 
@@ -72,11 +67,9 @@ describe("MarkdownStream code blocks", () => {
 			value: { writeText },
 		});
 		render(
-			<TooltipProvider>
-				<MarkdownStream mode="static">
-					{"```ts\nconst value = 1;\n```"}
-				</MarkdownStream>
-			</TooltipProvider>,
+			<MarkdownStream mode="static">
+				{"```ts\nconst value = 1;\n```"}
+			</MarkdownStream>,
 		);
 
 		const copyButton = screen.getByRole("button", { name: "Copy code" });
@@ -98,14 +91,53 @@ describe("MarkdownStream renderer migration", () => {
 		cleanup();
 	});
 
+	it("blocks existing and newly parsed controls when streaming resumes", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(globalThis.navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+		const text = "```ts\nconst first = 1;\n```";
+		const view = render(<MarkdownStream>{text}</MarkdownStream>);
+		const wrap = screen.getByRole("button", { name: "Disable word wrap" });
+		fireEvent.click(wrap);
+		expect(wrap.getAttribute("aria-pressed")).toBe("false");
+
+		view.rerender(<MarkdownStream isAnimating>{text}</MarkdownStream>);
+		const copy = screen.getByRole("button", { name: "Copy code" });
+		const streamingWrap = screen.getByRole("button", {
+			name: "Disable word wrap",
+		});
+		expect(copy.matches(":disabled")).toBe(true);
+		fireEvent.click(copy);
+		fireEvent.click(streamingWrap);
+		expect(writeText).not.toHaveBeenCalled();
+		expect(streamingWrap.getAttribute("aria-pressed")).toBe("true");
+
+		const expanded = `${text}\n\n\`\`\`text\nSecond block\n\`\`\``;
+		view.rerender(<MarkdownStream isAnimating>{expanded}</MarkdownStream>);
+		await waitFor(() => {
+			expect(screen.getAllByRole("button", { name: "Copy code" })).toHaveLength(
+				2,
+			);
+		});
+		for (const button of screen.getAllByRole("button")) {
+			expect(button.matches(":disabled")).toBe(true);
+		}
+		view.rerender(<MarkdownStream>{expanded}</MarkdownStream>);
+		for (const button of screen.getAllByRole("button")) {
+			expect(button.matches(":disabled")).toBe(false);
+		}
+		fireEvent.click(screen.getAllByRole("button", { name: "Copy code" })[1]);
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("Second block"));
+	});
+
 	it("keeps controls disabled until the stream ends, including closed fences", () => {
 		const view = render(
 			<MarkdownStream isAnimating>{"```ts\nconst value"}</MarkdownStream>,
 		);
 		expect(
-			screen
-				.getByRole("button", { name: "Copy code" })
-				.hasAttribute("disabled"),
+			screen.getByRole("button", { name: "Copy code" }).matches(":disabled"),
 		).toBe(true);
 		view.rerender(
 			<MarkdownStream isAnimating>
@@ -113,9 +145,7 @@ describe("MarkdownStream renderer migration", () => {
 			</MarkdownStream>,
 		);
 		expect(
-			screen
-				.getByRole("button", { name: "Copy code" })
-				.hasAttribute("disabled"),
+			screen.getByRole("button", { name: "Copy code" }).matches(":disabled"),
 		).toBe(true);
 		view.rerender(
 			<MarkdownStream mode="static">
@@ -123,9 +153,7 @@ describe("MarkdownStream renderer migration", () => {
 			</MarkdownStream>,
 		);
 		expect(
-			screen
-				.getByRole("button", { name: "Copy code" })
-				.hasAttribute("disabled"),
+			screen.getByRole("button", { name: "Copy code" }).matches(":disabled"),
 		).toBe(false);
 		expect(view.container.querySelector("pre code")?.textContent).toBe(
 			"const value = 1;\n",
