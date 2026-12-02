@@ -249,8 +249,8 @@ export default defineConfig(() => {
 			},
 		},
 		test: {
-			// Prevent full-suite jsdom workers from starving async React effects.
-			maxWorkers: 2,
+			// Keep concurrent jsdom suites from starving UI interaction deadlines.
+			maxWorkers: 1,
 			setupFiles: ["./tests/setup.ts"],
 		},
 	};

@@ -10,6 +10,7 @@
     "build:vercel": "bun run build",
     "typecheck": "tsc -b",
     "test": "vitest run --environment jsdom",
+    "test:affected": "bun run test --since-last-run",
     "preview": "vite preview",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
@@ -70,7 +71,7 @@
     "jsdom": "^29.0.1",
     "typescript": "7.0.2",
     "vite": "^8.1.5",
-    "vitest": "^4.1.9"
+    "vitest": "^5.1.2"
   },
   "knip": {
     "ignore": [

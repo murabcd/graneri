@@ -26,6 +26,7 @@
     "format": "turbo run format",
     "prepare": "husky",
     "test": "turbo run test --concurrency=1 && bun run test:convex",
+    "test:affected": "turbo run test:affected --concurrency=1 && bun run --cwd convex test:affected",
     "test:convex": "bun run --cwd convex test:once",
     "typecheck": "turbo run typecheck && bun run typecheck:convex",
     "typecheck:convex": "bun run --cwd convex typecheck",
@@ -45,7 +46,7 @@
     "turbo": "2.10.11",
     "typescript": "7.0.2",
     "vite": "^8.1.5",
-    "vitest": "^4.1.9"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": "24.x"

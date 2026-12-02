@@ -233,5 +233,17 @@ Desktop realtime transcription changes must include the desktop transport tests
 for stop-flush behavior, native audio tests for combined-helper AEC3 behavior,
 and renderer auto-stop tests for meeting/idle state.
 
+The root [package.json](../package.json) keeps `bun run test` as the full
+workspace and Convex test gate. For local iteration, `bun run test:affected`
+uses Vitest 5.1's `--since-last-run` in the web, shared AI, and Convex suites,
+preserving their runner configuration. The web suite uses one jsdom worker
+to avoid starving UI interaction deadlines under load. The first run records all
+test dependencies; later runs select changed or deleted dependencies, new test files,
+and previously failing tests. [turbo.json](../turbo.json) disables task caching
+for this command because its baseline is local Vitest cache state. Desktop
+Node/Rust/native tests remain separate and must still run for desktop changes.
+Affected selection uses file modification times and cannot replace full
+verification after branch switches, timestamp restoration, or env changes.
+
 Repeated architecture failures should become scripts, lint rules,
 package-boundary checks, or tests instead of more prose.

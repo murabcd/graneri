@@ -19,7 +19,7 @@ If a tradeoff is required, choose correctness and robustness over short-term con
 Long term maintainability is a core priority. If you add new functionality, first check if there is shared logic that can be extracted to a separate module. Duplicate logic across multiple files is a code smell and should be avoided. Don't be afraid to change existing code. Don't take shortcuts by just adding local logic to solve a problem.
 
 ## Build, Test, and Development Commands
-Run `bun install` once at the repo root. Use `bun dev` to start the local stack, `bun run dev:web` for the web app only on port `3000`, `bun run dev:marketing` for the marketing site on port `3001`, and `bun run dev:desktop:native` when you need the packaged macOS desktop app for native permission or system-audio testing. Use `bun run build` for all workspace builds, `bun run test` (runs Vitest plus Convex tests) for all tests, `bun run typecheck` for TypeScript checks, and `bun run check` for Lat, Konsistent, and non-mutating Biome validation. Use `bun run check:lat` for the knowledge graph alone and `bun run check:konsistent` for cross-file structural conventions. Use `bun run check:fix` or `bun run lint:fix` when you intentionally want Biome to rewrite files. Package-scoped commands mirror the root flow, for example `cd apps/web && bun run test`.
+Run `bun install` once at the repo root. Use `bun dev` to start the local stack, `bun run dev:web` for the web app only on port `3000`, `bun run dev:marketing` for the marketing site on port `3001`, and `bun run dev:desktop:native` when you need the packaged macOS desktop app for native permission or system-audio testing. Use `bun run build` for all workspace builds, `bun run test` (runs workspace tests, including desktop, plus Convex tests) for all tests, `bun run typecheck` for TypeScript checks, and `bun run check` for Lat, Konsistent, and non-mutating Biome validation. Use `bun run check:lat` for the knowledge graph alone and `bun run check:konsistent` for cross-file structural conventions. Use `bun run check:fix` or `bun run lint:fix` when you intentionally want Biome to rewrite files. Package-scoped commands mirror the root flow, for example `cd apps/web && bun run test`.
 
 Every `lat.md/` section must begin with a concise overview paragraph. Use
 `[[wiki links]]` between architecture sections and supported source files, and
@@ -55,6 +55,15 @@ implementation details merely to avoid a local type.
 Do not write tests for reversible, low-impact changes that mirror the implementation. If you do choose to verify your work with tests, make sure that the tests are meaningful and necessary to verify implementation.
 
 Run tests appropriate to the change and complete required checks. Once those pass, broaden or repeat testing only when new changes, failures, or unresolved concerns justify it; otherwise, continue toward completing the task.
+
+During iteration, run `bun run test:affected` to select Vitest test files affected
+since their previous run (web, shared AI, and Convex). The first run seeds the
+local dependency cache with a full Vitest run; failed tests rerun until they pass.
+This command excludes desktop Node/Rust/native tests, so run relevant desktop
+tests separately when changing desktop code. Before finishing a code change,
+run `bun run test` for the full repository suite. CI also uses the full command.
+After switching branches, restoring files with old timestamps, or changing env
+or other inputs outside the recorded imports, use the full command directly.
 
 Web tests use Vitest with Testing Library and `jsdom`. Name tests `*.test.tsx` and keep them near feature-level behavior, as in `apps/web/tests/chat-page.test.tsx`. Run `bun run test` before opening a PR; for frontend changes, also run `bun run typecheck` and `bun run check`. Desktop changes should pass `bun --filter=desktop run typecheck` and `bun --filter=desktop run check`; native behavior should include targeted tests when practical or a clear manual verification note when it depends on macOS permissions, packaging, or system audio.
 

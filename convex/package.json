@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "bunx vitest --config ./vitest.config.ts",
+    "test:affected": "bun run test:once --since-last-run",
     "test:once": "bunx vitest run --config ./vitest.config.ts",
     "typecheck": "bunx tsc --noEmit -p ./tsconfig.json"
   }
