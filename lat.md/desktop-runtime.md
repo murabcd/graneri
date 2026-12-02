@@ -49,7 +49,11 @@ Packaged renderer documents are served with a Content Security Policy. Network
 connections are limited to the configured Convex and hosted-site origins,
 their WebSocket equivalents, the desktop loopback API, and the explicit OpenAI
 and GitHub endpoints used by renderer capabilities. Inline scripts are not
-allowed; the pre-render theme initializer is a packaged static asset.
+allowed; the pre-render theme initializer is a packaged static asset. The script
+policy permits `wasm-unsafe-eval` for the bundled Words parser and Highlights
+syntax highlighter in [[renderer]], while JavaScript string evaluation remains
+blocked. [desktop-content-security-policy.mjs](../apps/desktop/src/desktop-content-security-policy.mjs)
+owns this capability boundary.
 
 ## Tray state
 

@@ -162,8 +162,11 @@ const vendorChunkPolicies: VendorChunkPolicy[] = [
 		match: includesAny("/node_modules/prosemirror-"),
 	},
 	{
-		name: "streamdown-vendors",
-		match: includesAny("/node_modules/streamdown/"),
+		name: "words-vendors",
+		match: includesAny(
+			"/node_modules/@pierre/words/",
+			"/node_modules/@pierre/highlights/",
+		),
 	},
 	{
 		name: "marked-vendors",
@@ -172,21 +175,6 @@ const vendorChunkPolicies: VendorChunkPolicy[] = [
 	{
 		name: "linkify-vendors",
 		match: includesAny("/node_modules/linkify"),
-	},
-	{
-		name: "markdown-parse-vendors",
-		match: includesAny(
-			"/node_modules/micromark",
-			"/node_modules/mdast",
-			"/node_modules/remark",
-			"/node_modules/rehype",
-			"/node_modules/unified/",
-			"/node_modules/unist",
-		),
-	},
-	{
-		name: "html-parse-vendors",
-		match: includesAny("/node_modules/parse5/", "/node_modules/entities/"),
 	},
 	{
 		name: "ai-vendors",

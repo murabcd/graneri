@@ -300,29 +300,33 @@ the `Working` or `Worked` row even while its activity is expanded; nested tool
 rows do not render their own elapsed durations.
 [[apps/web/src/components/chat/message-list.tsx]]
 renders that projection; reasoning remains a nested `Thinking` or `Thought`
-disclosure and Streamdown renders each text part independently without owning
+disclosure and Words renders each text part independently without owning
 event ordering, activity grouping, or transport buffering.
 Chat message rows do not render a per-message source-count disclosure; source
-metadata remains available through the chat summary. Streamdown code fences use
+metadata remains available through the chat summary. Words code fences use
 the shared Graneri code renderer: their vertical height is content-driven, their
 outer width remains fixed to the message column, and a local control switches
 between wrapped lines and horizontal scrolling while locking the rendered frame
 to its pre-toggle dimensions. The
 outer code frame uses the chat composer radius while its header and body have no
 internal separator; the 48-pixel header owns the action row with a 6-pixel
-vertical inset, and the body starts after the header without Streamdown's sticky
-negative-margin overlap. Header actions use 32-pixel hit areas with 16-pixel
+vertical inset, and the body starts after the header without overlapping it.
+Header actions use 32-pixel hit areas with 16-pixel
 Lucide glyphs and retain a balanced inset from the right edge. Fenced code is
-tokenized by Streamdown's lazy Shiki code plugin with the
-`Graneri Light` and `Graneri Dark` theme registrations; highlighting enriches
-the existing code body without
-changing its content-driven geometry or wrap state.
-Streamdown remains the incremental Markdown parser, but it does not own chat
-typography: semantic element renderers remove its presentation classes and the
-shared Markdown root and note editor use the semantic prose contract in
+incrementally tokenized by Words' Highlights plugin with the native
+`Graneri Light` and `Graneri Dark` Zed themes. Both color schemes are emitted in
+one pass and follow the app's selected theme without retokenizing the code.
+[[apps/web/src/components/chat/markdown-code-controls.ts]] owns the trusted HTML
+hooks and delegated code controls in Words' DOM: copy removes only the parser's
+trailing newline, reports success, and cleans up its timers; wrap state stays
+local to each fence. Controls remain disabled during streaming and open fences.
+The DOM renderer patches streamed lines without a parallel React token tree.
+Words is the sole incremental Markdown parser. It omits untrusted raw HTML and
+rejects unsafe URL schemes. It does not own chat typography: its base stylesheet
+is loaded in the CSS base layer, and the shared Markdown root and note editor use the semantic prose contract in
 [apps/web/src/styles/prose.css](../apps/web/src/styles/prose.css), while
 [apps/web/src/styles/chat-markdown.css](../apps/web/src/styles/chat-markdown.css)
-owns only the Streamdown boundary and chat-specific code presentation. The shared
+owns only the Words boundary and chat-specific code presentation. The shared
 Markdown renderer also handles expanded `Thinking` and `Thought` summaries in
 [[apps/web/src/components/ai-elements/reasoning.tsx]], preserving their muted
 color and bounded scroll area while parsing streamed and completed Markdown.
@@ -337,11 +341,11 @@ releases transport chunks on animation frames, React consumes those updates
 without an additional time throttle. [[apps/web/src/lib/chat-text-presentation.ts]]
 coalesces live text snapshots to the latest value per frame, with no character
 reveal backlog, and flushes completion immediately. [[apps/web/src/components/chat/markdown-stream.tsx]]
-enables Streamdown's word-level entrance animation while `isAnimating` is true.
+enables Words' 180-millisecond text entrance animation while streaming is active.
 The animation stylesheet is loaded once by
 [apps/web/src/index.css](../apps/web/src/index.css) and the shared reduced-motion
 preference collapses its duration. Completed and static Markdown use the same
-renderer without animated word wrappers.
+renderer without animated text wrappers.
 Ask AI and note discussions also share
 [[apps/web/src/components/chat/message-actions.tsx]]. Assistant content and user
 bubbles both use the same compact 4-pixel external actions offset. The user

@@ -70,7 +70,7 @@ export const createDesktopContentSecurityPolicy = ({
 		`img-src ${imageSources.join(" ")}`,
 		"media-src 'self' blob:",
 		"object-src 'none'",
-		"script-src 'self'",
+		"script-src 'self' 'wasm-unsafe-eval'",
 		"style-src 'self' 'unsafe-inline'",
 		"worker-src 'self' blob:",
 	].join("; ");

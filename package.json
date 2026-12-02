@@ -75,7 +75,6 @@
     "canvas-confetti": "^1.9.4",
     "convex": "^1.42.3",
     "pino": "^10.1.0",
-    "streamdown": "^2.6.0",
     "tldts": "^7.0.26",
     "zod": "^4.6.4"
   },

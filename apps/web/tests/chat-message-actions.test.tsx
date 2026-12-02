@@ -70,7 +70,7 @@ describe("chat message actions", () => {
 			parts: [
 				{
 					type: "text",
-					text: "```bash\nnpm install streamdown@2.6.0\n```",
+					text: "```bash\nbun add @pierre/words\n```",
 				},
 			],
 		};
@@ -90,7 +90,7 @@ describe("chat message actions", () => {
 		);
 
 		await user.click(screen.getByRole("button", { name: "Copy code" }));
-		expect(writeText).toHaveBeenCalledWith("npm install streamdown@2.6.0");
+		expect(writeText).toHaveBeenCalledWith("bun add @pierre/words");
 	});
 
 	it("creates notes from the exact completed assistant message", async () => {

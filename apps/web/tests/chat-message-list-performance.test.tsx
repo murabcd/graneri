@@ -1,3 +1,4 @@
+import type { MarkdownProps } from "@pierre/words/react";
 import {
 	cleanup,
 	fireEvent,
@@ -13,31 +14,24 @@ import ChatMessages from "../src/components/chat/messages";
 import NoteChatMessages from "../src/components/note/note-chat-messages";
 import { ChatThreadTestFrame } from "./helpers/chat-thread-test-frame";
 
-const streamdownRenderCounts = new Map<string, number>();
+const markdownRenderCounts = new Map<string, number>();
 
-vi.mock("streamdown", () => ({
-	Streamdown: ({
-		children,
+vi.mock("@pierre/words/react", () => ({
+	Markdown: ({
+		children = "",
 		isAnimating,
-		linkSafety,
 		mode,
-	}: {
-		children: string;
-		isAnimating?: boolean;
-		linkSafety?: { enabled?: boolean };
-		mode?: "streaming" | "static";
-	}) => {
-		streamdownRenderCounts.set(
+	}: Pick<MarkdownProps, "children" | "isAnimating" | "mode">) => {
+		markdownRenderCounts.set(
 			children,
-			(streamdownRenderCounts.get(children) ?? 0) + 1,
+			(markdownRenderCounts.get(children) ?? 0) + 1,
 		);
 
 		return (
 			<div
 				data-animating={isAnimating === true ? "true" : "false"}
-				data-link-safety={linkSafety?.enabled === false ? "false" : "true"}
 				data-mode={mode}
-				data-testid="streamdown"
+				data-testid="markdown"
 			>
 				{children}
 			</div>
@@ -76,7 +70,7 @@ const expectCanonicalChatThreadRows = () => {
 describe("ChatMessageListContent performance", () => {
 	afterEach(() => {
 		cleanup();
-		streamdownRenderCounts.clear();
+		markdownRenderCounts.clear();
 	});
 
 	it("does not rerender historical markdown when only the active stream changes", async () => {
@@ -122,8 +116,8 @@ describe("ChatMessageListContent performance", () => {
 			</ChatThreadTestFrame>,
 		);
 
-		expect(streamdownRenderCounts.get(longHistoricalText)).toBe(1);
-		expect(streamdownRenderCounts.get("The morning starts softly.")).toBe(1);
+		expect(markdownRenderCounts.get(longHistoricalText)).toBe(1);
+		expect(markdownRenderCounts.get("The morning starts softly.")).toBe(1);
 
 		rerender(
 			<ChatThreadTestFrame>
@@ -146,12 +140,12 @@ describe("ChatMessageListContent performance", () => {
 
 		await waitFor(() => {
 			expect(
-				streamdownRenderCounts.get(
+				markdownRenderCounts.get(
 					"The morning starts softly. More light gathers on the street.",
 				),
 			).toBe(1);
 		});
-		expect(streamdownRenderCounts.get(longHistoricalText)).toBe(1);
+		expect(markdownRenderCounts.get(longHistoricalText)).toBe(1);
 	});
 
 	it("renders interrupted assistant markdown through the markdown renderer", () => {
@@ -180,12 +174,11 @@ describe("ChatMessageListContent performance", () => {
 			</TooltipProvider>,
 		);
 
-		const markdown = document.querySelector('[data-testid="streamdown"]');
+		const markdown = document.querySelector('[data-testid="markdown"]');
 
-		expect(streamdownRenderCounts.get(interruptedText)).toBe(1);
+		expect(markdownRenderCounts.get(interruptedText)).toBe(1);
 		expect(markdown?.getAttribute("data-mode")).toBe("streaming");
 		expect(markdown?.getAttribute("data-animating")).toBe("false");
-		expect(markdown?.getAttribute("data-link-safety")).toBe("false");
 		expect(document.body.textContent).toContain("# Interrupted answer");
 		expect(document.body.textContent).toContain("Response interrupted");
 	});
@@ -267,9 +260,9 @@ describe("ChatMessageListContent performance", () => {
 			</TooltipProvider>,
 		);
 
-		const markdown = document.querySelector('[data-testid="streamdown"]');
+		const markdown = document.querySelector('[data-testid="markdown"]');
 
-		expect(streamdownRenderCounts.get(assistantText)).toBe(1);
+		expect(markdownRenderCounts.get(assistantText)).toBe(1);
 		expect(markdown?.getAttribute("data-mode")).toBe("streaming");
 		expect(markdown?.getAttribute("data-animating")).toBe("true");
 		expect(document.body.textContent).not.toContain("Response interrupted");
@@ -323,8 +316,8 @@ describe("ChatMessageListContent performance", () => {
 			</TooltipProvider>,
 		);
 
-		expect(streamdownRenderCounts.get(longHistoricalText)).toBe(1);
-		expect(streamdownRenderCounts.get("The morning starts softly.")).toBe(1);
+		expect(markdownRenderCounts.get(longHistoricalText)).toBe(1);
+		expect(markdownRenderCounts.get("The morning starts softly.")).toBe(1);
 
 		rerender(
 			<TooltipProvider>
@@ -351,12 +344,12 @@ describe("ChatMessageListContent performance", () => {
 
 		await waitFor(() => {
 			expect(
-				streamdownRenderCounts.get(
+				markdownRenderCounts.get(
 					"The morning starts softly. More light gathers on the street.",
 				),
 			).toBe(1);
 		});
-		expect(streamdownRenderCounts.get(longHistoricalText)).toBe(1);
+		expect(markdownRenderCounts.get(longHistoricalText)).toBe(1);
 	});
 
 	it("anchors note composer user messages above streaming replies", () => {

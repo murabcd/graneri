@@ -18,7 +18,9 @@ test("desktop CSP permits only configured and required connection origins", () =
 	assert.match(policy, /wss:\/\/api\.openai\.com/u);
 	assert.match(policy, /https:\/\/avatar\.vercel\.sh/u);
 	assert.doesNotMatch(policy, /img-src[^;]*\shttps:\s/u);
-	assert.doesNotMatch(policy, /unsafe-eval/u);
+	assert.match(policy, /script-src 'self' 'wasm-unsafe-eval';/u);
+	assert.doesNotMatch(policy, /'unsafe-eval'/u);
+	assert.doesNotMatch(policy, /script-src[^;]*'unsafe-inline'/u);
 	assert.match(policy, /object-src 'none'/u);
 });
 

@@ -1,5 +1,5 @@
 @import "@workspace/ui/globals.css";
-@import "streamdown/styles.css";
+@import "@pierre/words/styles.css" layer(base);
 @import "./styles/prose.css";
 @import "./styles/chat-markdown.css";
 @import "./styles/note-editor.css";
@@ -39,8 +39,6 @@ html[data-desktop-runtime="true"]
 	user-select: text;
 }
 
-@source "../../../node_modules/streamdown/dist/*.js";
-@source "../../../node_modules/@streamdown/code/dist/*.js";
 @source "./**/*.{ts,tsx}";
 @source "../../../packages/*/src/**/*.{js,jsx,ts,tsx}";
 

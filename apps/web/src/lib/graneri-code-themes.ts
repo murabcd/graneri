@@ -1,13 +1,6 @@
-import type { ThemeRegistrationAny } from "streamdown";
+import type { Theme } from "@pierre/highlights";
 import graneriDarkThemeData from "@/assets/graneri-dark-code-theme.json";
 import graneriLightThemeData from "@/assets/graneri-light-code-theme.json";
 
-export const graneriLightCodeTheme = {
-	...graneriLightThemeData,
-	type: "light",
-} satisfies ThemeRegistrationAny;
-
-export const graneriDarkCodeTheme = {
-	...graneriDarkThemeData,
-	type: "dark",
-} satisfies ThemeRegistrationAny;
+export const graneriLightCodeTheme = graneriLightThemeData satisfies Theme;
+export const graneriDarkCodeTheme = graneriDarkThemeData satisfies Theme;

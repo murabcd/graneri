@@ -51,14 +51,18 @@ describe("MarkdownStream code blocks", () => {
 			</MarkdownStream>,
 		);
 
-		expect(view.container.querySelector("[data-sd-animate]")).not.toBeNull();
+		expect(
+			view.container.querySelector('[data-animated="true"]'),
+		).not.toBeNull();
 
 		view.rerender(
 			<MarkdownStream mode="static">{"One two three"}</MarkdownStream>,
 		);
 
-		expect(view.container.querySelector("[data-sd-animate]")).toBeNull();
-		expect(view.container.textContent).toBe("One two three");
+		expect(view.container.querySelector('[data-animated="true"]')).toBeNull();
+		expect(view.container.querySelector("p")?.textContent).toBe(
+			"One two three",
+		);
 	});
 
 	it("copies code and shows success", async () => {
@@ -85,5 +89,133 @@ describe("MarkdownStream code blocks", () => {
 		expect(
 			await screen.findByRole("button", { name: "Copied" }),
 		).not.toBeNull();
+	});
+});
+
+describe("MarkdownStream renderer migration", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		cleanup();
+	});
+
+	it("keeps controls disabled until the stream ends, including closed fences", () => {
+		const view = render(
+			<MarkdownStream isAnimating>{"```ts\nconst value"}</MarkdownStream>,
+		);
+		expect(
+			screen
+				.getByRole("button", { name: "Copy code" })
+				.hasAttribute("disabled"),
+		).toBe(true);
+		view.rerender(
+			<MarkdownStream isAnimating>
+				{"```ts\nconst value = 1;\n```\n\nMore text"}
+			</MarkdownStream>,
+		);
+		expect(
+			screen
+				.getByRole("button", { name: "Copy code" })
+				.hasAttribute("disabled"),
+		).toBe(true);
+		view.rerender(
+			<MarkdownStream mode="static">
+				{"```ts\nconst value = 1;\n```\n\nMore text"}
+			</MarkdownStream>,
+		);
+		expect(
+			screen
+				.getByRole("button", { name: "Copy code" })
+				.hasAttribute("disabled"),
+		).toBe(false);
+		expect(view.container.querySelector("pre code")?.textContent).toBe(
+			"const value = 1;\n",
+		);
+	});
+
+	it("keeps wrap controls independent and preserves them across unchanged renders", () => {
+		const text = "```ts\nconst value = 1;\n```\n\n```text\nAnother block\n```";
+		const view = render(<MarkdownStream mode="static">{text}</MarkdownStream>);
+		const buttons = screen.getAllByRole("button", {
+			name: "Disable word wrap",
+		});
+		fireEvent.click(buttons[0]);
+		expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
+		expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
+		view.rerender(<MarkdownStream mode="static">{text}</MarkdownStream>);
+		expect(screen.getByRole("button", { name: "Enable word wrap" })).toBe(
+			buttons[0],
+		);
+		fireEvent.click(buttons[0]);
+		expect(
+			screen.getAllByRole("button", { name: "Disable word wrap" }),
+		).toHaveLength(2);
+	});
+
+	it("renders semantic prose, GFM tables, tasks, footnotes, and highlighted code", () => {
+		const view = render(
+			<MarkdownStream mode="static">
+				{[
+					"# Heading",
+					"",
+					"Paragraph **bold** and `inline`.",
+					"",
+					"> Quote",
+					"",
+					"- [x] Done",
+					"- [ ] Pending",
+					"",
+					"| Name | State |",
+					"| --- | --- |",
+					"| Words | Ready |",
+					"",
+					"```ts",
+					'const value = "hello";',
+					"```",
+					"",
+					"A reference[^1].",
+					"",
+					"[^1]: Reference details.",
+				].join("\n")}
+			</MarkdownStream>,
+		);
+		expect(
+			screen.getByRole("heading", { name: "Heading", level: 1 }),
+		).not.toBeNull();
+		expect(view.container.querySelector("strong")?.textContent).toBe("bold");
+		expect(
+			view.container.querySelector(".graneri-inline-code")?.textContent,
+		).toBe("inline");
+		expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+		expect(screen.getByRole("table")).not.toBeNull();
+		expect(view.container.querySelector("blockquote")?.textContent).toContain(
+			"Quote",
+		);
+		expect(view.container.querySelector("pre code span[style]")).not.toBeNull();
+		expect(screen.getByText("Reference details.")).not.toBeNull();
+	});
+
+	it("rejects unsafe URLs and raw HTML while keeping unknown-language code literal", () => {
+		const view = render(
+			<MarkdownStream mode="static">
+				{[
+					"[Safe](https://example.com)",
+					"[Unsafe](javascript:alert%281%29)",
+					"",
+					'<script>alert(1)</script><img src=x onerror="alert(1)">',
+					"",
+					'```unknown"><img/src=x/onerror=alert(1)>',
+					'<script>alert("literal")</script>',
+					"```",
+				].join("\n")}
+			</MarkdownStream>,
+		);
+		expect(
+			screen.getByRole("link", { name: "Safe" }).getAttribute("href"),
+		).toBe("https://example.com");
+		expect(view.container.querySelector('a[href^="javascript:"]')).toBeNull();
+		expect(view.container.querySelector("script, img, [onerror]")).toBeNull();
+		expect(view.container.querySelector("pre code")?.textContent).toContain(
+			'<script>alert("literal")</script>',
+		);
 	});
 });
