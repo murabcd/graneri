@@ -133,6 +133,39 @@ describe("note comment panel ownership", () => {
 		act(() => result.current.handleCommentsOpenChange(false));
 		expect(result.current.pendingCommentSelection).toBeNull();
 	});
+	it("keeps thread and composer selection exclusive without clearing the other mode on an unrelated dismissal", () => {
+		const { result } = render();
+		act(() => result.current.handleCommentThreadClick(thread._id));
+		act(() => result.current.handlePendingSelectionChange(null));
+		expect(result.current.activeCommentThreadId).toBe(thread._id);
+		expect(result.current.pendingCommentSelection).toBeNull();
+
+		const selection = { from: 1, to: 8, text: "Selected" };
+		act(() => result.current.handlePendingSelectionChange(selection));
+		expect(result.current.activeCommentThreadId).toBeNull();
+		act(() => result.current.handleActiveThreadIdChange(null));
+		expect(result.current.pendingCommentSelection).toEqual(selection);
+
+		act(() => result.current.handleActiveThreadIdChange(thread._id));
+		expect(result.current.activeCommentThreadId).toBe(thread._id);
+		expect(result.current.pendingCommentSelection).toBeNull();
+	});
+	it("toggles a pinned desktop panel and reopens without a stale selection or changed filter", () => {
+		window.localStorage.setItem(
+			getDesktopCommentsPanelPinnedStorageKey(noteId),
+			"true",
+		);
+		const { result } = render();
+		act(() => result.current.handleCommentThreadClick(thread._id));
+		act(() => result.current.setView("open"));
+		act(() => result.current.handleOpenComments());
+		expect(result.current.commentsOpen).toBe(false);
+		expect(result.current.activeCommentThreadId).toBeNull();
+		act(() => result.current.handleOpenComments());
+		expect(result.current.commentsOpen).toBe(true);
+		expect(result.current.activeCommentThreadId).toBeNull();
+		expect(result.current.view).toBe("open");
+	});
 	it("opens a deep link immediately and follows browser navigation for the current note", () => {
 		window.history.replaceState(
 			null,

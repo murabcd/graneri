@@ -185,7 +185,9 @@ Note comment indicators use an indexed existence query, while thread summaries a
 
 [[convex/noteComments.ts]] scopes the header indicator to the first owned thread
 for the note. [[apps/web/src/components/note/use-note-comment-panel.ts]] owns the
-thread-list subscription, view filter, pin preference, and page selection. It
+thread-list subscription, view filter, pin preference, and page selection. The
+controller owns the pending-selection contract and stores either a thread or a
+new-comment range in one selection mode; closing the panel clears that mode. It
 derives the active selection from the subscribed threads, so a deleted or
 filtered thread cannot leave an active editor marker. Panel interaction state
 uses the shared scoped-state lifecycle in

@@ -110,6 +110,7 @@ import {
 	type ThreadView,
 } from "@/components/note/note-comments-utils";
 import { writeTextToClipboard } from "@/components/note/share-note";
+import type { PendingNoteCommentSelection } from "@/components/note/use-note-comment-panel";
 import { useActiveWorkspaceId } from "@/hooks/active-workspace-context";
 import { getAvatarLabel } from "@/lib/avatar";
 import { DESKTOP_MAIN_HEADER_CONTENT_CLASS } from "@/lib/desktop-chrome";
@@ -150,12 +151,6 @@ const applyCommentsUiUpdate = (
 		state,
 		typeof update === "function" ? update(state) : update,
 	);
-
-export type PendingNoteCommentSelection = {
-	from: number;
-	to: number;
-	text: string;
-};
 
 /**
  * Thread order follows comment marks in the document. Threads still being

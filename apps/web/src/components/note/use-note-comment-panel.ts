@@ -9,16 +9,32 @@ import {
 	getDesktopCommentsPanelPinnedStorageKey,
 	readDesktopCommentsPanelPinnedState,
 } from "./note-comments-panel-state";
-import type { PendingNoteCommentSelection } from "./note-comments-sheet";
 import type { ThreadView } from "./note-comments-utils";
 import { OPEN_NOTE_COMMENTS_EVENT } from "./note-page-events";
+
+export type PendingNoteCommentSelection = {
+	from: number;
+	to: number;
+	text: string;
+};
 
 type NotePageCommentPanelState = {
 	view: ThreadView;
 	commentsOpen: boolean;
-	activeCommentThreadId: Id<"noteCommentThreads"> | null;
-	pendingCommentSelection: PendingNoteCommentSelection | null;
+	selection:
+		| { kind: "thread"; threadId: Id<"noteCommentThreads"> }
+		| { kind: "compose"; range: PendingNoteCommentSelection }
+		| null;
 };
+
+const setPanelOpen = (
+	state: NotePageCommentPanelState,
+	commentsOpen: boolean,
+): NotePageCommentPanelState => ({
+	...state,
+	commentsOpen,
+	selection: commentsOpen ? state.selection : null,
+});
 
 const readRequestedThread = (noteId: Id<"notes"> | null) => {
 	const params = new URLSearchParams(window.location.search);
@@ -48,8 +64,7 @@ export function useNoteCommentPanel({
 			commentsOpen:
 				!!threadId ||
 				(!isMobile && readDesktopCommentsPanelPinnedState(noteId)),
-			activeCommentThreadId: threadId,
-			pendingCommentSelection: null,
+			selection: threadId ? { kind: "thread", threadId } : null,
 		};
 	}, [isMobile, noteId]);
 	const { form: commentPanelState, setForm: setCommentPanelState } =
@@ -57,12 +72,11 @@ export function useNoteCommentPanel({
 			identity: `${noteId ?? "draft"}:${isMobile}`,
 			baseline,
 		});
-	const {
-		view,
-		commentsOpen,
-		activeCommentThreadId: selectedThreadId,
-		pendingCommentSelection,
-	} = commentPanelState;
+	const { view, commentsOpen, selection } = commentPanelState;
+	const selectedThreadId =
+		selection?.kind === "thread" ? selection.threadId : null;
+	const pendingCommentSelection =
+		selection?.kind === "compose" ? selection.range : null;
 
 	const threads = useQuery(
 		api.noteComments.listThreads,
@@ -84,57 +98,27 @@ export function useNoteCommentPanel({
 			setCommentPanelState((current) => ({
 				...current,
 				view: nextView,
-				activeCommentThreadId:
+				selection:
 					selected &&
 					nextView !== "all" &&
 					selected.isResolved !== (nextView === "resolved")
 						? null
-						: current.activeCommentThreadId,
+						: current.selection,
 			}));
 		},
 		[selectedThreadId, setCommentPanelState, threads],
 	);
 
 	const handleOpenComments = React.useCallback(() => {
-		setCommentPanelState((current) => {
-			const shouldTogglePinnedDesktopComments = !isMobile && commentsPinned;
-
-			if (shouldTogglePinnedDesktopComments) {
-				return current.commentsOpen
-					? {
-							...current,
-							commentsOpen: false,
-							activeCommentThreadId: null,
-							pendingCommentSelection: null,
-						}
-					: {
-							...current,
-							commentsOpen: true,
-						};
-			}
-
-			return {
-				...current,
-				commentsOpen: true,
-			};
-		});
+		const shouldToggle = !isMobile && commentsPinned;
+		setCommentPanelState((current) =>
+			setPanelOpen(current, shouldToggle ? !current.commentsOpen : true),
+		);
 	}, [commentsPinned, isMobile, setCommentPanelState]);
 
 	const handleCommentsOpenChange = React.useCallback(
 		(nextOpen: boolean) => {
-			setCommentPanelState((current) =>
-				nextOpen
-					? {
-							...current,
-							commentsOpen: true,
-						}
-					: {
-							...current,
-							commentsOpen: false,
-							activeCommentThreadId: null,
-							pendingCommentSelection: null,
-						},
-			);
+			setCommentPanelState((current) => setPanelOpen(current, nextOpen));
 		},
 		[setCommentPanelState],
 	);
@@ -144,8 +128,10 @@ export function useNoteCommentPanel({
 			setCommentPanelState({
 				view: "all",
 				commentsOpen: true,
-				activeCommentThreadId: threadId as Id<"noteCommentThreads">,
-				pendingCommentSelection: null,
+				selection: {
+					kind: "thread",
+					threadId: threadId as Id<"noteCommentThreads">,
+				},
 			});
 		},
 		[setCommentPanelState],
@@ -153,38 +139,40 @@ export function useNoteCommentPanel({
 
 	const handleActiveThreadIdChange = React.useCallback(
 		(threadId: Id<"noteCommentThreads"> | null) => {
-			// A selected thread and a pending new-comment selection are exclusive modes.
 			setCommentPanelState((current) => ({
 				...current,
-				activeCommentThreadId: threadId,
 				view: threadId ? "all" : current.view,
-				pendingCommentSelection:
-					threadId === null ? current.pendingCommentSelection : null,
+				selection: threadId
+					? { kind: "thread", threadId }
+					: current.selection?.kind === "compose"
+						? current.selection
+						: null,
 			}));
 		},
 		[setCommentPanelState],
 	);
 
 	const handlePendingSelectionChange = React.useCallback(
-		(selection: PendingNoteCommentSelection | null) => {
+		(range: PendingNoteCommentSelection | null) => {
 			setCommentPanelState((current) => ({
 				...current,
-				activeCommentThreadId:
-					selection === null ? current.activeCommentThreadId : null,
-				pendingCommentSelection: selection,
-				view: selection ? "all" : current.view,
+				view: range ? "all" : current.view,
+				selection: range
+					? { kind: "compose", range }
+					: current.selection?.kind === "thread"
+						? current.selection
+						: null,
 			}));
 		},
 		[setCommentPanelState],
 	);
 
 	const handleOpenCommentComposer = React.useCallback(
-		(selection: PendingNoteCommentSelection) => {
+		(range: PendingNoteCommentSelection) => {
 			setCommentPanelState({
 				view: "all",
 				commentsOpen: true,
-				activeCommentThreadId: null,
-				pendingCommentSelection: selection,
+				selection: { kind: "compose", range },
 			});
 		},
 		[setCommentPanelState],
