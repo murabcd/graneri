@@ -79,7 +79,6 @@ import {
 	ResizableSidePanelHandle,
 	useResizableSidePanel,
 } from "@/components/layout/resizable-side-panel";
-import { useDesktopPanelPin } from "@/components/layout/use-desktop-panel-pin";
 import {
 	useDockedPanelInset,
 	useDockedPanelOverlayWidth,
@@ -93,7 +92,6 @@ import {
 	insertOptimisticThread,
 	isOptimisticId,
 } from "@/components/note/note-comments-optimistic";
-import { getDesktopCommentsPanelPinnedStorageKey } from "@/components/note/note-comments-panel-state";
 import { NoteCommentsThreadSummary } from "@/components/note/note-comments-thread-summary";
 import {
 	buildCommentTree,
@@ -1010,9 +1008,13 @@ type NoteCommentsSheetProps = {
 	editor: Editor | null;
 	currentUser: CommentViewer;
 	open: boolean;
+	threads: ThreadSummary[] | undefined;
+	view: ThreadView;
+	setView: (view: ThreadView) => void;
 	desktopSafeTop?: boolean;
 	onOpenChange: (open: boolean) => void;
-	onPinnedChange?: (isPinned: boolean) => void;
+	isPinned: boolean;
+	onTogglePinned: () => void;
 	activeThreadId: Id<"noteCommentThreads"> | null;
 	onActiveThreadIdChange: (threadId: Id<"noteCommentThreads"> | null) => void;
 	pendingSelection: PendingNoteCommentSelection | null;
@@ -1022,9 +1024,7 @@ type NoteCommentsSheetProps = {
 };
 
 type NoteCommentsSheetControllerProps = NoteCommentsSheetProps & {
-	isPinned: boolean;
 	leftSidebarReservedWidth: number;
-	onTogglePinned: () => void;
 	rightSidebarReservedWidth: number;
 };
 
@@ -1034,6 +1034,9 @@ function useNoteCommentsSheetController({
 	editor,
 	currentUser,
 	open,
+	threads,
+	view,
+	setView,
 	desktopSafeTop = false,
 	isPinned,
 	leftSidebarReservedWidth,
@@ -1066,7 +1069,6 @@ function useNoteCommentsSheetController({
 		INITIAL_COMMENTS_UI_STATE,
 	);
 	const {
-		view,
 		draftBody,
 		replyBody,
 		editBody,
@@ -1088,9 +1090,12 @@ function useNoteCommentsSheetController({
 		new Map<string, TrackedEditorRange>(),
 	);
 	const syncVisibleThreadOrder = React.useCallback(() => {
-		setVisibleThreadOrder(
-			collectVisibleThreadOrder(editor, pendingThreadRangesRef.current),
+		const order = collectVisibleThreadOrder(
+			editor,
+			pendingThreadRangesRef.current,
 		);
+		setVisibleThreadOrder(order);
+		return order;
 	}, [editor]);
 	// Latest panel mode, read when an optimistic submit settles so a late result
 	// never overrides a thread or selection the user moved to meanwhile.
@@ -1142,17 +1147,6 @@ function useNoteCommentsSheetController({
 		collapseExpandedThread();
 		onActiveThreadIdChange(null);
 	}, [collapseExpandedThread, onActiveThreadIdChange]);
-	const threads = useQuery(
-		api.noteComments.listThreads,
-		// Thread query input follows note/workspace props; no event handler owns route changes.
-		open && workspaceId && noteId
-			? {
-					workspaceId,
-					noteId,
-					view,
-				}
-			: "skip",
-	);
 	const expandedThread = useQuery(
 		api.noteComments.getThread,
 		open && workspaceId && noteId && expandedThreadId
@@ -1329,19 +1323,27 @@ function useNoteCommentsSheetController({
 			return;
 		}
 
-		editor.on("update", syncVisibleThreadOrder);
-		return () => {
-			editor.off("update", syncVisibleThreadOrder);
+		const handleEditorUpdate = () => {
+			const order = syncVisibleThreadOrder();
+			if (expandedThreadId && !order.includes(String(expandedThreadId))) {
+				handleCollapseExpandedThread();
+			}
 		};
-	}, [editor, syncVisibleThreadOrder]);
+		editor.on("update", handleEditorUpdate);
+		return () => {
+			editor.off("update", handleEditorUpdate);
+		};
+	}, [
+		editor,
+		expandedThreadId,
+		handleCollapseExpandedThread,
+		syncVisibleThreadOrder,
+	]);
 
 	React.useEffect(() => {
 		if (!pendingSelection) {
 			setUiState({ draftBody: "" });
-			return;
 		}
-
-		setUiState({ view: "all" });
 	}, [pendingSelection]);
 
 	React.useEffect(() => {
@@ -1364,18 +1366,17 @@ function useNoteCommentsSheetController({
 		});
 	}, [expandedThreadId]);
 
-	// The sheet owns the live thread subscription; remote deletion must clear
-	// the editor's active anchor even when no local click caused the removal.
+	// The page reconciles its active anchor against the thread subscription.
+	// The sheet only collapses its own detail when a filter or anchor hides it.
 	React.useEffect(() => {
 		if (
 			expandedThreadId &&
 			visibleThreads &&
 			!visibleThreads.some((thread) => thread._id === expandedThreadId)
 		) {
-			// eslint-disable-next-line react-doctor/no-pass-data-to-parent
-			handleCollapseExpandedThread();
+			collapseExpandedThread();
 		}
-	}, [expandedThreadId, handleCollapseExpandedThread, visibleThreads]);
+	}, [expandedThreadId, collapseExpandedThread, visibleThreads]);
 
 	React.useEffect(() => {
 		if (lastSyncedActiveThreadIdRef.current === activeThreadId) {
@@ -1391,7 +1392,6 @@ function useNoteCommentsSheetController({
 		}
 
 		setUiState({
-			view: "all",
 			expandedThreadId: activeThreadId,
 			replyBody: "",
 			editingCommentId: null,
@@ -1964,7 +1964,7 @@ function useNoteCommentsSheetController({
 			filtersOpen={filtersOpen}
 			setFiltersOpen={(nextOpen) => setUiState({ filtersOpen: nextOpen })}
 			view={view}
-			setView={(nextView) => setUiState({ view: nextView })}
+			setView={setView}
 			onTogglePinned={onTogglePinned}
 			onOpenChange={onOpenChange}
 			pendingSelection={pendingSelection}
@@ -2028,11 +2028,7 @@ function useNoteCommentsSheetController({
 }
 
 export function NoteCommentsSheet(props: NoteCommentsSheetProps) {
-	const { open, onOpenChange, onPinnedChange } = props;
-	const pinnedStorageKey = React.useMemo(
-		() => getDesktopCommentsPanelPinnedStorageKey(props.noteId),
-		[props.noteId],
-	);
+	const { open, onOpenChange, isPinned } = props;
 	const { state } = useSidebarShell();
 	const {
 		hasRightSidebar,
@@ -2041,10 +2037,6 @@ export function NoteCommentsSheet(props: NoteCommentsSheetProps) {
 		rightSidebarWidth,
 		rightSidebarWidthOverride,
 	} = useSidebarRight();
-	const { isPinned, togglePinned } = useDesktopPanelPin({
-		storageKey: pinnedStorageKey,
-		onPinnedChange,
-	});
 	const rightSidebarOffset =
 		hasRightSidebar && rightOpen && rightMode === "sidebar"
 			? (rightSidebarWidthOverride ?? rightSidebarWidth)
@@ -2066,9 +2058,7 @@ export function NoteCommentsSheet(props: NoteCommentsSheetProps) {
 		panelWidth,
 	} = useNoteCommentsSheetController({
 		...props,
-		isPinned,
 		leftSidebarReservedWidth,
-		onTogglePinned: togglePinned,
 		rightSidebarReservedWidth,
 	});
 

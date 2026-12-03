@@ -249,10 +249,15 @@ export const useRendererChatSession = ({
 	}, [queueSession, sessionPersistedMessages]);
 	const humanDecisionSubmission = useChatHumanDecisionSubmission({
 		chatId,
-		error,
 		pendingDecision: activeRun?.pendingDecision,
-		setMessages,
 	});
+	// The SDK session owns transcript restoration; the decision lease only
+	// supplies its pending snapshot and fences duplicate submissions.
+	React.useEffect(() => {
+		if (!error) return;
+		const pendingMessages = humanDecisionSubmission.rollback();
+		if (pendingMessages) setMessages(pendingMessages);
+	}, [error, humanDecisionSubmission.rollback, setMessages]);
 	const { runTurnAdmission } = useChatTurnAdmission({
 		activeRun,
 		isAiRequestPending,
@@ -577,8 +582,10 @@ export const useRendererChatSession = ({
 					const outcome = await sendMessage(undefined, { body });
 					return outcome === "accepted";
 				} catch (error) {
-					if (resolvedLocally) submission.rollback();
-					else submission.release();
+					if (resolvedLocally) {
+						const messages = submission.rollback();
+						if (messages) setMessages(messages);
+					} else submission.release();
 					throw error;
 				}
 			});

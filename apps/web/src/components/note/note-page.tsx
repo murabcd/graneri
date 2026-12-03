@@ -54,20 +54,16 @@ import type { NoteRecord } from "@/lib/note-types";
 import { createTextMatchRanges } from "@/lib/text-search-ranges";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
-import { readDesktopCommentsPanelPinnedState } from "./note-comments-panel-state";
-import {
-	NoteCommentsSheet,
-	type PendingNoteCommentSelection,
-} from "./note-comments-sheet";
+import { NoteCommentsSheet } from "./note-comments-sheet";
 import { NoteComposer } from "./note-composer";
 import type { NoteEditorActionsStore } from "./note-editor-actions-store";
 import { NoteImageMenu } from "./note-image-menu";
 import { NOTE_PAGE_VIEWPORT_MIN_HEIGHT_CLASS } from "./note-layout";
-import { OPEN_NOTE_COMMENTS_EVENT } from "./note-page-events";
 import { NoteSelectionMenu } from "./note-selection-menu";
 import { NoteTableMenu } from "./note-table-menu";
 import { NoteTableOfContents } from "./note-table-of-contents";
 import { writeRichTextToClipboard } from "./share-note";
+import { useNoteCommentPanel } from "./use-note-comment-panel";
 import { useNoteFileDownload } from "./use-note-file-download";
 import { NoteFileUploadInput, useNoteFileUpload } from "./use-note-file-upload";
 import {
@@ -686,222 +682,6 @@ type NotePageEditorPaneProps = {
 	uploadSelectedFiles: (files: File[]) => Promise<void>;
 };
 
-type NotePageCommentPanelState = {
-	commentsOpen: boolean;
-	activeCommentThreadId: Id<"noteCommentThreads"> | null;
-	pendingCommentSelection: PendingNoteCommentSelection | null;
-};
-
-function useNotePageCommentPanel({
-	isMobile,
-	noteId,
-	onCommentsOpenChange,
-}: {
-	isMobile: boolean;
-	noteId: Id<"notes"> | null;
-	onCommentsOpenChange?: (opener: (() => void) | null) => void;
-}) {
-	const [commentsPinned, setCommentsPinned] = React.useState(() =>
-		readDesktopCommentsPanelPinnedState(noteId),
-	);
-	const [commentPanelState, setCommentPanelState] =
-		React.useState<NotePageCommentPanelState>({
-			commentsOpen: false,
-			activeCommentThreadId: null,
-			pendingCommentSelection: null,
-		});
-	const { commentsOpen, activeCommentThreadId, pendingCommentSelection } =
-		commentPanelState;
-
-	const handleOpenComments = React.useCallback(() => {
-		setCommentPanelState((current) => {
-			const shouldTogglePinnedDesktopComments = !isMobile && commentsPinned;
-
-			if (shouldTogglePinnedDesktopComments) {
-				return current.commentsOpen
-					? {
-							commentsOpen: false,
-							activeCommentThreadId: null,
-							pendingCommentSelection: null,
-						}
-					: {
-							...current,
-							commentsOpen: true,
-						};
-			}
-
-			return {
-				...current,
-				commentsOpen: true,
-			};
-		});
-	}, [commentsPinned, isMobile]);
-
-	const handleCommentsOpenChange = React.useCallback((nextOpen: boolean) => {
-		setCommentPanelState((current) =>
-			nextOpen
-				? {
-						...current,
-						commentsOpen: true,
-					}
-				: {
-						commentsOpen: false,
-						activeCommentThreadId: null,
-						pendingCommentSelection: null,
-					},
-		);
-	}, []);
-
-	const handleCommentThreadClick = React.useCallback((threadId: string) => {
-		setCommentPanelState({
-			commentsOpen: true,
-			activeCommentThreadId: threadId as Id<"noteCommentThreads">,
-			pendingCommentSelection: null,
-		});
-	}, []);
-
-	const handleActiveThreadIdChange = React.useCallback(
-		(threadId: Id<"noteCommentThreads"> | null) => {
-			// A selected thread and a pending new-comment selection are exclusive modes.
-			setCommentPanelState((current) => ({
-				...current,
-				activeCommentThreadId: threadId,
-				pendingCommentSelection:
-					threadId === null ? current.pendingCommentSelection : null,
-			}));
-		},
-		[],
-	);
-
-	const handlePendingSelectionChange = React.useCallback(
-		(selection: PendingNoteCommentSelection | null) => {
-			setCommentPanelState((current) => ({
-				...current,
-				activeCommentThreadId:
-					selection === null ? current.activeCommentThreadId : null,
-				pendingCommentSelection: selection,
-			}));
-		},
-		[],
-	);
-
-	const handleOpenCommentComposer = React.useCallback(
-		(selection: PendingNoteCommentSelection) => {
-			setCommentPanelState({
-				commentsOpen: true,
-				activeCommentThreadId: null,
-				pendingCommentSelection: selection,
-			});
-		},
-		[],
-	);
-
-	React.useEffect(() => {
-		if (!noteId) {
-			return;
-		}
-
-		const handleOpenCommentsRequest = () => {
-			handleOpenComments();
-		};
-
-		window.addEventListener(
-			OPEN_NOTE_COMMENTS_EVENT,
-			handleOpenCommentsRequest,
-		);
-
-		return () => {
-			window.removeEventListener(
-				OPEN_NOTE_COMMENTS_EVENT,
-				handleOpenCommentsRequest,
-			);
-		};
-	}, [handleOpenComments, noteId]);
-
-	React.useEffect(() => {
-		if (!noteId) {
-			onCommentsOpenChange?.(null);
-			return;
-		}
-
-		// The app shell owns the comments button; the page must publish its current opener.
-		onCommentsOpenChange?.(handleOpenComments);
-
-		return () => {
-			onCommentsOpenChange?.(null);
-		};
-	}, [handleOpenComments, noteId, onCommentsOpenChange]);
-
-	React.useEffect(() => {
-		const nextCommentsPinned = readDesktopCommentsPanelPinnedState(noteId);
-		// Comments pinning restores from desktop storage and viewport state.
-		setCommentsPinned(nextCommentsPinned);
-		// Comments panel visibility restores from desktop storage and viewport state.
-		setCommentPanelState({
-			commentsOpen: !isMobile && nextCommentsPinned,
-			activeCommentThreadId: null,
-			pendingCommentSelection: null,
-		});
-	}, [isMobile, noteId]);
-
-	const syncCommentThreadSelectionFromLocation = React.useCallback(() => {
-		if (!noteId) {
-			return;
-		}
-
-		const searchParams = new URLSearchParams(window.location.search);
-		const threadId = searchParams.get("commentThreadId")?.trim();
-		const targetNoteId = searchParams.get("noteId")?.trim();
-
-		if (!threadId || targetNoteId !== String(noteId)) {
-			return;
-		}
-
-		setCommentPanelState({
-			commentsOpen: true,
-			activeCommentThreadId: threadId as Id<"noteCommentThreads">,
-			pendingCommentSelection: null,
-		});
-	}, [noteId]);
-	const syncCommentThreadSelectionFromLocationRef = React.useRef(
-		syncCommentThreadSelectionFromLocation,
-	);
-
-	React.useEffect(() => {
-		syncCommentThreadSelectionFromLocationRef.current =
-			syncCommentThreadSelectionFromLocation;
-	}, [syncCommentThreadSelectionFromLocation]);
-
-	React.useEffect(() => {
-		syncCommentThreadSelectionFromLocation();
-	}, [syncCommentThreadSelectionFromLocation]);
-
-	React.useEffect(() => {
-		const handlePopState = () => {
-			syncCommentThreadSelectionFromLocationRef.current();
-		};
-
-		window.addEventListener("popstate", handlePopState);
-
-		return () => {
-			window.removeEventListener("popstate", handlePopState);
-		};
-	}, []);
-
-	return {
-		activeCommentThreadId,
-		commentsOpen,
-		handleActiveThreadIdChange,
-		handleCommentThreadClick,
-		handleCommentsOpenChange,
-		handleOpenCommentComposer,
-		handleOpenComments,
-		handlePendingSelectionChange,
-		pendingCommentSelection,
-		setCommentsPinned,
-	};
-}
-
 function useActiveCommentThreadMarkers({
 	activeCommentThreadId,
 	editor,
@@ -1105,15 +885,9 @@ function NotePageContent({
 	onAutoStartTranscriptionHandled,
 	shouldHideEmptyBodyPlaceholder,
 	onOpenCommentComposer,
-	commentsOpen,
-	activeCommentThreadId,
+	commentPanel,
 	currentUser,
 	isDesktopMac,
-	handleCommentsOpenChange,
-	setCommentsPinned,
-	onActiveThreadIdChange,
-	pendingCommentSelection,
-	onPendingSelectionChange,
 }: {
 	controller: ReturnType<typeof useNotePageController>;
 	autoStartTranscription: boolean;
@@ -1126,17 +900,9 @@ function NotePageContent({
 	onAutoStartTranscriptionHandled?: () => void;
 	shouldHideEmptyBodyPlaceholder: boolean;
 	onOpenCommentComposer: () => void;
-	commentsOpen: boolean;
-	activeCommentThreadId: Id<"noteCommentThreads"> | null;
+	commentPanel: ReturnType<typeof useNoteCommentPanel>;
 	currentUser: NotePageCurrentUser;
 	isDesktopMac: boolean;
-	handleCommentsOpenChange: (nextOpen: boolean) => void;
-	setCommentsPinned: (isPinned: boolean) => void;
-	onActiveThreadIdChange: (threadId: Id<"noteCommentThreads"> | null) => void;
-	pendingCommentSelection: PendingNoteCommentSelection | null;
-	onPendingSelectionChange: (
-		selection: PendingNoteCommentSelection | null,
-	) => void;
 }) {
 	return (
 		<div className="flex min-h-0 flex-1 justify-center px-4 md:px-6">
@@ -1169,18 +935,22 @@ function NotePageContent({
 			/>
 
 			<NoteCommentsSheet
+				threads={commentPanel.threads}
+				view={commentPanel.view}
+				setView={commentPanel.setView}
 				noteId={controller.noteId}
 				noteContent={controller.content}
 				editor={controller.editor}
 				currentUser={currentUser}
-				open={commentsOpen}
+				open={commentPanel.commentsOpen}
 				desktopSafeTop={isDesktopMac}
-				onOpenChange={handleCommentsOpenChange}
-				onPinnedChange={setCommentsPinned}
-				activeThreadId={activeCommentThreadId}
-				onActiveThreadIdChange={onActiveThreadIdChange}
-				pendingSelection={pendingCommentSelection}
-				onPendingSelectionChange={onPendingSelectionChange}
+				onOpenChange={commentPanel.handleCommentsOpenChange}
+				isPinned={commentPanel.commentsPinned}
+				onTogglePinned={commentPanel.togglePinned}
+				activeThreadId={commentPanel.activeCommentThreadId}
+				onActiveThreadIdChange={commentPanel.handleActiveThreadIdChange}
+				pendingSelection={commentPanel.pendingCommentSelection}
+				onPendingSelectionChange={commentPanel.handlePendingSelectionChange}
 			/>
 		</div>
 	);
@@ -1475,7 +1245,7 @@ export function NotePage({
 	scrollParentRef,
 }: NotePageProps) {
 	const isMobile = useIsMobile();
-	const commentPanel = useNotePageCommentPanel({
+	const commentPanel = useNoteCommentPanel({
 		isMobile,
 		noteId,
 		onCommentsOpenChange,
@@ -1546,6 +1316,7 @@ export function NotePage({
 				/>
 			) : null}
 			<NotePageContent
+				commentPanel={commentPanel}
 				controller={controller}
 				autoStartTranscription={autoStartTranscription}
 				noteCaptureRequestId={noteCaptureRequestId}
@@ -1553,15 +1324,8 @@ export function NotePage({
 				onAutoStartTranscriptionHandled={onAutoStartTranscriptionHandled}
 				shouldHideEmptyBodyPlaceholder={shouldHideEmptyBodyPlaceholder}
 				onOpenCommentComposer={handleOpenCommentComposer}
-				commentsOpen={commentPanel.commentsOpen}
-				activeCommentThreadId={commentPanel.activeCommentThreadId}
 				currentUser={currentUser}
 				isDesktopMac={isDesktopMac}
-				handleCommentsOpenChange={commentPanel.handleCommentsOpenChange}
-				setCommentsPinned={commentPanel.setCommentsPinned}
-				onActiveThreadIdChange={commentPanel.handleActiveThreadIdChange}
-				pendingCommentSelection={commentPanel.pendingCommentSelection}
-				onPendingSelectionChange={commentPanel.handlePendingSelectionChange}
 			/>
 		</>
 	);

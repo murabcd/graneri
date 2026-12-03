@@ -184,9 +184,17 @@ blob is deleted after the final chat or note reference retires.
 Note comment indicators use an indexed existence query, while thread summaries and comment bodies load only while the discussion sheet is open.
 
 [[convex/noteComments.ts]] scopes the header indicator to the first owned thread
-for the note. [[apps/web/src/components/note/note-comments-sheet.tsx]] skips both
-the thread list and expanded-thread reads while the discussion surface is
-closed, so editor navigation does not subscribe to hidden comment data.
+for the note. [[apps/web/src/components/note/use-note-comment-panel.ts]] owns the
+thread-list subscription, view filter, pin preference, and page selection. It
+derives the active selection from the subscribed threads, so a deleted or
+filtered thread cannot leave an active editor marker. Panel interaction state
+uses the shared scoped-state lifecycle in
+[[apps/web/src/hooks/use-seeded-form-state.ts]] and resets when the note or
+viewport mode changes. [[apps/web/src/components/note/note-comments-sheet.tsx]]
+receives the list and owns expanded-thread reads and local detail/composer state.
+Both subscriptions skip while the discussion surface is closed, so editor
+navigation does not subscribe to hidden comment data. Removing an anchor in the
+live editor clears its selection from the editor update event.
 
 The active note catalog is one cursor-paginated metadata subscription shared by
 the sidebar, collection views, chat source picker, and automation picker.

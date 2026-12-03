@@ -1,6 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import type { UIMessage } from "ai";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { useChatHumanDecisionSubmission } from "../src/hooks/use-chat-human-decision-submission";
 
 const approval = {
@@ -23,74 +23,50 @@ const pendingApprovalMessages: UIMessage[] = [
 		],
 	},
 ];
-
-const render = () => {
-	const setMessages = vi.fn<(messages: UIMessage[]) => void>();
-	const hook = renderHook(
-		(props: {
-			error: Error | undefined;
-			pendingDecision: typeof approval | null;
-		}) =>
-			useChatHumanDecisionSubmission({
-				chatId: "chat-1",
-				setMessages,
-				...props,
-			}),
-		{ initialProps: { error: undefined, pendingDecision: approval } },
+const input = { decision: approval, messages: pendingApprovalMessages };
+const render = () =>
+	renderHook(
+		(props: { chatId: string; pendingDecision: typeof approval | null }) =>
+			useChatHumanDecisionSubmission(props),
+		{ initialProps: { chatId: "chat-1", pendingDecision: approval } },
 	);
-	return { ...hook, setMessages };
-};
 
 describe("useChatHumanDecisionSubmission", () => {
-	it("restores a pending approval when its continuation fails", () => {
-		const { result, rerender, setMessages } = render();
-		expect(
-			result.current.begin({
-				decision: approval,
-				messages: pendingApprovalMessages,
-			}),
-		).not.toBeNull();
-		rerender({ error: new Error("Failed to send"), pendingDecision: approval });
-		expect(setMessages).toHaveBeenCalledWith(pendingApprovalMessages);
-		// The restored decision can be submitted again.
-		expect(
-			result.current.begin({
-				decision: approval,
-				messages: pendingApprovalMessages,
-			}),
-		).not.toBeNull();
+	it("returns the pending transcript to its owner when continuation fails", () => {
+		const { result } = render();
+		expect(result.current.begin(input)).not.toBeNull();
+		expect(result.current.rollback()).toBe(pendingApprovalMessages);
+		expect(result.current.rollback()).toBeNull();
+		expect(result.current.begin(input)).not.toBeNull();
 	});
-
 	it("fences a second submission until the run moves past the decision", () => {
-		const { result, rerender, setMessages } = render();
-		result.current.begin({
-			decision: approval,
-			messages: pendingApprovalMessages,
-		});
-		expect(
-			result.current.begin({
-				decision: approval,
-				messages: pendingApprovalMessages,
-			}),
-		).toBeNull();
-		rerender({ error: undefined, pendingDecision: null });
-		expect(
-			result.current.begin({
-				decision: approval,
-				messages: pendingApprovalMessages,
-			}),
-		).not.toBeNull();
-		expect(setMessages).not.toHaveBeenCalled();
+		const { result, rerender } = render();
+		result.current.begin(input);
+		expect(result.current.begin(input)).toBeNull();
+		rerender({ chatId: "chat-1", pendingDecision: null });
+		expect(result.current.begin(input)).not.toBeNull();
 	});
-
-	it("does not restore a decision the server already accepted", () => {
-		const { result, rerender, setMessages } = render();
-		result.current.begin({
-			decision: approval,
-			messages: pendingApprovalMessages,
-		});
-		rerender({ error: undefined, pendingDecision: null });
-		rerender({ error: new Error("stream broke"), pendingDecision: null });
-		expect(setMessages).not.toHaveBeenCalled();
+	it("does not return a rollback for a decision the server already accepted", () => {
+		const { result, rerender } = render();
+		const submission = result.current.begin(input);
+		rerender({ chatId: "chat-1", pendingDecision: null });
+		expect(result.current.rollback()).toBeNull();
+		expect(submission?.rollback()).toBeNull();
+	});
+	it("does not let a stale request roll back a newer submission", () => {
+		const { result } = render();
+		const old = result.current.begin(input);
+		old?.release();
+		const current = result.current.begin(input);
+		expect(old?.rollback()).toBeNull();
+		expect(current?.rollback()).toBe(pendingApprovalMessages);
+	});
+	it("never restores another chat's pending transcript", () => {
+		const { result, rerender } = render();
+		const old = result.current.begin(input);
+		rerender({ chatId: "chat-2", pendingDecision: approval });
+		expect(result.current.rollback()).toBeNull();
+		expect(old?.rollback()).toBeNull();
+		expect(result.current.begin(input)).not.toBeNull();
 	});
 });

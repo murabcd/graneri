@@ -137,6 +137,11 @@ surfaces. `use-chat-interaction-session.ts` owns request-preparation leases and
 atomic optimistic message commit, rollback, and active-branch replacement. It
 exposes only the selected chat's optimistic messages, and cancellation releases
 only the canceled request's preparation lease;
+[[apps/web/src/hooks/use-chat-human-decision-submission.ts]] owns decision
+submission leases and returns the pending transcript on rollback. The renderer
+chat session owns applying that snapshot to the AI SDK messages after request
+or asynchronous stream failure; accepted or superseded leases cannot restore
+an older transcript.
 `use-renderer-chat-session.ts` composes that state with AI SDK streaming,
 durable queued follow-ups, branch persistence, stop arbitration, and intent-level
 submit, queued-edit, approval, delete, regenerate, retry, and Stop commands.

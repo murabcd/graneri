@@ -31,7 +31,6 @@ export type FlattenedThreadComment<TComment> = {
 export type ThreadView = "all" | "open" | "resolved";
 
 export type CommentsUiState = {
-	view: ThreadView;
 	draftBody: string;
 	replyBody: string;
 	editBody: string;
@@ -52,7 +51,6 @@ export const THREAD_VIEW_OPTIONS: Array<{
 ];
 
 export const INITIAL_COMMENTS_UI_STATE: CommentsUiState = {
-	view: "all",
 	draftBody: "",
 	replyBody: "",
 	editBody: "",
