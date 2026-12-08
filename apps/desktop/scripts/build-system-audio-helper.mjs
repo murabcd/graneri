@@ -141,12 +141,12 @@ await run("cargo", [
 	nativeAecTargetDir,
 ]);
 
-for (const {
+const buildHelper = async ({
 	outputFile,
 	sourceFiles,
 	swiftFlags = [],
 	linkFlags = [],
-} of helpers) {
+}) => {
 	await run("swiftc", [
 		"-O",
 		"-module-cache-path",
@@ -159,4 +159,17 @@ for (const {
 		...linkFlags,
 	]);
 	await chmod(outputFile, 0o755);
+};
+
+// Compile independent outputs in bounded batches without starving the desktop.
+const buildConcurrency = 2;
+for (let index = 0; index < helpers.length; index += buildConcurrency) {
+	const results = await Promise.allSettled(
+		helpers.slice(index, index + buildConcurrency).map(buildHelper),
+	);
+	for (const result of results) {
+		if (result.status === "rejected") {
+			throw result.reason;
+		}
+	}
 }

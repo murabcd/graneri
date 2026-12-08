@@ -236,12 +236,20 @@ and renderer auto-stop tests for meeting/idle state.
 The root [package.json](../package.json) keeps `bun run test` as the full
 workspace and Convex test gate. For local iteration, `bun run test:affected`
 uses Vitest 5.1's `--since-last-run` in the web, shared AI, and Convex suites,
-preserving their runner configuration. The web suite uses one jsdom worker
-to avoid starving UI interaction deadlines under load. The first run records all
+preserving their runner configuration. [[apps/web/vite.config.ts]]
+separates Node server/pure-data tests (`*.test.ts`) from jsdom DOM tests
+(`*.test.tsx`), keeping browser setup in the DOM project. Both projects retain
+file isolation and share a one-worker limit to avoid starving UI interaction
+deadlines under load. The test command must not override their environments.
+The first run records all
 test dependencies; later runs select changed or deleted dependencies, new test files,
 and previously failing tests. [turbo.json](../turbo.json) disables task caching
 for this command because its baseline is local Vitest cache state. Desktop
 Node/Rust/native tests remain separate and must still run for desktop changes.
+The [native helper build](../apps/desktop/scripts/build-system-audio-helper.mjs)
+builds the Rust AEC library before compiling every Swift helper in batches of
+two independent outputs. A failed batch settles before the build rejects, and
+no later batch starts. Tests still execute against the freshly compiled helpers.
 Affected selection uses file modification times and cannot replace full
 verification after branch switches, timestamp restoration, or env changes.
 

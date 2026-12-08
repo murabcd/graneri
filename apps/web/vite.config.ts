@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { HtmlTagDescriptor, Plugin, Rolldown } from "vite";
 import { defineConfig } from "vite";
+import type { TestUserConfig } from "vitest/config";
 import { graneriHostedApiPlugin } from "./server/hosted-api-plugin";
 
 const srcDir = fileURLToPath(new URL("./src", import.meta.url));
@@ -239,7 +240,26 @@ export default defineConfig(() => {
 		test: {
 			// Keep concurrent jsdom suites from starving UI interaction deadlines.
 			maxWorkers: 1,
-			setupFiles: ["./tests/setup.ts"],
-		},
+			isolate: true,
+			projects: [
+				{
+					extends: true,
+					test: {
+						name: "node",
+						include: ["tests/**/*.test.ts"],
+						environment: "node",
+					},
+				},
+				{
+					extends: true,
+					test: {
+						name: "dom",
+						include: ["tests/**/*.test.tsx"],
+						environment: "jsdom",
+						setupFiles: ["./tests/setup.ts"],
+					},
+				},
+			],
+		} satisfies TestUserConfig,
 	};
 });

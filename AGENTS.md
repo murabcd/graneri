@@ -88,7 +88,13 @@ run `bun run test` for the full repository suite. CI also uses the full command.
 After switching branches, restoring files with old timestamps, or changing env
 or other inputs outside the recorded imports, use the full command directly.
 
-Web tests use Vitest with Testing Library and `jsdom`. Name tests `*.test.tsx` and keep them near feature-level behavior, as in `apps/web/tests/chat-page.test.tsx`. Run `bun run test` before opening a PR; for frontend changes, also run `bun run typecheck` and `bun run check`. Desktop changes should pass `bun --filter=desktop run typecheck` and `bun --filter=desktop run check`; native behavior should include targeted tests when practical or a clear manual verification note when it depends on macOS permissions, packaging, or system audio.
+Web tests use Vitest projects with file isolation and one worker. Use
+`*.test.ts` for server and pure-data tests under Node; use `*.test.tsx` for
+DOM-dependent tests under `jsdom` with the shared browser setup and Testing
+Library where appropriate. Keep tests near feature-level behavior, as in
+`apps/web/tests/chat-page.test.tsx`. Do not force a global environment on the
+test command or move DOM assertions into a Node test to improve runtime.
+Run `bun run test` before opening a PR; for frontend changes, also run `bun run typecheck` and `bun run check`. Desktop changes should pass `bun --filter=desktop run typecheck` and `bun --filter=desktop run check`; native behavior should include targeted tests when practical or a clear manual verification note when it depends on macOS permissions, packaging, or system audio.
 
 ## Commit & Pull Request Guidelines
 Recent history follows Conventional Commits: `feat: ...`, `fix: ...`, `docs: ...`. Keep commit subjects imperative and scoped to one change. PRs should include a short summary, linked issue if applicable, verification steps, and screenshots or recordings for visible UI changes. Call out any Convex schema or auth changes explicitly so reviewers can check deployment and environment impact.
