@@ -52,7 +52,30 @@ local when it describes genuinely private implementation state; do not export
 implementation details merely to avoid a local type.
 
 ## Testing Guidelines
-Do not write tests for reversible, low-impact changes that mirror the implementation. If you do choose to verify your work with tests, make sure that the tests are meaningful and necessary to verify implementation.
+Delete low-value tests instead of rewriting them. Remove snapshots, render-only
+smoke tests, copy and class-name checks, mock-call-only assertions, over-mocked
+tests, tests of trivial code, and duplicate coverage of the same path when they
+do not protect a distinct behavior. Do not write tests for reversible, low-impact
+changes that merely mirror the implementation.
+
+For every retained or added test, name the specific bug it would catch. Use a
+scenario and observable failure in the test name or its audit rationale; if no
+specific bug can be named, delete the test. A callback assertion is useful only
+when it verifies a meaningful boundary effect, such as preventing duplicate
+writes, enforcing authorization, or releasing a resource. Preserve coverage of
+data integrity, permissions, session restarts, reconnects, and partial streams.
+Do not delete a valuable regression test merely because it fails.
+
+For test-suite cleanups, report before/after executed test counts and wall-clock
+runtime using the same commands and environment, with Turbo task caching
+bypassed (`TURBO_FORCE=true bun run test`). Report failures and skips explicitly.
+Include independently run suites, such as the artifact-worker Python tests, as
+separate measurements; do not present cached task output as a measured run.
+
+For React changes, require a full React Doctor scan of every React workspace
+with a score of 100/100, zero diagnostics, and no skipped checks. Ignore inline
+suppression comments during the scan. Do not suppress rules, exclude files, or
+reduce scan scope to obtain a passing score.
 
 Run tests appropriate to the change and complete required checks. Once those pass, broaden or repeat testing only when new changes, failures, or unresolved concerns justify it; otherwise, continue toward completing the task.
 

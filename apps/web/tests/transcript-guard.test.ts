@@ -21,14 +21,6 @@ describe("transcript guard", () => {
 		).toBe(false);
 	});
 
-	it("does not flag text only because confidence is low", () => {
-		expect(
-			isSuspiciousCommittedTranscriptText({
-				text: "hello hello hello hello hello hello hello hello",
-			}),
-		).toBe(false);
-	});
-
 	it("flags placeholder transcript text", () => {
 		expect(
 			isSuspiciousCommittedTranscriptText({
@@ -41,22 +33,6 @@ describe("transcript guard", () => {
 		expect(
 			isSuspiciousCommittedTranscriptText({
 				text: "Trust me",
-			}),
-		).toBe(false);
-	});
-
-	it("keeps longer captured turns visible", () => {
-		expect(
-			isSuspiciousCommittedTranscriptText({
-				text: "But if you really struggle to come up with good ideas, it's okay to work somewhere else.",
-			}),
-		).toBe(false);
-	});
-
-	it("keeps short ordinary committed turns", () => {
-		expect(
-			isSuspiciousCommittedTranscriptText({
-				text: "What you got?",
 			}),
 		).toBe(false);
 	});

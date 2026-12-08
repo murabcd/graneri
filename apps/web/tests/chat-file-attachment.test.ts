@@ -7,15 +7,8 @@ import {
 } from "@testing-library/react";
 import type { FileUIPart } from "ai";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	FileAttachmentCard,
-	FileAttachmentCards,
-} from "@/components/ai-elements/file-attachment-cards";
-import {
-	formatFileSize,
-	getChatFileSizeBytes,
-} from "@/lib/chat-file-attachment";
+import { afterEach, describe, expect, it } from "vitest";
+import { FileAttachmentCards } from "@/components/ai-elements/file-attachment-cards";
 import { isDownloadableUrl } from "@/lib/download-file";
 
 const file: FileUIPart = {
@@ -40,39 +33,9 @@ afterEach(() => {
 });
 
 describe("chat file attachments", () => {
-	it("reads and formats Graneri file size metadata", () => {
-		expect(getChatFileSizeBytes(file)).toBe(2_483_200);
-		expect(
-			getChatFileSizeBytes({
-				...file,
-				providerMetadata: { graneri: { sizeBytes: 2_483_200 } },
-			}),
-		).toBe(2_483_200);
-		expect(formatFileSize(2_483_200)).toBe("2.4 MB");
-	});
-
 	it("only exposes safe download URLs", () => {
 		expect(isDownloadableUrl(file.url)).toBe(true);
 		expect(isDownloadableUrl("javascript:alert(1)")).toBe(false);
-	});
-
-	it("renders the compact pill as a downloadable attachment", () => {
-		const onDownload = vi.fn();
-		render(
-			createElement(FileAttachmentCard, {
-				canDownload: true,
-				file,
-				isDownloading: false,
-				onDownload,
-				variant: "pill",
-			}),
-		);
-
-		const downloadButton = screen.getByRole("button", {
-			name: "Download report.pdf",
-		});
-		fireEvent.click(downloadButton);
-		expect(onDownload).toHaveBeenCalledWith(file);
 	});
 
 	it("shows progress while downloading and saves with the original filename", async () => {

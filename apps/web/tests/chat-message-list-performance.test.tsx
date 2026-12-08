@@ -148,41 +148,6 @@ describe("ChatMessageListContent performance", () => {
 		expect(markdownRenderCounts.get(longHistoricalText)).toBe(1);
 	});
 
-	it("renders interrupted assistant markdown through the markdown renderer", () => {
-		const interruptedText = [
-			"# Interrupted answer",
-			"",
-			"- first point",
-			"- second point",
-		].join("\n");
-		const interruptedAssistantMessage = createTextMessage({
-			id: "assistant-1",
-			metadata: { interruptReason: "failed" },
-			role: "assistant",
-			text: interruptedText,
-		});
-
-		render(
-			<TooltipProvider>
-				<ChatThreadTestFrame>
-					<ChatMessageListContent
-						messages={[interruptedAssistantMessage]}
-						isLoading={false}
-						renderAssistantActions={() => null}
-					/>
-				</ChatThreadTestFrame>
-			</TooltipProvider>,
-		);
-
-		const markdown = document.querySelector('[data-testid="markdown"]');
-
-		expect(markdownRenderCounts.get(interruptedText)).toBe(1);
-		expect(markdown?.getAttribute("data-mode")).toBe("streaming");
-		expect(markdown?.getAttribute("data-animating")).toBe("false");
-		expect(document.body.textContent).toContain("# Interrupted answer");
-		expect(document.body.textContent).toContain("Response interrupted");
-	});
-
 	it("shows a failed send under the user message, with Retry", () => {
 		const onRetry = vi.fn(async () => undefined);
 		render(

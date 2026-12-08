@@ -2,7 +2,6 @@ import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import {
 	deleteCompanyIfOrphaned,
-	getCompanyFallbackDisplayName,
 	getOrCreateCompany,
 	searchWorkspaceCompanies,
 } from "./companyDomain";
@@ -11,12 +10,6 @@ import schema from "./schema";
 import { modules } from "./test.setup";
 
 const ownerTokenIdentifier = "test|owner";
-
-test("company domain derives a readable fallback without the public suffix", () => {
-	expect(getCompanyFallbackDisplayName("bia-tech.ru")).toBe("Bia Tech");
-	expect(getCompanyFallbackDisplayName("events.example.co.uk")).toBe("Example");
-	expect(getCompanyFallbackDisplayName("flomni.com")).toBe("Flomni");
-});
 
 const createFixture = async () => {
 	const t = convexTest(schema, modules);

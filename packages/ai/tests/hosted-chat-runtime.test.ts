@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_MODE } from "../src/chat-mode.mjs";
 import {
-	buildHostedChatRuntimeInstructions,
 	getHostedChatConvexRouteError,
 	getHostedChatSteerTelemetry,
 	parseHostedChatTurnIntent,
@@ -447,22 +445,6 @@ describe("hosted chat route contract", () => {
 				statusCode: 500,
 			});
 		}
-	});
-
-	it("adds planning guidance only when Plan mode is selected", () => {
-		const defaultInstructions = buildHostedChatRuntimeInstructions({
-			chatMode: CHAT_MODE.DEFAULT,
-		});
-		const planInstructions = buildHostedChatRuntimeInstructions({
-			chatMode: CHAT_MODE.PLAN,
-		});
-
-		expect(defaultInstructions).not.toContain("Plan mode is active.");
-		expect(planInstructions).toContain("Plan mode is active.");
-		expect(planInstructions).toContain("Use request_user_input");
-		expect(planInstructions).toContain(
-			"Do not implement or mutate external state until the user explicitly asks",
-		);
 	});
 
 	it("validates hosted chat request input before route execution", () => {

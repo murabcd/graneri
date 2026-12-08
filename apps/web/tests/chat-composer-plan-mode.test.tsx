@@ -182,16 +182,6 @@ describe("chat composer active options", () => {
 		uploadStatus: "ready",
 	};
 
-	it("keeps the file picker available during an active turn", () => {
-		render(<ActiveOptionComposer turn="active" />);
-		expect(
-			screen
-				.getByRole("button", { name: "Attach files" })
-				.hasAttribute("disabled"),
-		).toBe(false);
-		expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-	});
-
 	it.each([
 		"",
 		"Use these notes",

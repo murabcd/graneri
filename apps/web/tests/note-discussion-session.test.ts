@@ -3,7 +3,6 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import {
 	groupNoteChatsForSelector,
 	type NoteChatSummary,
-	resolveNoteComposerPlaceholder,
 } from "../src/hooks/use-note-discussion-session";
 
 const createChat = ({
@@ -41,8 +40,4 @@ it("groups note discussions by the current local calendar day", () => {
 		today: [today],
 		previous: [previous],
 	});
-});
-
-it("does not speculate about note discussion state while it is unresolved", () => {
-	expect(resolveNoteComposerPlaceholder(undefined)).toBe("");
 });

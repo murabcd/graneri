@@ -245,5 +245,16 @@ Node/Rust/native tests remain separate and must still run for desktop changes.
 Affected selection uses file modification times and cannot replace full
 verification after branch switches, timestamp restoration, or env changes.
 
+Tests must protect a named, distinct regression rather than snapshots, static
+copy or classes, smoke rendering, trivial projections, or mocked delegation.
+Delete low-value cases instead of rewriting them; retain meaningful boundary
+effects and failure/recovery coverage. [AGENTS.md](../AGENTS.md) owns the test
+value policy. Suite cleanups compare executed counts and wall-clock runtime
+with the same uncached command (`TURBO_FORCE=true bun run test`), disclose
+failures/skips, and measure independent suites separately.
+React changes also require a full React Doctor scan of every React workspace:
+100/100, zero diagnostics, no skipped checks, and inline suppressions ignored.
+Do not attain the score through exclusions, rule suppressions, or reduced scope.
+
 Repeated architecture failures should become scripts, lint rules,
 package-boundary checks, or tests instead of more prose.

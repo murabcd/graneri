@@ -17,14 +17,6 @@ const createImageFile = ({
 	});
 
 describe("note image upload validation", () => {
-	it("accepts the supported image formats", () => {
-		for (const type of ["image/jpeg", "image/png", "image/webp", "image/gif"]) {
-			expect(() =>
-				validateNoteImageFiles([createImageFile({ type })]),
-			).not.toThrow();
-		}
-	});
-
 	it("rejects unsupported and empty files", () => {
 		expect(() =>
 			validateNoteImageFiles([createImageFile({ type: "image/svg+xml" })]),

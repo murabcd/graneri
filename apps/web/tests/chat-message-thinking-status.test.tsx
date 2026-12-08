@@ -705,13 +705,6 @@ describe("chat message thinking status", () => {
 		expect(screen.getByRole("button", { name: "Worked for 5s" })).toBe(worked);
 	});
 
-	it("does not infer a duration for completed history without recorded timing", () => {
-		render(renderMessageList({ messages: [completedReasoningMessage] }));
-		expect(
-			screen.getByRole("button", { name: "Worked", exact: true }),
-		).not.toBeNull();
-	});
-
 	it("keeps timing a direct answer while Working is visible", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000);

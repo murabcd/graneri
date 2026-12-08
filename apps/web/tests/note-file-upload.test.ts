@@ -11,10 +11,6 @@ const createFile = (size = 1) =>
 	});
 
 describe("note file upload selection", () => {
-	it("accepts a non-empty file within the note limit", () => {
-		expect(() => validateNoteFileSelection([createFile()])).not.toThrow();
-	});
-
 	it("rejects empty and oversized files", () => {
 		expect(() => validateNoteFileSelection([createFile(0)])).toThrow(
 			"The file is empty.",

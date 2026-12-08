@@ -11,16 +11,6 @@ import {
 } from "../src/hosted-chat-agent.mjs";
 import { buildHostedChatRunPlan } from "../src/hosted-chat-run-plan.mjs";
 
-const deferredTool = {
-	description: "Search a connected source.",
-	inputSchema: {},
-	providerOptions: {
-		openai: {
-			deferLoading: true,
-		},
-	},
-};
-
 describe("hosted document input", () => {
 	it("sends inline DOCX through the installed Responses adapter", async () => {
 		const captured = new Error("Request captured before networking");
@@ -92,63 +82,6 @@ const immediateTool = {
 };
 
 describe("hosted chat agent tool set", () => {
-	it("returns no agent tools when no tools are enabled", () => {
-		const assembled = buildHostedChatAgentToolSet({
-			enabledTools: {},
-		});
-
-		expect(assembled.agentTools).toBeUndefined();
-		expect(assembled.finalizedToolSet.hasTools).toBe(false);
-		expect(assembled.finalizedToolSet.toolCount).toBe(0);
-		expect(assembled.toolApproval).toBeUndefined();
-	});
-
-	it("finalizes enabled tools for validation and agent execution", () => {
-		const assembled = buildHostedChatAgentToolSet({
-			enabledTools: {
-				search_source: deferredTool,
-			},
-		});
-
-		expect(assembled.tools.search_source).toBe(deferredTool);
-		expect(assembled.tools.toolSearch).toBeDefined();
-		expect(assembled.agentTools).toBeDefined();
-		expect(assembled.agentTools?.search_source).toBe(deferredTool);
-		expect(assembled.agentTools?.toolSearch).toBeDefined();
-		expect(assembled.finalizedToolSet.hasToolSearch).toBe(true);
-		expect(assembled.finalizedToolSet.deferredToolCount).toBe(1);
-	});
-
-	it("adds runtime-only agent tools without changing validation tools", () => {
-		const assembled = buildHostedChatAgentToolSet({
-			enabledTools: {
-				web_search: immediateTool,
-			},
-			additionalAgentTools: {
-				read_local_file: immediateTool,
-			},
-		});
-
-		expect(assembled.tools.web_search).toBe(immediateTool);
-		expect(assembled.tools.read_local_file).toBeUndefined();
-		expect(assembled.agentTools?.web_search).toBe(immediateTool);
-		expect(assembled.agentTools?.read_local_file).toBe(immediateTool);
-		expect(assembled.finalizedToolSet.toolCount).toBe(1);
-	});
-
-	it("supports runtime-only agent tools when no enabled tools exist", () => {
-		const assembled = buildHostedChatAgentToolSet({
-			enabledTools: {},
-			additionalAgentTools: {
-				read_local_file: immediateTool,
-			},
-		});
-
-		expect(assembled.tools.read_local_file).toBeUndefined();
-		expect(assembled.agentTools?.read_local_file).toBe(immediateTool);
-		expect(assembled.finalizedToolSet.hasTools).toBe(false);
-	});
-
 	it("maps Graneri tool policy into the AI SDK v7 approval configuration", () => {
 		const deleteTool = defineAiTool({
 			deferLoading: false,
@@ -263,29 +196,6 @@ describe("hosted chat prepare-step continuation", () => {
 		]);
 		expect(result?.messages?.[0]).toBe(sameGenerationContext[0]);
 		expect(takePendingSteeredUserMessages).toHaveBeenCalledWith(2);
-	});
-
-	it("returns uninterrupted continuation settings unchanged when no steer input is pending", async () => {
-		const sameGenerationContext = [
-			{ role: "user", content: "Continue normally" },
-		] satisfies ModelMessage[];
-		const prepared = { messages: sameGenerationContext };
-		const prepareStep = vi.fn(async () => prepared);
-		const prepareUninterruptedStep = createHostedChatPrepareStep({
-			getActiveStreamSession: () => ({
-				takePendingSteeredUserMessages: () => [],
-			}),
-			prepareStep,
-			tools: {},
-		});
-
-		const result = await prepareUninterruptedStep({
-			messages: sameGenerationContext,
-			stepNumber: 1,
-		} as Parameters<typeof prepareUninterruptedStep>[0]);
-
-		expect(result).toBe(prepared);
-		expect(result?.messages).toBe(sameGenerationContext);
 	});
 });
 

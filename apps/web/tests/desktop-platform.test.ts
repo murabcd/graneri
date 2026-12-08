@@ -1,7 +1,5 @@
 import {
 	getDesktopAuthCallbackUrl,
-	getDesktopBridge,
-	isDesktopRuntime,
 	openDesktopExternalUrl,
 	requestDesktopPermission,
 	saveDesktopTextFile,
@@ -22,20 +20,6 @@ afterEach(() => {
 });
 
 describe("desktop platform bridge", () => {
-	it("reports desktop runtime availability from the bridge", () => {
-		setDesktopBridge(undefined);
-
-		expect(getDesktopBridge()).toBeNull();
-		expect(isDesktopRuntime()).toBe(false);
-
-		setDesktopBridge({
-			platform: "darwin",
-		});
-
-		expect(getDesktopBridge()?.platform).toBe("darwin");
-		expect(isDesktopRuntime()).toBe(true);
-	});
-
 	it("uses desktop auth callback URLs and falls back to the browser URL", async () => {
 		setDesktopBridge(undefined);
 

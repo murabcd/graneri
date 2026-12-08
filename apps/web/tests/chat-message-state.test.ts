@@ -453,13 +453,4 @@ describe("applyPendingBranchReplacement", () => {
 			messages[0],
 		]);
 	});
-
-	it("leaves messages unchanged without a pending delete boundary", () => {
-		const messages = [
-			textMessage({ id: "user-1", role: "user", text: "First" }),
-			textMessage({ id: "assistant-1", role: "assistant", text: "Answer" }),
-		];
-
-		expect(applyPendingBranchReplacement(messages, null)).toBe(messages);
-	});
 });

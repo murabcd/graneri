@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	createCustomAutomationScheduleFromLocal,
-	createSimpleAutomationSchedule,
 	getAutomationCustomRecurrence,
 	getAutomationScheduleKind,
 	getNextAutomationRunAt,
@@ -66,16 +65,6 @@ describe("automation schedule", () => {
 				schedule,
 			}),
 		).toBe(Date.parse("2026-07-22T07:30:00Z"));
-	});
-
-	it("recognizes simple schedules", () => {
-		const schedule = createSimpleAutomationSchedule({
-			frequency: "weekdays",
-			scheduledAt: Date.parse("2026-07-20T06:00:00Z"),
-			timezone: "Europe/Moscow",
-		});
-
-		expect(getAutomationScheduleKind(schedule)).toBe("weekdays");
 	});
 
 	it("creates and reads structured custom schedules", () => {

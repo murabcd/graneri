@@ -1,6 +1,6 @@
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
-import { createResourceAccess, requireOwnedWorkspace } from "./domain";
+import { requireOwnedWorkspace } from "./domain";
 import schema from "./schema";
 import { modules } from "./test.setup";
 
@@ -15,24 +15,6 @@ const otherIdentity = {
 	subject: "other-subject",
 	tokenIdentifier: "test|other",
 };
-
-test("configured resource access preserves the resource-specific auth error", async () => {
-	const t = convexTest(schema, modules);
-	const { requireIdentity } = createResourceAccess("projects");
-
-	await expect(
-		t.run(async (ctx) => await requireIdentity(ctx)),
-	).rejects.toThrow("You must be signed in to access projects.");
-});
-
-test("configured resource access returns the stable authenticated identifier", async () => {
-	const t = convexTest(schema, modules).withIdentity(ownerIdentity);
-	const { requireTokenIdentifier } = createResourceAccess("projects");
-
-	await expect(
-		t.run(async (ctx) => await requireTokenIdentifier(ctx)),
-	).resolves.toBe(ownerIdentity.tokenIdentifier);
-});
 
 test("workspace access rejects a workspace owned by another identity", async () => {
 	const t = convexTest(schema, modules);

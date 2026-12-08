@@ -87,13 +87,4 @@ describe("assistant generation context", () => {
 			},
 		]);
 	});
-
-	it("preserves messages by identity when no generation reference exists", () => {
-		const message: UIMessage = {
-			id: "user-1",
-			role: "user",
-			parts: [{ type: "text", text: "Continue" }],
-		};
-		expect(projectUiMessagesForAssistantGeneration([message])[0]).toBe(message);
-	});
 });

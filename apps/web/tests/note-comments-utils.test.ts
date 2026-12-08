@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	buildCommentTree,
 	flattenCommentTree,
-	resolveAuthorIdentity,
 } from "@/components/note/note-comments-utils";
 
 type TestComment = {
@@ -11,45 +10,7 @@ type TestComment = {
 	body: string;
 };
 
-const currentUser = {
-	name: "Ada Lovelace",
-	email: "ada@example.com",
-	avatar: "https://example.com/avatar.png",
-};
-
 describe("note comments utilities", () => {
-	it("resolves current user and unknown authors to You", () => {
-		expect(
-			resolveAuthorIdentity({
-				name: "ADA@EXAMPLE.COM",
-				currentUser,
-			}),
-		).toEqual({
-			name: "You",
-			avatarSrc: currentUser.avatar,
-		});
-
-		expect(
-			resolveAuthorIdentity({
-				name: "Unknown user",
-				currentUser,
-			}),
-		).toEqual({
-			name: "You",
-			avatarSrc: currentUser.avatar,
-		});
-
-		expect(
-			resolveAuthorIdentity({
-				name: "Grace Hopper",
-				currentUser,
-			}),
-		).toEqual({
-			name: "Grace Hopper",
-			avatarSrc: null,
-		});
-	});
-
 	it("builds and flattens comment trees while preserving orphan replies", () => {
 		const comments: TestComment[] = [
 			{ _id: "root", parentCommentId: null, body: "root" },

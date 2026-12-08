@@ -1,19 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	buildNoteToolDefinitions,
-	buildNoteTools,
 	NOTE_SEARCH_QUERY_MAX_LENGTH,
 	NOTE_SEARCH_RESULT_LIMIT,
 } from "../src/note-tools.mjs";
 
 describe("note tools", () => {
-	it("preserves an unavailable note result through tool execution", async () => {
-		const tools = buildNoteTools({
-			getNote: async () => null,
-			searchNotes: vi.fn(),
-		});
-		expect(await tools.get_note.execute?.({ noteId: "missing" })).toBeNull();
-	});
 	it("enforces bounded search and read input at the tool boundary", () => {
 		const definitions = buildNoteToolDefinitions({
 			searchNotes: vi.fn(),

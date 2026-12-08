@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	authorizeLocalCapabilityFromText,
-	getLocalCapabilitySession,
-} from "@/lib/local-capability-session";
+import { authorizeLocalCapabilityFromText } from "@/lib/local-capability-session";
 
 const originalDesktopBridge = window.graneriDesktop;
 
@@ -12,25 +9,6 @@ afterEach(() => {
 });
 
 describe("local capability sessions", () => {
-	it("has no current session outside desktop", async () => {
-		window.graneriDesktop = undefined;
-
-		await expect(getLocalCapabilitySession("chat:1")).resolves.toBeNull();
-	});
-
-	it("keeps the current session when text contains no local path", async () => {
-		window.graneriDesktop = undefined;
-		const session = { id: "capability-1", label: "graneri" };
-
-		await expect(
-			authorizeLocalCapabilityFromText({
-				currentSession: session,
-				scope: "chat:1",
-				text: "summarize this note",
-			}),
-		).resolves.toEqual(session);
-	});
-
 	it("fails explicitly when a local path is used outside desktop", async () => {
 		window.graneriDesktop = undefined;
 

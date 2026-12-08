@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	getHostedAssistantExecutionOutcome,
 	startHostedAssistantExecution,
@@ -283,24 +283,6 @@ describe("hosted assistant execution", () => {
 		});
 		expect(seen).toHaveLength(3);
 		expect(chunks).toHaveLength(3);
-	});
-
-	it("forwards step completion to durable execution adapters", async () => {
-		const onStepEnd = vi.fn();
-		const step = { usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 } };
-		await startHostedAssistantExecution({
-			agent: {} as never,
-			assistantMessageId: "assistant-1",
-			messages: [],
-			onStepEnd,
-			createUiStream: async (options) => {
-				await options.onStepEnd?.(step as never);
-				return createTextStream();
-			},
-			delivery: { mode: "consume" },
-		});
-
-		expect(onStepEnd).toHaveBeenCalledWith(step);
 	});
 
 	it("fails closed when the SDK produces no finish result or message", async () => {

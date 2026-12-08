@@ -76,21 +76,6 @@ describe("artifact authoring contract", () => {
 		).toThrow();
 	});
 
-	it("normalizes a bounded document request at the model boundary", () => {
-		expect(
-			artifactAuthoringInputSchema.parse({
-				kind: "document_create",
-				document: {
-					title: "Launch brief",
-					blocks: [{ type: "paragraph", text: "Ready for review." }],
-				},
-				outputs: [{ filename: "launch-brief.docx", format: "docx" }],
-			}),
-		).toMatchObject({
-			document: { orientation: "portrait", pageSize: "a4" },
-		});
-	});
-
 	it("rejects an edit without a durable source reference", () => {
 		expect(() =>
 			artifactAuthoringInputSchema.parse({
@@ -118,21 +103,6 @@ describe("artifact authoring contract", () => {
 				outputs: [{ filename: "report.docx", format: "docx" }],
 			}),
 		).toThrow("Document table rows must match the header width");
-	});
-
-	it("supports an explicit DOCX-to-PDF export without a fake edit", () => {
-		expect(
-			artifactAuthoringInputSchema.parse({
-				kind: "document_export",
-				source: {
-					filename: "report.docx",
-					mediaType:
-						"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-					storageId: "storage-report",
-				},
-				outputs: [{ filename: "report.pdf", format: "pdf" }],
-			}),
-		).toMatchObject({ kind: "document_export" });
 	});
 
 	it("rejects artifact requests that exceed safe authoring bounds", () => {

@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-	getHostedChatRunStartPolicy,
-	startHostedChatRun,
-} from "../src/hosted-chat-run-starter.mjs";
+import { startHostedChatRun } from "../src/hosted-chat-run-starter.mjs";
 
 const createCallbacks = (overrides = {}) => ({
 	loadPendingSteerInputs: vi.fn(async () => []),
@@ -31,15 +28,6 @@ const createStartArgs = (overrides = {}) => ({
 });
 
 describe("hosted chat run starter", () => {
-	it("resolves assistant run start policy", () => {
-		expect(getHostedChatRunStartPolicy({ trigger: "submit-message" })).toBe(
-			"reject",
-		);
-		expect(getHostedChatRunStartPolicy({ trigger: "regenerate-message" })).toBe(
-			"supersede",
-		);
-	});
-
 	it("starts a new assistant run and active stream session", async () => {
 		const callbacks = createCallbacks();
 

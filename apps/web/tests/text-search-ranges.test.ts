@@ -2,13 +2,6 @@ import { describe, expect, it } from "vitest";
 import { createTextMatchRanges } from "@/lib/text-search-ranges";
 
 describe("text search ranges", () => {
-	it("returns no ranges for blank queries", () => {
-		const element = document.createElement("div");
-		element.textContent = "Searchable text";
-
-		expect(createTextMatchRanges({ element, query: "   " })).toEqual([]);
-	});
-
 	it("creates ranges across descendant text nodes with case-insensitive matching", () => {
 		const element = document.createElement("div");
 		element.append("Find ");

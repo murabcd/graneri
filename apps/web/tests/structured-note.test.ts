@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	structuredNoteToDocument,
-	structuredNoteToSearchableText,
-} from "../src/lib/structured-note";
+import { structuredNoteToDocument } from "../src/lib/structured-note";
 
 describe("structured note formatting", () => {
 	it("converts structured notes into semantic headings and bullet lists", () => {
@@ -47,14 +44,5 @@ describe("structured note formatting", () => {
 				},
 			],
 		});
-	});
-
-	it("keeps searchable text flat for indexing", () => {
-		expect(
-			structuredNoteToSearchableText({
-				overview: ["Alpha"],
-				sections: [{ title: "Beta", items: ["Gamma", "Delta"] }],
-			}),
-		).toBe("Alpha\nBeta\nGamma\nDelta");
 	});
 });

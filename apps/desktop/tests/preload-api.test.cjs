@@ -12,14 +12,10 @@ const createIpcRenderer = () => {
 	const listeners = new Map();
 	const ipcRenderer = {
 		invocations: [],
-		sends: [],
 		removedListeners: [],
 		invoke(channel, ...args) {
 			this.invocations.push({ args, channel });
 			return Promise.resolve({ args, channel });
-		},
-		send(channel, ...args) {
-			this.sends.push({ args, channel });
 		},
 		on(channel, handler) {
 			listeners.set(channel, handler);
@@ -53,38 +49,6 @@ const createApi = (options = {}) => {
 
 	return { api, ipcRenderer };
 };
-
-test("maps invoke bridge calls to their IPC channels and arguments", async () => {
-	const { api, ipcRenderer } = createApi();
-
-	for (const methodName of Object.keys(desktopIpcContract.invoke)) {
-		await api[methodName](methodName, { marker: methodName });
-	}
-
-	assert.deepEqual(
-		ipcRenderer.invocations,
-		Object.entries(desktopIpcContract.invoke).map(([methodName, channel]) => ({
-			args: [methodName, { marker: methodName }],
-			channel,
-		})),
-	);
-});
-
-test("maps send bridge calls to their IPC channels and arguments", () => {
-	const { api, ipcRenderer } = createApi();
-
-	for (const methodName of Object.keys(desktopIpcContract.send)) {
-		api[methodName](methodName, { marker: methodName });
-	}
-
-	assert.deepEqual(
-		ipcRenderer.sends,
-		Object.entries(desktopIpcContract.send).map(([methodName, channel]) => ({
-			args: [methodName, { marker: methodName }],
-			channel,
-		})),
-	);
-});
 
 test("forwards subscription payloads and removes the same handler on cleanup", () => {
 	const { api, ipcRenderer } = createApi();

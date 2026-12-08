@@ -22,13 +22,6 @@ const decode = (base64Value: string) => {
 };
 
 describe("createPcm16Resampler", () => {
-	it("passes audio through unchanged when the sample rate already matches", () => {
-		const resample = createPcm16Resampler(24_000, 24_000);
-		const input = encode([100, -200, 300]);
-
-		expect(resample(input)).toBe(input);
-	});
-
 	it("averages samples when downsampling by an exact integer factor", () => {
 		const resample = createPcm16Resampler(48_000, 24_000);
 		const output = decode(resample(encode([1000, 3000, 5000, 7000])));

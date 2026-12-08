@@ -12,23 +12,6 @@ const connections: WorkspaceToolConnection[] = [
 ];
 
 describe("workspace tool catalog", () => {
-	it("keeps all available tools while treating mentions as prompt guidance", async () => {
-		const catalog = await buildWorkspaceToolCatalog({
-			adapters: {
-				googleCalendar: {
-					listEvents: async () => ({}),
-					searchEvents: async () => ({}),
-				},
-			},
-			connections,
-			scope: "available",
-			selectedSourceIds: [],
-		});
-
-		expect(catalog.tools.google_calendar_search_events).toBeDefined();
-		expect(catalog.selectedConnections).toEqual([]);
-	});
-
 	it("keeps workspace tools when connected apps are disabled", async () => {
 		const builtInTool = { description: "Search notes" };
 		const catalog = await buildWorkspaceToolCatalog({

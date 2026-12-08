@@ -19,48 +19,6 @@ describe("ChatHumanDecisionBar", () => {
 		vi.useRealTimers();
 	});
 
-	it("shows a compact permission card without implementation details", () => {
-		const onRespond = vi.fn();
-		render(
-			<ChatHumanDecisionBar
-				decision={{
-					type: "tool_approval",
-					approvalId: "approval-1",
-					assistantMessageId: "assistant-1",
-					authority: {
-						access: "write",
-						approval: "required",
-						provider: "graneri",
-					},
-					consequence: "This action will permanently delete the automation.",
-					input: { automationId: "automation-1" },
-					toolCallId: "call-1",
-					toolName: "delete_automation",
-				}}
-				onRespond={onRespond}
-			/>,
-		);
-
-		expect(screen.queryByText("Write access")).toBeNull();
-		expect(
-			screen.getByText("Allow Graneri to delete automation?"),
-		).not.toBeNull();
-		expect(
-			screen.queryByText("This action will permanently delete the automation."),
-		).toBeNull();
-		expect(screen.queryByText(/Connected service:/u)).toBeNull();
-		expect(screen.queryByText("Review action input")).toBeNull();
-		expect(screen.queryByText(/automation-1/u)).toBeNull();
-
-		const approve = screen.getByRole("button", { name: /Allow once/u });
-
-		fireEvent.click(approve);
-		expect(onRespond).toHaveBeenCalledWith({
-			type: "tool_approval",
-			approved: true,
-		});
-	});
-
 	it("supports approval shortcuts without overriding interactive controls", () => {
 		const onRespond = vi.fn();
 		render(

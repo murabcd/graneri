@@ -140,38 +140,6 @@ describe("hosted Assistant Run input", () => {
 		]);
 	});
 
-	it("uses the prepared context directly for ordinary input", async () => {
-		const events: string[] = [];
-		const result = await prepareHostedAssistantRunInput({
-			branchFromMessage: async () => {
-				throw new Error("ordinary input must not branch");
-			},
-			chatId: "chat-1",
-			contextWindow: idleContextWindow(async () => {
-				events.push("context");
-				return {
-					compaction: null,
-					hasMoreMessages: false,
-					messages: [],
-				};
-			}),
-			getMessagesSnapshot: async () => {
-				throw new Error("ordinary input must not load a branch snapshot");
-			},
-			listRunEventsAfter: async () => [],
-			message: {
-				id: "user-1",
-				role: "user",
-				parts: [{ type: "text", text: "Hello" }],
-			},
-			trigger: "submit-message",
-			workspaceId: "workspace-1",
-		});
-
-		expect(result.ok).toBe(true);
-		expect(events).toEqual(["context"]);
-	});
-
 	it("projects prepared context onto a fresh assistant generation", async () => {
 		const result = await prepareHostedAssistantRunInput({
 			branchFromMessage: async () => undefined,

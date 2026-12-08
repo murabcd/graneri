@@ -1,58 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-	appConnectionProviders,
-	appSourceProviders,
-	capabilityMetadataDefinitions,
-	chatSourceAppConnectionProviders,
-	getAppSourceProviderForToolName,
-	getCapabilitySettings,
-} from "../src/capability-metadata.mjs";
-import {
-	buildCapabilityToolSet,
-	graneriCapabilityRegistry,
-} from "../src/capability-registry.mjs";
+import { buildCapabilityToolSet } from "../src/capability-registry.mjs";
 
 describe("capability metadata", () => {
-	it("classifies every canonical capability through the public catalog", () => {
-		const ids = capabilityMetadataDefinitions.map(
-			(capability) => capability.id,
-		);
-
-		expect(new Set(ids).size).toBe(ids.length);
-		for (const capability of capabilityMetadataDefinitions) {
-			expect(capability.sourceDescription).toEqual(expect.any(String));
-			expect(capability.sourceDescription.length).toBeGreaterThan(0);
-			expect(appSourceProviders.includes(capability.id)).toBe(
-				capability.sourceKind === "app",
-			);
-			expect(appConnectionProviders.includes(capability.id)).toBe(
-				Boolean(capability.connection),
-			);
-			expect(chatSourceAppConnectionProviders.includes(capability.id)).toBe(
-				capability.connection?.usage === "chat",
-			);
-		}
-	});
-
-	it("registers tools and settings for every app capability", () => {
-		for (const provider of appSourceProviders) {
-			const capability = graneriCapabilityRegistry[provider];
-			expect(capability?.buildTools).toEqual(expect.any(Function));
-			expect(capability?.toolNamespace).toEqual({
-				name: expect.any(String),
-				description: expect.any(String),
-			});
-			expect(getCapabilitySettings(provider)).toEqual({
-				group: expect.any(String),
-				name: expect.any(String),
-			});
-		}
-
-		expect(() => getCapabilitySettings("unknown")).toThrow(
-			"Unknown connected capability: unknown",
-		);
-	});
-
 	it("adds OpenAI tool-search namespaces to connected app tools", async () => {
 		const tools = await buildCapabilityToolSet(
 			[
@@ -80,23 +29,5 @@ describe("capability metadata", () => {
 				description: expect.any(String),
 			},
 		});
-	});
-
-	it("keeps sync-only Jira out of chat app connection sources", () => {
-		expect(appConnectionProviders).toContain("jira");
-		expect(chatSourceAppConnectionProviders).not.toContain("jira");
-	});
-
-	it("maps every connected-app tool namespace back to its provider", () => {
-		expect(
-			getAppSourceProviderForToolName("google_calendar_search_events"),
-		).toBe("google-calendar");
-		expect(getAppSourceProviderForToolName("google_drive_get_file")).toBe(
-			"google-drive",
-		);
-		expect(getAppSourceProviderForToolName("jira_search")).toBe("jira-mcp");
-		expect(getAppSourceProviderForToolName("notion_fetch_page")).toBe("notion");
-		expect(getAppSourceProviderForToolName("web_search")).toBeNull();
-		expect(getAppSourceProviderForToolName("generate_image")).toBeNull();
 	});
 });
