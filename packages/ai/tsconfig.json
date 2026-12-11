@@ -14,5 +14,5 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.tsbuildinfo",
     "types": ["node"]
   },
-  "include": ["src/**/*.d.mts"]
+  "include": ["src/**/*.d.mts", "tests/*.tear.ts"]
 }

@@ -16,3 +16,4 @@ This graph is the canonical source for Graneri's architecture, module interfaces
 - [[transcription]] — dictation, realtime transcription, and meeting capture
 - [[desktop-runtime]] — Electron-owned lifecycle and local runtime
 - [[release]] — hosted configuration, packaging, and verification
+- [[testing]] — sequence models, reproducible findings, and test ownership

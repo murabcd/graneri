@@ -11,8 +11,9 @@
     "check": "bun run check:artifact-skills && bun run check:artifact-schema && biome check src tests scripts package.json tsconfig.json",
     "check:fix": "biome check --write src tests scripts package.json tsconfig.json",
     "format": "biome format --write src tests package.json tsconfig.json",
-    "test": "vitest run",
-    "test:affected": "bun run test --since-last-run",
+    "test": "vitest run && bun run test:tear",
+    "test:tear": "tear test tests/*.tear.ts --runs 200 --seed 1",
+    "test:affected": "vitest run --since-last-run && bun run test:tear",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -28,8 +29,10 @@
     "zod": "^4.6.4"
   },
   "devDependencies": {
+    "@anomaly/tear": "^0.3.1",
     "@types/json-schema": "^7.0.15",
     "@types/node": "^24.12.0",
+    "effect": "^4.0.0",
     "typescript": "7.0.2",
     "vitest": "^5.1.2"
   },

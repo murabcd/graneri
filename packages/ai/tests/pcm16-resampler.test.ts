@@ -29,25 +29,6 @@ describe("createPcm16Resampler", () => {
 		expect(output).toEqual([2000, 6000]);
 	});
 
-	it("preserves leftover samples across chunk boundaries", () => {
-		const resample = createPcm16Resampler(48_000, 24_000);
-
-		expect(decode(resample(encode([1000, 3000, 5000])))).toEqual([2000]);
-		expect(decode(resample(encode([7000])))).toEqual([6000]);
-	});
-
-	it("carries a split sample byte across chunk boundaries", () => {
-		const resample = createPcm16Resampler(48_000, 24_000);
-		const bytes = Buffer.from(Int16Array.from([1000, 3000, 5000, 7000]).buffer);
-
-		expect(decode(resample(bytes.subarray(0, 5).toString("base64")))).toEqual([
-			2000,
-		]);
-		expect(decode(resample(bytes.subarray(5).toString("base64")))).toEqual([
-			6000,
-		]);
-	});
-
 	it("produces the same interpolated samples for chunked and whole input", () => {
 		const samples = Array.from({ length: 4_410 }, (_, index) =>
 			Math.round(Math.sin(index / 7) * 20_000),
