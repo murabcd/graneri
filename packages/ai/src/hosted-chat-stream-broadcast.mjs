@@ -246,13 +246,19 @@ export const createHostedChatStreamBroadcast = () => {
 			throw new Error("Active stream broadcast already started.");
 		}
 		broadcastStarted = true;
+		const reader = stream.getReader();
 		const initialSubscription = subscribe(HOSTED_STREAM_START_CURSOR);
 		if (!initialSubscription.ok) {
-			throw new Error(
+			const error = new Error(
 				`Active stream broadcast could not attach: ${initialSubscription.reason}.`,
 			);
+			void reader.cancel(error).catch(() => undefined);
+			throw error;
 		}
-		const reader = stream.getReader();
+		if (isClosed()) {
+			void reader.cancel().catch(() => undefined);
+			return initialSubscription.stream;
+		}
 		activeReader = reader;
 		void (async () => {
 			try {

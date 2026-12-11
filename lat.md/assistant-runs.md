@@ -136,6 +136,12 @@ an incomplete protocol stream. The Node SSE writer waits for
 `ServerResponse` drain and cancels its subscription when the socket closes; it
 must not attach a fast tee consumer that bypasses response pressure.
 
+Broadcast startup claims its source reader before attaching the initial
+subscriber. A disposed broadcast cancels that source and returns a closed
+downstream stream. A failed broadcast or a rejected initial subscription also
+cancels the unused source before rejecting startup. Failure to acquire a source
+reader must not allocate a subscriber.
+
 At a local-tool or human-decision pause, the web producer commits only consumed
 steering. [[convex/assistantRunGenerationBoundaryState.ts]] validates that
 subset against durable acceptances, moves remaining pending input to the live
